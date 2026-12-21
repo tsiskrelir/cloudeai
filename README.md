@@ -7,12 +7,16 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 - ✅ Title, meta description, and H1–H6 validation
 - ✅ Image `alt` text and accessibility checks
 - ✅ Internal/external/broken link analysis
-- ✅ Schema.org validation
+- ✅ Schema.org validation: errors (invalid JSON, invalid values, properties Google requires) vs. warnings (recommended), retired rich results and deprecated types, duplicate entities. Rules are dated in `lib/checks/schemaRules.ts`
+- ✅ AI search (GEO): AI crawler access per agent in robots.txt, snippet controls (nosnippet, max-snippet, X-Robots-Tag), business name consistency across schema, Open Graph and llms.txt
+- ✅ Cross-checks: robots.txt vs. author/about pages, structured data vs. the page it is on
 - ✅ Open Graph & Twitter Cards
 - ✅ Accessibility checks (ARIA, landmarks, contrast)
 - ✅ CMS & framework detection
 - ✅ JSON/CSV export
-- ✅ Robots.txt, sitemap, and llms.txt checks
+- ✅ Robots.txt and sitemap checks; llms.txt shown for information (it does not affect the score)
+
+**Score:** starts at 100; each issue takes off points (critical 15, high 8, medium 4, low 1). A critical issue caps the score at 49, a high one at 79. Passed checks add nothing. The rules are in `lib/audit/score.ts` and shown in the report.
 
 ---
 
@@ -175,10 +179,10 @@ lib/
 │   ├── analyzers/            # One file per area: technical, content, links, images, ...
 │   ├── issues.ts             # Turns analyzer output into issues with severity and fix
 │   ├── passed.ts             # Checks that passed
-│   ├── score.ts              # Score from issues and passed checks
+│   ├── score.ts              # Score from issues (rules shown in the report)
 │   ├── shared.ts             # Helpers shared by the analyzers
 │   └── types.ts              # Result types, used by the API and the UI
-├── checks/                   # robots.txt parser, language detection, readability, CMS patterns
+├── checks/                   # robots.txt parser, language detection, readability, technology fingerprints, schema rules
 ├── fetch/                    # Safe HTTP client, sitemap loader, link/SSL/redirect checks, crawler
 └── security/                 # SSRF guard, rate limit, body limits, result signatures
 tests/                        # Vitest: fixture pages and unit tests

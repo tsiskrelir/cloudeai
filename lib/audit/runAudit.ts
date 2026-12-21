@@ -18,6 +18,7 @@ import { analyzeMobile } from './analyzers/mobile';
 import { analyzeExternalResources } from './analyzers/externalResources';
 import { collectIssues } from './issues';
 import { analyzeUrlStructure } from './analyzers/url';
+import { analyzeGeo } from './analyzers/geo';
 import { collectPassed } from './passed';
 import { calculateScore } from './score';
 
@@ -59,13 +60,14 @@ function analyzeDocument(doc: Document, html: string, sourceUrl: string, options
   const domData = analyzeDom(doc, html);
   const performance = analyzePerformance(doc, html, htmlLower);
   const security = analyzeSecurity(doc, sourceUrl, htmlLower);
-  const platform = analyzePlatform(doc, htmlLower, content.wordCount);
+  const platform = analyzePlatform(doc, html, htmlLower, content.wordCount);
   const trustSignals = analyzeTrustSignals(doc, schema);
   const mobile = analyzeMobile(doc, html, sourceUrl);
   const externalResources = analyzeExternalResources(doc, sourceUrl);
   const urlStructure = analyzeUrlStructure(sourceUrl);
+  const geo = analyzeGeo(doc, sourceUrl, technical.canonical.href, technical.language, platform.cms, options);
 
-  const analysis: PageAnalysis = { technical, international, content, links, images, schema, social, accessibility, dom: domData, performance, security, platform, trustSignals, mobile, urlStructure };
+  const analysis: PageAnalysis = { technical, international, content, links, images, schema, social, accessibility, dom: domData, performance, security, platform, trustSignals, mobile, urlStructure, geo };
   const issues = collectIssues(analysis);
   const passed = collectPassed(analysis);
   const score = calculateScore(issues, passed);
@@ -86,7 +88,7 @@ function analyzeDocument(doc: Document, html: string, sourceUrl: string, options
       totalChecks: issues.length + passed.length,
       passedChecks: passed.length,
     },
-    technical, international, content: contentData, links, images, schema, social, accessibility, dom: domData, performance, security, platform, trustSignals, mobile, externalResources, urlStructure,
+    technical, international, content: contentData, links, images, schema, social, accessibility, dom: domData, performance, security, platform, trustSignals, mobile, externalResources, urlStructure, geo,
     issues, passed,
   };
 }

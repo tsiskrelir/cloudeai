@@ -238,9 +238,16 @@ export interface BrokenLinkItem extends LinkItem {
 }
 
 export interface LinkData {
+  /** All <a href>: internal + external + samePage + contact + other. */
   total: number;
   internal: number;
   external: number;
+  /** href="#..." jumps within this page. */
+  samePage: number;
+  /** mailto: and tel: links. */
+  contact: number;
+  /** javascript:, empty and other non-navigational hrefs. */
+  other: number;
 
   broken: number;
   brokenList: BrokenLinkItem[];
@@ -333,18 +340,40 @@ export interface ImageData {
 export interface SchemaItem {
   index: string;
   type: string;
+  id?: string;
+  /** No errors. Warnings and notes do not make an item invalid. */
   valid: boolean;
-  issues: string[];
+  /** Invalid JSON or values, or a property Google requires for the item's rich result. */
+  errors: string[];
+  /** Google-recommended properties missing, plain-string authors, relative URLs, dangling @id references. */
+  warnings: string[];
+  /** Retired rich results, deprecated types. */
+  notes: string[];
+  /** The Google rich result this type is for, if any. */
+  richResult?: { feature: string; status: 'eligible' | 'missing-required' | 'retired' | 'restricted' };
+  /** Results saved before errors/warnings were split. */
+  issues?: string[];
 }
 
 export interface SchemaData {
+  /** Entities found (plus one per block of invalid JSON). valid + invalid = count. */
   count: number;
   types: string[];
   valid: number;
   invalid: number;
+  /** <script type="application/ld+json"> blocks that are not valid JSON. */
+  parseErrors: number;
+  withWarnings: number;
   details: SchemaItem[];
 
   missingContext: number;
+  /** Several unlinked descriptions of the site owner (Organization, LocalBusiness, ...). */
+  duplicateEntities: string[];
+  /** Rich results this markup targets that Google no longer shows. */
+  retiredFeatures: string[];
+  deprecatedTypes: { type: string; replacement: string }[];
+  /** Date of the rule set used. */
+  rulesDate: string;
 
   hasWebSiteSearch: boolean;
   hasBreadcrumb: boolean;
@@ -460,7 +489,11 @@ export interface PerformanceData {
   totalScripts: number;
   totalStylesheets: number;
 
+  /** Classic scripts without async/defer in <head>: they delay the first render. */
   renderBlockingScripts: number;
+  /** Classic scripts without async/defer in <body>: they pause parsing of everything after them. */
+  parserBlockingBodyScripts: number;
+  /** Stylesheets in <head> that apply to screens (not media="print"). */
   renderBlockingStyles: number;
 
   asyncScripts: number;
@@ -497,7 +530,6 @@ export interface SecurityData {
   mixedContentUrls: string[];
 
   protocolRelativeCount: number;
-  unsafeExternalLinks: number;
 
   hasCSP: boolean;
   hasXFrameOptions: boolean;
@@ -605,7 +637,9 @@ export interface MobileData {
   hasManifest: boolean;
 
   // Responsive Images
-  responsiveImagesCount: number; // srcset or picture
+  responsiveImagesCount: number; // srcset or picture, among srcsetCandidates
+  /** Images large enough for srcset to matter (not SVG, not declared ≤200px wide). */
+  srcsetCandidates: number;
   totalImages: number;
 
   // Mobile Score
@@ -630,7 +664,7 @@ export interface ExternalResourcesData {
   cssCount: number;
 
   // JavaScript
-  jsFiles: { url: string; isThirdParty: boolean; async: boolean; defer: boolean; module: boolean }[];
+  jsFiles: { url: string; isThirdParty: boolean; async: boolean; defer: boolean; module: boolean; blocking: 'head' | 'body' | null }[];
   jsCount: number;
 
   // Fonts
@@ -693,6 +727,32 @@ export interface AuditSummary {
   passedChecks: number;
 }
 
+export interface AiCrawlerAccess {
+  agent: string;
+  owner: string;
+  /** search: builds an AI search index; user: fetches when a person asks; training: collects model training data. */
+  purpose: 'search' | 'user' | 'training';
+  /** Allowed by robots.txt for this page; null when robots.txt was not checked. */
+  allowed: boolean | null;
+}
+
+export interface GeoData {
+  aiCrawlers: AiCrawlerAccess[];
+  robotsTxtChecked: boolean;
+  /** Snippet controls for Google: they also limit what AI Overviews can quote. */
+  snippet: { nosnippet: boolean; maxSnippet: number | null; dataNosnippet: number };
+  /** Author or about pages this page links to (or names in schema) that robots.txt blocks. */
+  blockedTrustPages: { href: string; kind: 'author' | 'about' }[];
+  /** WordPress site whose robots.txt blocks /author/ archives. */
+  authorArchivesBlocked: boolean;
+  businessNames: { source: string; name: string }[];
+  nameConflicts: string[];
+  /** llms.txt entries (by title) that share one description. */
+  llmsDuplicateDescriptions: string[];
+  /** Structured data describing another URL or language than this page. */
+  schemaPageMismatches: string[];
+}
+
 export interface AuditResult {
   url: string;
   /** Server HMAC over the result; required to create a share link. */
@@ -721,6 +781,7 @@ export interface AuditResult {
 
   urlStructure: UrlStructureData;
 
+  geo: GeoData;
   issues: AuditIssue[];
   passed: string[];
 }

@@ -30,6 +30,11 @@ export const LinksSection = ({ results, expanded, setExpanded }: LinksSectionPro
         <div className={`text-center p-4 rounded-lg ${results.links.genericAnchors > 0 ? 'bg-yellow-50' : 'bg-gray-50'}`}><div className={`text-2xl font-bold ${results.links.genericAnchors > 0 ? 'text-yellow-700' : 'text-gray-700'}`}>{results.links.genericAnchors}</div><div className="text-sm text-gray-600">Generic</div></div>
         <div className="text-center p-4 bg-gray-50 rounded-lg"><div className="text-2xl font-bold text-gray-700">{results.links.nofollow}</div><div className="text-sm text-gray-600">Nofollow</div></div>
       </div>
+      {(results.links.samePage > 0 || results.links.contact > 0 || results.links.other > 0) && (
+        <p className="mt-2 text-xs text-gray-500">
+          Total also counts {results.links.samePage} same-page anchors (#…), {results.links.contact} email/phone links and {results.links.other} other links (javascript:, empty).
+        </p>
+      )}
 
       {/* Internal Links */}
       {results.links.internalUrls && results.links.internalUrls.length > 0 && (

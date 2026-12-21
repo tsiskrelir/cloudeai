@@ -1,4 +1,5 @@
 // lib/audit/analyzers/mobile.ts
+import { benefitsFromSrcset } from './images';
 import type { MobileData } from '../types';
 import { parseInlineStyle } from '../shared';
 
@@ -143,24 +144,18 @@ export function analyzeMobile(doc: Document, html: string, sourceUrl: string): M
     issues.push(`${fixedWidthElements} element(s) with fixed width >${warningWidthThreshold}px may cause issues on small screens`);
   }
 
-  // Responsive images
-  const images = doc.querySelectorAll('img');
+  // Responsive images: only images large enough for srcset to matter.
+  const images = Array.from(doc.querySelectorAll('img'));
   const totalImages = images.length;
-  let responsiveImagesCount = 0;
+  const srcsetCandidates = images.filter(benefitsFromSrcset);
+  const responsiveImagesCount = srcsetCandidates.filter((img) => img.hasAttribute('srcset') || img.closest('picture')).length;
 
-  images.forEach((img) => {
-    if (img.hasAttribute('srcset') || img.closest('picture')) {
-      responsiveImagesCount++;
-    }
-  });
-
-  if (totalImages > 5 && responsiveImagesCount < totalImages * 0.3) {
-    issues.push(`Only ${responsiveImagesCount}/${totalImages} images have srcset - loading large images on mobile`);
+  if (srcsetCandidates.length >= 3 && responsiveImagesCount < srcsetCandidates.length * 0.3) {
+    issues.push(`Only ${responsiveImagesCount}/${srcsetCandidates.length} content images have srcset - phones download desktop-sized images`);
     score -= 10;
   }
 
   // Bonus points (reduced to not inflate scores)
-  if (hasManifest) score += 3;
   if (hasThemeColor) score += 1;
   if (usesRelativeFontSizes) score += 2;
 
@@ -187,6 +182,7 @@ export function analyzeMobile(doc: Document, html: string, sourceUrl: string): M
     hasAppleTouchIcon,
     hasManifest,
     responsiveImagesCount,
+    srcsetCandidates: srcsetCandidates.length,
     totalImages,
     score: Math.max(0, Math.min(100, score)),
     issues

@@ -114,10 +114,7 @@ export const TechnicalSection = ({ results, expanded, setExpanded }: TechnicalSe
       </div>
       {results.technical.llmsTxt?.found ? (
         <>
-          <div className="grid grid-cols-2 gap-3 mb-3">
-            <CheckBadge ok={results.technical.llmsTxt.found} label="llms.txt exists" />
-            <CheckBadge ok={results.technical.llmsTxt.mentioned} label="Mentions website" />
-          </div>
+          <p className="text-xs text-gray-500 mb-3">Informational: Google does not use llms.txt and other AI engines give it little weight, so it does not affect the score. Its consistency with the rest of the site is checked under AI Search (GEO).</p>
           {results.technical.llmsTxt.content && (
             <details>
               <summary className="cursor-pointer text-sm text-gray-600 hover:text-gray-800">View llms.txt content</summary>

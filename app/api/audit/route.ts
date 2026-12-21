@@ -121,7 +121,7 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
   const robots = robotsTxt != null ? parseRobotsTxt(robotsTxt) : null;
 
   const [result, sitemapResult] = await Promise.all([
-    runAudit(html, finalUrl, { robotsTxt, headers, llmsTxtFound: llms.found }),
+    runAudit(html, finalUrl, { robotsTxt, headers, llmsTxtFound: llms.found, llmsTxt: llms.content ?? null }),
     loadSitemaps(base, robots?.sitemaps ?? []).catch(() => null),
   ]);
   result.fetchMethod = 'url';
@@ -129,7 +129,6 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
   const tech = result.technical;
 
   tech.llmsTxt = { found: llms.found, mentioned: tech.llmsTxt?.mentioned || false, content: llms.content };
-  if (llms.found && !result.passed.includes('llms.txt ✓')) result.passed.push('llms.txt ✓');
 
   // ---- independent network checks, each allowed to fail on its own
   const linkTargets = dedupeLinks([...(result.links.paginationUrls || []), ...(result.links.internalUrls || [])]).slice(0, 20);

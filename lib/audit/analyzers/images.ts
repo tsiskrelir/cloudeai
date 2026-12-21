@@ -1,11 +1,60 @@
 // lib/audit/analyzers/images.ts
 import type { ImageData } from '../types';
 
+const declaredWidth = (img: Element): number | null => {
+  const w = parseInt(img.getAttribute('width') || '', 10);
+  return Number.isFinite(w) && w > 0 ? w : null;
+};
+
+const isVectorOrInline = (src: string) => /^data:/i.test(src) || /\.svg(?:[?#]|$)/i.test(src);
+
+/**
+ * Whether an image is big enough for srcset to matter. SVGs scale by
+ * themselves, and icons, flags and small logos (declared width up to 200px)
+ * gain nothing from several sizes.
+ */
+export function benefitsFromSrcset(img: Element): boolean {
+  const src = img.getAttribute('src') || '';
+  if (!src || isVectorOrInline(src)) return false;
+  const width = declaredWidth(img);
+  return width === null || width > 200;
+}
+
+/** Visible text before an element, in characters (stops counting at `limit`). */
+function textBefore(doc: Document, el: Element, limit: number): number {
+  const body = doc.body;
+  if (!body) return 0;
+  const walker = doc.createTreeWalker(body, 4 /* NodeFilter.SHOW_TEXT */);
+  let count = 0;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (el.compareDocumentPosition(node) & 4 /* FOLLOWING */) break;
+    const parent = node.parentElement;
+    if (parent && /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(parent.tagName)) continue;
+    count += (node.textContent || '').replace(/\s+/g, ' ').trim().length;
+    if (count >= limit) break;
+  }
+  return count;
+}
+
+/**
+ * Lazy-loaded images that are probably in the first screen. Without rendering
+ * the page this is an estimate: a content-sized image (not an icon, not in the
+ * footer) with little text before it in the HTML. Small images such as logos
+ * and flags are left out: they are not the Largest Contentful Paint.
+ */
+export function lazyImagesNearTop(doc: Document): Element[] {
+  const candidates = Array.from(doc.querySelectorAll('img[loading="lazy" i]')).filter((img) => {
+    if (img.closest('footer, [role="contentinfo"], noscript, template')) return false;
+    const width = declaredWidth(img);
+    return width === null || width >= 300;
+  });
+  return candidates.slice(0, 5).filter((img) => textBefore(doc, img, 400) < 400);
+}
 
 export function analyzeImages(doc: Document): ImageData {
   const images = Array.from(doc.querySelectorAll('img'));
   const lazyLoaded = images.filter((img) => img.getAttribute('loading') === 'lazy').length;
-  const lazyAboveFold = images.slice(0, 3).filter((img) => img.getAttribute('loading') === 'lazy').length;
+  const lazyAboveFold = lazyImagesNearTop(doc).length;
   const clickableWithoutAlt = images.filter((img) => { const p = img.parentElement; return (p?.tagName === 'A' || p?.tagName === 'BUTTON') && !img.getAttribute('alt'); }).length;
   const srcsetCount = images.filter((img) => img.hasAttribute('srcset')).length;
   const modernFormats = images.filter((img) => { const src = img.getAttribute('src') || ''; return src.includes('.webp') || src.includes('.avif'); }).length;
@@ -118,7 +167,7 @@ export function analyzeImages(doc: Document): ImageData {
         src.startsWith('data:,') || src === 'about:blank' ||
         (src.startsWith('data:') && src.length < 50)) {
       brokenImages.push({ src: src || '(empty)', alt: (alt || '(no alt)').substring(0, 30) });
-    } else if (src.startsWith('http') && imageUrls.length < 15) {
+    } else if (src.startsWith('http') && imageUrls.length < 15 && !imageUrls.some((u) => u.src === src)) {
       // Collect external image URLs for size checking
       imageUrls.push({ src, alt: (alt || '(no alt)').substring(0, 30) });
     }
@@ -148,7 +197,7 @@ export function analyzeImages(doc: Document): ImageData {
 
   return {
     total: images.length, withoutAlt, withEmptyAlt, withoutDimensions, lazyLoaded, lazyAboveFold,
-    clickableWithoutAlt, decorativeCount: withEmptyAlt, largeImages: images.length - srcsetCount,
+    clickableWithoutAlt, decorativeCount: withEmptyAlt, largeImages: images.filter((img) => benefitsFromSrcset(img) && !img.hasAttribute('srcset')).length,
     modernFormats, srcsetCount,
     brokenCount: brokenImages.length,
     brokenList: brokenImages.slice(0, 10),

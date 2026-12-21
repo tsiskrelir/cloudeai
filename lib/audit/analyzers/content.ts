@@ -68,15 +68,16 @@ export function analyzeContent(doc: Document, htmlLower: string, title: string, 
     .join(' ');
   const readability = calculateReadability(prose, readabilityLanguage);
 
-  // "AI phrase" density: informational only, and only for English where the list applies.
+  // "AI phrase" density: informational only, and only for languages with a list.
   let aiScore = 0;
   const aiPhrases: string[] = [];
-  const contentLang = declaredLanguage || (languageGuess.confident ? detectedLanguage : null);
-  if (contentLang === 'en' && wordCount > 0) {
+  const contentLang = (declaredLanguage || (languageGuess.confident ? detectedLanguage : null))?.toLowerCase().split('-')[0];
+  const phraseList = contentLang === 'en' ? PATTERNS.AI_PHRASES : contentLang === 'de' ? PATTERNS.AI_PHRASES_DE : null;
+  if (phraseList && wordCount > 0) {
     let hits = 0;
-    PATTERNS.AI_PHRASES.forEach((phrase) => {
+    phraseList.forEach((phrase) => {
       const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/'/g, "['’]");
-      const matches = bodyText.match(new RegExp(`\\b${escaped}\\b`, 'gi'));
+      const matches = bodyText.match(new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'giu'));
       if (matches) {
         hits += matches.length;
         aiPhrases.push(`"${phrase}" (${matches.length}x)`);

@@ -16,7 +16,7 @@ export function analyzeLinks(doc: Document, sourceUrl: string): LinkData {
     sourceProtocol = parsed.protocol;
   } catch {}
 
-  let internal = 0, external = 0, broken = 0, genericAnchors = 0, nofollow = 0, sponsored = 0, ugc = 0, unsafeExternalCount = 0;
+  let internal = 0, external = 0, samePage = 0, contact = 0, other = 0, broken = 0, genericAnchors = 0, nofollow = 0, sponsored = 0, ugc = 0, unsafeExternalCount = 0;
   const brokenList: { href: string; text: string; status: number; reason: string; htmlTag: string }[] = [];
   const genericAnchorsList: { text: string; href: string }[] = [];
   const internalUrls: { href: string; text: string }[] = []; // For redirect checking
@@ -94,6 +94,12 @@ export function analyzeLinks(doc: Document, sourceUrl: string): LinkData {
     } else if (href.startsWith('./') || (!href.includes(':') && href && !href.startsWith('#'))) {
       isInternal = true;
       try { fullUrl = new URL(href, sourceUrl).href; } catch {}
+    } else if (href.startsWith('#') && href.length > 1) {
+      samePage++;
+    } else if (/^(mailto|tel|sms):/i.test(href)) {
+      contact++;
+    } else {
+      other++;
     }
 
     if (isInternal) {
@@ -107,7 +113,9 @@ export function analyzeLinks(doc: Document, sourceUrl: string): LinkData {
     if (rel.includes('nofollow')) nofollow++;
     if (rel.includes('sponsored')) sponsored++;
     if (rel.includes('ugc')) ugc++;
-    if (a.getAttribute('target') === '_blank' && !rel.includes('noopener')) unsafeExternalCount++;
+    // Only external targets matter, and only for old browsers: since 2021 all major
+    // browsers treat target="_blank" as noopener by default.
+    if (!isInternal && /^(https?:)?\/\//i.test(href) && a.getAttribute('target') === '_blank' && !/\bno(opener|referrer)\b/.test(rel)) unsafeExternalCount++;
   });
 
   const paginationSelectors = [
@@ -134,7 +142,7 @@ export function analyzeLinks(doc: Document, sourceUrl: string): LinkData {
   });
 
   return {
-    total: links.length, internal, external, broken, brokenList: brokenList.slice(0, 10),
+    total: links.length, internal, external, samePage, contact, other, broken, brokenList: brokenList.slice(0, 10),
     genericAnchors, genericAnchorsList: genericAnchorsList.slice(0, 10),
     nofollow, sponsored, ugc, unsafeExternalCount,
     hasFooterLinks: !!doc.querySelector('footer a'), hasNavLinks: !!doc.querySelector('nav a'),
