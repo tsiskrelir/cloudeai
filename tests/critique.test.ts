@@ -85,6 +85,29 @@ describe('structured data', () => {
     expect(ids(r.issues)).toContain('schema-duplicate-entities');
   });
 
+  it('does not report business entities that are already linked by @id', async () => {
+    const r = await runAudit(page(ld({ '@context': 'https://schema.org', '@graph': [
+      { '@type': 'Organization', '@id': 'https://example.org/#org', name: 'Tieben Group' },
+      { '@type': 'LegalService', '@id': 'https://example.org/#office', name: 'Tieben Cologne', address: 'x', parentOrganization: { '@id': 'https://example.org/#org' } },
+    ] }), ''), 'https://example.org/en/page/');
+    expect(r.schema.duplicateEntities).toEqual([]);
+    expect(ids(r.issues)).not.toContain('schema-duplicate-entities');
+  });
+
+  it('an invalid value in a required property removes rich-result eligibility', async () => {
+    const r = await runAudit(page(ld({ '@context': 'https://schema.org', '@type': 'Event', name: 'Talk', startDate: '31.12.2026', location: { '@type': 'Place', name: 'Hall', address: 'x' } }), ''), 'https://example.org/en/page/');
+    const event = r.schema.details.find((d) => d.type === 'Event');
+    expect(event?.valid).toBe(false);
+    expect(event?.richResult?.status).toBe('missing-required');
+  });
+
+  it('ignores nested WebPages (breadcrumbs) when looking for markup of another page', async () => {
+    const r = await runAudit(page(ld({ '@context': 'https://schema.org', '@type': 'BreadcrumbList', itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Home', item: { '@type': 'WebPage', '@id': 'https://example.org/' } },
+    ] }), ''), 'https://example.org/en/page/');
+    expect(r.geo.schemaPageMismatches).toEqual([]);
+  });
+
   it('finds markup copied from another language version', async () => {
     const r = await runAudit(page(ld({ '@context': 'https://schema.org', '@graph': [
       { '@type': 'WebPage', '@id': 'https://example.org/de/seite/#webpage', url: 'https://example.org/de/seite/', inLanguage: 'de-DE' },
@@ -116,6 +139,18 @@ describe('GEO and cross-checks', () => {
     const r = await runAudit(page('', '<p>By <a rel="author" href="/author/jane/">Jane</a></p>'), 'https://example.org/en/page/', { robotsTxt });
     expect(r.geo.blockedTrustPages).toEqual([{ href: 'https://example.org/author/jane/', kind: 'author' }]);
     expect(ids(r.issues)).toContain('trust-pages-blocked');
+  });
+
+  it('checks an author embedded in an Article, not only one in @graph', async () => {
+    const r = await runAudit(page(ld({ '@context': 'https://schema.org', '@type': 'Article', headline: 'x', author: { '@type': 'Person', name: 'Jane', url: 'https://example.org/author/jane/' } }), '<p>x</p>'), 'https://example.org/en/page/', { robotsTxt });
+    expect(r.geo.blockedTrustPages).toEqual([{ href: 'https://example.org/author/jane/', kind: 'author' }]);
+  });
+
+  it('reads the name of an embedded publisher, but not of a reviewed business', async () => {
+    const r = await runAudit(page(ld({ '@context': 'https://schema.org', '@type': 'Article', headline: 'x',
+      publisher: { '@type': 'Organization', name: 'Tieben Law' },
+      about: { '@type': 'Review', itemReviewed: { '@type': 'LocalBusiness', name: 'Other Bakery' } } }), '<p>x</p>'), 'https://example.org/en/page/');
+    expect(r.geo.businessNames.map((n) => n.name)).toEqual(['Tieben Law']);
   });
 
   it('finds a second business name and copied descriptions in llms.txt', async () => {

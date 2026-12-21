@@ -63,15 +63,25 @@ const pathOf = (href: string, base: string): string | null => {
 const isNode = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const typesOf = (v: unknown): string[] => (Array.isArray(v) ? v : [v]).filter((t): t is string => typeof t === 'string').map((t) => t.replace(/^https?:\/\/schema\.org\//i, ''));
 
-function jsonLdNodes(doc: Document): Record<string, unknown>[] {
-  const nodes: Record<string, unknown>[] = [];
+type JsonLdNode = { node: Record<string, unknown>; key: string | null };
+
+/**
+ * Every typed JSON-LD node, with the property it is nested under (null for
+ * top-level and @graph nodes), so an Article's embedded author or publisher
+ * gets the same checks as one in @graph.
+ */
+function jsonLdNodes(doc: Document): JsonLdNode[] {
+  const nodes: JsonLdNode[] = [];
   doc.querySelectorAll('script[type="application/ld+json" i]').forEach((s) => {
     try {
-      const walk = (v: unknown) => {
-        if (Array.isArray(v)) v.forEach(walk);
-        else if (isNode(v)) { nodes.push(v); if (Array.isArray(v['@graph'])) (v['@graph'] as unknown[]).forEach(walk); }
+      const walk = (v: unknown, key: string | null) => {
+        if (Array.isArray(v)) v.forEach((x) => walk(x, key));
+        else if (isNode(v)) {
+          if (v['@type'] !== undefined) nodes.push({ node: v, key });
+          Object.entries(v).forEach(([k, x]) => walk(x, k === '@graph' ? key : k));
+        }
       };
-      walk(JSON.parse(s.textContent || ''));
+      walk(JSON.parse(s.textContent || ''), null);
     } catch { /* reported by the schema analyzer */ }
   });
   return nodes;
@@ -110,10 +120,10 @@ export function analyzeGeo(doc: Document, sourceUrl: string, canonicalHref: stri
       if (!isAllowed(robots, path, 'Googlebot')) blockedTrustPages.push({ href: new URL(href, sourceUrl).href, kind });
     });
   }
-  const nodes = jsonLdNodes(doc);
-  // Author URLs given in structured data.
+  const allNodes = jsonLdNodes(doc);
+  // Author URLs given in structured data, in @graph or embedded.
   if (robots) {
-    nodes.filter((n) => typesOf(n['@type']).includes('Person') && typeof n.url === 'string').forEach((n) => {
+    allNodes.map((n) => n.node).filter((n) => typesOf(n['@type']).includes('Person') && typeof n.url === 'string').forEach((n) => {
       const path = pathOf(n.url as string, sourceUrl);
       if (path && !isAllowed(robots, path, 'Googlebot') && !blockedTrustPages.some((b) => b.href === n.url)) blockedTrustPages.push({ href: n.url as string, kind: 'author' });
     });
@@ -122,7 +132,8 @@ export function analyzeGeo(doc: Document, sourceUrl: string, canonicalHref: stri
 
   // ---- names of the business across sources
   const names: { source: string; name: string }[] = [];
-  nodes.forEach((n) => {
+  // Top-level entities and embedded publishers; other nested businesses (itemReviewed, brand, ...) may be someone else.
+  allNodes.filter((x) => x.key === null || x.key === 'publisher').forEach(({ node: n }) => {
     if (typesOf(n['@type']).some((t) => OWNER_ENTITY_TYPES.has(t)) && typeof n.name === 'string' && n.name.trim()) names.push({ source: `schema ${typesOf(n['@type']).join('/')}`, name: n.name.trim() });
   });
   const siteName = doc.querySelector('meta[property="og:site_name" i]')?.getAttribute('content')?.trim();
@@ -177,7 +188,8 @@ export function analyzeGeo(doc: Document, sourceUrl: string, canonicalHref: stri
   const schemaPageMismatches: string[] = [];
   const pageUrl = canonicalHref ? (() => { try { return new URL(canonicalHref, sourceUrl).href; } catch { return sourceUrl; } })() : sourceUrl;
   const samePage = (u: string) => { try { return normalizeUrlForComparison(new URL(u.split('#')[0], sourceUrl).href) === normalizeUrlForComparison(pageUrl.split('#')[0]); } catch { return true; } };
-  nodes.forEach((n) => {
+  // Top-level nodes only: nested WebPages are usually breadcrumb or isPartOf targets.
+  allNodes.filter((x) => x.key === null).forEach(({ node: n }) => {
     const types = typesOf(n['@type']);
     if (!types.some((t) => /^(WebPage|Article|NewsArticle|BlogPosting|FAQPage|AboutPage|ContactPage|CollectionPage|ItemPage)$/.test(t))) return;
     const mainEntityOfPage = isNode(n.mainEntityOfPage) ? n.mainEntityOfPage['@id'] : n.mainEntityOfPage;

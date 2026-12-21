@@ -87,19 +87,27 @@ function validateItem(node: Node, types: string[], definedIds: Set<string>): Pic
   const errors: string[] = [];
   const warnings: string[] = [];
   const notes: string[] = [];
+  // A required property that is missing, or present with an invalid value.
+  let requiredFailed = false;
 
   const rules = rulesFor(types);
+  const requiredProps = new Set(rules.flatMap((r) => [...(r.required ?? []), ...(r.needsOneOf ?? [])]));
   const primary = rules.find((r) => r.feature) ?? rules[0];
   for (const rule of rules) {
-    rule.required?.forEach((field) => { if (isEmpty(node[field])) errors.push(`Missing ${field} (required by Google for ${rule.feature ?? 'this type'})`); });
-    if (rule.needsOneOf && !rule.needsOneOf.some((f) => !isEmpty(node[f]))) errors.push(`Needs one of: ${rule.needsOneOf.join(', ')} (required by Google for ${rule.feature})`);
+    rule.required?.forEach((field) => { if (isEmpty(node[field])) { requiredFailed = true; errors.push(`Missing ${field} (required by Google for ${rule.feature ?? 'this type'})`); } });
+    if (rule.needsOneOf && !rule.needsOneOf.some((f) => !isEmpty(node[f]))) {
+      requiredFailed = true;
+      errors.push(`Needs one of: ${rule.needsOneOf.join(', ')} (required by Google for ${rule.feature})`);
+    }
     rule.recommended?.forEach((field) => { if (isEmpty(node[field])) warnings.push(`Missing ${field} (recommended)`); });
     if (rule.status === 'retired' && rule.note) notes.push(rule.note);
   }
 
   for (const prop of DATE_PROPERTIES) {
     for (const value of stringsOf(node[prop])) {
-      if (!ISO_DATE.test(value.trim())) errors.push(`${prop} "${value.slice(0, 40)}" is not an ISO 8601 date (e.g. 2026-05-07 or 2026-05-07T09:00:00+02:00)`);
+      if (ISO_DATE.test(value.trim())) continue;
+      if (requiredProps.has(prop)) requiredFailed = true;
+      errors.push(`${prop} "${value.slice(0, 40)}" is not an ISO 8601 date (e.g. 2026-05-07 or 2026-05-07T09:00:00+02:00)`);
     }
   }
   for (const prop of URL_PROPERTIES) {
@@ -121,7 +129,7 @@ function validateItem(node: Node, types: string[], definedIds: Set<string>): Pic
   });
 
   const richResult = primary?.feature
-    ? { feature: primary.feature, status: errors.some((e) => e.includes('required by Google')) && primary.status === 'eligible' ? 'missing-required' as const : primary.status ?? 'eligible' }
+    ? { feature: primary.feature, status: requiredFailed && primary.status === 'eligible' ? 'missing-required' as const : primary.status ?? 'eligible' }
     : undefined;
 
   return { errors, warnings, notes, richResult };
@@ -147,7 +155,7 @@ export function analyzeSchema(doc: Document): SchemaData {
   parsed.forEach(({ data }) => collectIds(data, definedIds, new Set()));
 
   const types: string[] = [];
-  const owners: { type: string; id: string | null; name: string }[] = [];
+  const owners: { type: string; id: string | null; name: string; refs: Set<string> }[] = [];
 
   parsed.forEach(({ index, data }) => {
     const items = extractSchemaItems(data);
@@ -164,7 +172,10 @@ export function analyzeSchema(doc: Document): SchemaData {
       if (itemTypes.length === 0) result.errors.unshift('Missing @type');
 
       if (itemTypes.some((t) => OWNER_ENTITY_TYPES.has(t))) {
-        owners.push({ type: itemTypes.join(', '), id: typeof item['@id'] === 'string' ? item['@id'] : null, name: typeof item.name === 'string' ? item.name.trim() : '' });
+        // Every @id this entity points to, as a bare reference or an embedded node.
+        const refs = new Set<string>();
+        collectIds(Object.fromEntries(Object.entries(item).filter(([k]) => k !== '@id')), refs, refs);
+        owners.push({ type: itemTypes.join(', '), id: typeof item['@id'] === 'string' ? item['@id'] : null, name: typeof item.name === 'string' ? item.name.trim() : '', refs });
       }
 
       schemas.push({
@@ -178,13 +189,23 @@ export function analyzeSchema(doc: Document): SchemaData {
   });
 
   // Several owner entities (Organization, LegalService, ...) that are not tied
-  // together with @id read as different businesses to a machine.
+  // together with @id read as different businesses to a machine. Entities that
+  // reference each other (parentOrganization, department, ...) or share an @id
+  // count as one group.
   const duplicateEntities: string[] = [];
   if (owners.length > 1) {
-    const distinct = new Set(owners.map((o) => o.id ?? `${o.type}|${o.name}`));
+    const parent = owners.map((_, i) => i);
+    const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+    const union = (a: number, b: number) => { parent[find(a)] = find(b); };
+    owners.forEach((a, i) => owners.forEach((b, j) => {
+      if (j <= i) return;
+      const sameEntity = a.id ? a.id === b.id : !b.id && a.type === b.type && a.name === b.name;
+      if (sameEntity || (b.id && a.refs.has(b.id)) || (a.id && b.refs.has(a.id))) union(i, j);
+    }));
+    const groups = new Set(owners.map((_, i) => find(i)));
     const names = new Set(owners.map((o) => o.name.toLowerCase()).filter(Boolean));
-    if (distinct.size > 1) {
-      duplicateEntities.push(`${owners.length} separate business entities (${owners.map((o) => `${o.type}${o.name ? ` "${o.name}"` : ''}`).join('; ')})${names.size > 1 ? ' with different names' : ''}. Merge them into one entity, or give each an @id and link them (e.g. parentOrganization), so search engines see one business.`);
+    if (groups.size > 1) {
+      duplicateEntities.push(`${groups.size} unlinked business entities (${owners.map((o) => `${o.type}${o.name ? ` "${o.name}"` : ''}`).join('; ')})${names.size > 1 ? ' with different names' : ''}. Merge them into one entity, or give each an @id and link them (e.g. parentOrganization), so search engines see one business.`);
     }
   }
 

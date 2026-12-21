@@ -562,7 +562,7 @@ export const SchemaSection = ({ results, expanded, setExpanded }: SectionProps) 
         {(() => {
           const features = results.schema.details.filter((d) => d.richResult);
           if (features.length === 0) return null;
-          const label = { eligible: 'Eligible', 'missing-required': 'Missing required properties', retired: 'Retired by Google', restricted: 'Restricted' } as const;
+          const label = { eligible: 'Eligible', 'missing-required': 'Required properties missing or invalid', retired: 'Retired by Google', restricted: 'Restricted' } as const;
           const tone = { eligible: 'bg-green-100 text-green-800', 'missing-required': 'bg-red-100 text-red-800', retired: 'bg-gray-200 text-gray-600', restricted: 'bg-yellow-100 text-yellow-800' } as const;
           return (
             <div className="mt-4 p-3 bg-gray-50 rounded-lg">
