@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { Icons } from './Icons';
-import { COLORS } from './constants';
+import { COLORS, safeHref } from './constants';
 import { Section, CheckBadge } from './Section';
 import { DonutChart } from './charts';
 import type { AuditResult } from './types';
@@ -448,7 +448,7 @@ export const LoadedFilesSection = ({ results, expanded, setExpanded }: SectionPr
             <div className="space-y-2">
               {results.externalResources.cssFiles.map((file, i) => (
                 <div key={i} className="flex items-start justify-between gap-3 text-sm">
-                  <a href={file.url} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline break-all">{file.url}</a>
+                  <a href={safeHref(file.url, results.url)} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline break-all">{file.url}</a>
                   {file.isThirdParty && <span className="text-xs px-2 py-0.5 rounded-full bg-yellow-100 text-yellow-700">3rd-party</span>}
                 </div>
               ))}
@@ -467,7 +467,7 @@ export const LoadedFilesSection = ({ results, expanded, setExpanded }: SectionPr
               {results.externalResources.jsFiles.map((file, i) => (
                 <div key={i} className="space-y-1 text-sm">
                   <div className="flex items-start justify-between gap-3">
-                    <a href={file.url} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline break-all">{file.url}</a>
+                    <a href={safeHref(file.url, results.url)} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline break-all">{file.url}</a>
                     {file.isThirdParty && <span className="text-xs px-2 py-0.5 rounded-full bg-yellow-100 text-yellow-700">3rd-party</span>}
                   </div>
                   <div className="text-xs text-gray-500">

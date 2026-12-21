@@ -224,15 +224,16 @@ export interface PageSpeedResult {
 
 export async function getPageSpeedInsights(url: string, strategy: 'mobile' | 'desktop' = 'mobile'): Promise<PageSpeedResult> {
   try {
-    // Use Google PageSpeed Insights API (free, no key required for basic usage)
-    const apiUrl = `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}&strategy=${strategy}&category=performance`;
+    // Google PageSpeed Insights API. Without a key the shared quota is tiny;
+    // set PAGESPEED_API_KEY for real use.
+    const params = new URLSearchParams({ url, strategy, category: 'performance' });
+    if (process.env.PAGESPEED_API_KEY) params.set('key', process.env.PAGESPEED_API_KEY);
+    const apiUrl = `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?${params}`;
 
     const response = await fetch(apiUrl, {
       method: 'GET',
-      headers: {
-        'Accept': 'application/json',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
-      }
+      headers: { 'Accept': 'application/json' },
+      signal: AbortSignal.timeout(90_000),
     });
 
     if (!response.ok) {

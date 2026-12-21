@@ -7,7 +7,6 @@ import {
   fetchRobotsTxt,
   checkSitemap,
   checkLlmsTxt,
-  validateUrl,
   checkLinksForRedirects,
   checkExternalLinks,
   checkSSLCertificate,
@@ -21,49 +20,33 @@ import {
   buildSiteTree,
   checkSearchIndexStatus
 } from '@/lib/fetch/fetchHtml';
+import { assertPublicDestination } from '@/lib/security/netguard';
+import { rateLimit } from '@/lib/security/rateLimit';
+import { readJsonBody, BodyError } from '@/lib/security/body';
+import { signResult } from '@/lib/security/signature';
 
-// Rate limiting
-const rateLimits = new Map<string, { count: number; ts: number }>();
-const RATE_WINDOW_MS = 60000;
-const MAX_REQUESTS = 30;
 const MAX_HTML_SIZE = 10 * 1024 * 1024; // 10MB max HTML payload
-
-function checkRate(ip: string): boolean {
-  const now = Date.now();
-
-  // Periodic cleanup: remove stale entries to prevent unbounded memory growth
-  if (rateLimits.size > 1000) {
-    for (const [key, value] of rateLimits) {
-      if (now - value.ts > RATE_WINDOW_MS) rateLimits.delete(key);
-    }
-  }
-
-  const r = rateLimits.get(ip);
-  if (!r || now - r.ts > RATE_WINDOW_MS) { rateLimits.set(ip, { count: 1, ts: now }); return true; }
-  if (r.count >= MAX_REQUESTS) return false;
-  r.count++;
-  return true;
-}
+const MAX_BODY_SIZE = MAX_HTML_SIZE + 64 * 1024;
 
 export async function POST(request: NextRequest) {
   try {
-    const ip = request.headers.get('x-forwarded-for')?.split(',')[0] || 'unknown';
-    if (!checkRate(ip)) {
-      return NextResponse.json({ error: 'Rate limit exceeded. Please wait 1 minute.' }, { status: 429 });
+    const limited = rateLimit(request, 'audit', 20);
+    if (limited) return limited;
+
+    let body: { url?: unknown; html?: unknown };
+    try {
+      body = await readJsonBody(request, MAX_BODY_SIZE);
+    } catch (e) {
+      if (e instanceof BodyError) return NextResponse.json({ error: e.message }, { status: e.status });
+      throw e;
     }
-    
-    const body = await request.json();
-    const { url, html: providedHtml } = body;
+    const url = typeof body?.url === 'string' ? body.url.trim() : '';
+    const providedHtml = typeof body?.html === 'string' ? body.html : '';
 
     if (!url && !providedHtml) {
       return NextResponse.json({ error: 'URL or HTML is required' }, { status: 400 });
     }
 
-    // Prevent memory exhaustion from oversized HTML payloads
-    if (providedHtml && typeof providedHtml === 'string' && providedHtml.length > MAX_HTML_SIZE) {
-      return NextResponse.json({ error: `HTML payload too large (max ${MAX_HTML_SIZE / 1024 / 1024}MB)` }, { status: 413 });
-    }
-    
     let html: string;
     let finalUrl = url || 'pasted-html';
     let fetchMethod: 'url' | 'html' = 'html';
@@ -74,8 +57,11 @@ export async function POST(request: NextRequest) {
       const ogUrl = providedHtml.match(/<meta[^>]*property=["']og:url["'][^>]*content=["']([^"']+)["']/i);
       finalUrl = canonical?.[1] || ogUrl?.[1] || url || 'pasted-html';
     } else {
-      const v = validateUrl(url);
-      if (!v.valid) return NextResponse.json({ error: v.error }, { status: 400 });
+      try {
+        await assertPublicDestination(url);
+      } catch (e) {
+        return NextResponse.json({ error: e instanceof Error ? e.message : 'Invalid URL' }, { status: 400 });
+      }
       
       try {
         const result = await fetchHtml(url);
@@ -565,7 +551,7 @@ export async function POST(request: NextRequest) {
       passedChecks: result.passed.length,
     };
 
-    return NextResponse.json(result);
+    return NextResponse.json(signResult(result));
   } catch (error) {
     console.error('[Audit]', error);
     const message = error instanceof Error ? error.message : 'Unknown server error';

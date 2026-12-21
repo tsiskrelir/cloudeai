@@ -16,6 +16,33 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 
 ---
 
+## Requirements
+
+Node.js 20.19 or newer (Next.js 16, React 19).
+
+## Configuration
+
+Set these environment variables in production (e.g. in the PM2 ecosystem file):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SHARE_SECRET` | random per process | Long random string used to sign audit results. Share links only accept results signed by this server. Without it, results audited before a restart can't be shared. Generate one with `openssl rand -hex 32`. |
+| `TRUST_PROXY_HOPS` | `1` | Number of reverse proxies (Apache/nginx) in front of the app. Used to read the real client IP for rate limiting. Set to `0` if the app is exposed directly. |
+| `PAGESPEED_API_KEY` | – | Google PageSpeed Insights API key for `/api/pagespeed`. |
+| `SHARE_STORE_DIR` | `./.shared-audits` | Where shared audits are stored. |
+| `SEO_AUDIT_ALLOW_PRIVATE_HOSTS` | – | **Development only.** `1` allows auditing localhost/private addresses. Never set this on a public server. |
+
+## Security
+
+The tool fetches URLs chosen by its users, so every outbound request goes through `lib/fetch/request.ts`, which:
+
+- allows only `http`/`https`, ports 80, 443 and 1024+, and no credentials in URLs;
+- checks the **resolved** IP address at connect time and refuses private, loopback, link-local, cloud-metadata and other reserved ranges (IPv4 and IPv6);
+- re-checks every redirect hop;
+- enforces an overall deadline and a body size limit.
+
+All API routes are rate limited per client IP (in memory, per process).
+
 ## Local Development
 
 ```bash

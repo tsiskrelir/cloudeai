@@ -2,22 +2,36 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { getPageSpeedInsights } from '@/lib/fetch/crawler';
+import { assertSafeUrl } from '@/lib/security/netguard';
+import { rateLimit } from '@/lib/security/rateLimit';
+import { readJsonBody, BodyError } from '@/lib/security/body';
 
 export async function POST(request: NextRequest) {
   try {
-    const { url, strategy = 'mobile' } = await request.json();
+    const limited = rateLimit(request, 'pagespeed', 10);
+    if (limited) return limited;
 
+    let body: { url?: unknown; strategy?: unknown };
+    try {
+      body = await readJsonBody(request, 16 * 1024);
+    } catch (e) {
+      if (e instanceof BodyError) return NextResponse.json({ error: e.message }, { status: e.status });
+      throw e;
+    }
+
+    const url = typeof body?.url === 'string' ? body.url.trim() : '';
     if (!url) {
       return NextResponse.json({ error: 'URL is required' }, { status: 400 });
     }
 
-    // Validate URL
+    // Google fetches the page, not this server; still refuse private targets.
     try {
-      new URL(url);
-    } catch {
-      return NextResponse.json({ error: 'Invalid URL format' }, { status: 400 });
+      assertSafeUrl(url);
+    } catch (e) {
+      return NextResponse.json({ error: e instanceof Error ? e.message : 'Invalid URL' }, { status: 400 });
     }
 
+    const strategy = body.strategy === 'desktop' ? 'desktop' : 'mobile';
     const result = await getPageSpeedInsights(url, strategy);
 
     return NextResponse.json(result);

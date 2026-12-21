@@ -841,6 +841,8 @@ export interface AuditSummary {
 
 export interface AuditResult {
   url: string;
+  /** Server HMAC over the result; required to create a share link. */
+  signature?: string;
   score: number;
   timestamp: string;
   fetchMethod: FetchMethod;

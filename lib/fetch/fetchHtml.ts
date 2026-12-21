@@ -2,6 +2,8 @@ import { URL } from 'url';
 import tls from 'tls';
 import type { FetchResult } from '../audit/types';
 import { requestUrl } from './request';
+import { assertSafeUrl, isPublicIp, privateHostsAllowed, safeLookup } from '../security/netguard';
+import net from 'net';
 
 // --------------------
 // Core Fetch
@@ -33,43 +35,11 @@ export function validateUrl(
   url: string
 ): { valid: boolean; error?: string } {
   try {
-    const p = new URL(url);
-    if (!['http:', 'https:'].includes(p.protocol)) {
-      return { valid: false, error: 'URL must be http or https' };
-    }
-    if (isPrivateOrReservedHost(p.hostname)) {
-      return { valid: false, error: 'Local/private URLs are blocked' };
-    }
+    assertSafeUrl(url);
     return { valid: true };
-  } catch {
-    return { valid: false, error: 'Invalid URL format' };
+  } catch (e) {
+    return { valid: false, error: e instanceof Error ? e.message : 'Invalid URL' };
   }
-}
-
-function isPrivateOrReservedHost(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
-
-  if (host === 'localhost' || host === '::1' || host === '0.0.0.0') return true;
-
-  // IPv4 private/reserved ranges
-  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (ipv4Match) {
-    const [, a, b] = ipv4Match.map(Number);
-    if (a === 127) return true;                          // 127.0.0.0/8 loopback
-    if (a === 10) return true;                           // 10.0.0.0/8 private
-    if (a === 172 && b >= 16 && b <= 31) return true;    // 172.16.0.0/12 private
-    if (a === 192 && b === 168) return true;             // 192.168.0.0/16 private
-    if (a === 169 && b === 254) return true;             // 169.254.0.0/16 link-local/cloud metadata
-    if (a === 0) return true;                            // 0.0.0.0/8
-  }
-
-  // IPv4-mapped IPv6 (::ffff:127.0.0.1, ::ffff:10.0.0.1, etc.)
-  const mappedMatch = host.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
-  if (mappedMatch) {
-    return isPrivateOrReservedHost(mappedMatch[1]);
-  }
-
-  return false;
 }
 
 // --------------------
@@ -537,12 +507,20 @@ export async function checkSSLCertificate(
       return { valid: false, error: 'Not HTTPS' };
     }
 
+    // Same SSRF rules as every other outbound request
+    assertSafeUrl(parsed);
+    const host = parsed.hostname.replace(/^\[|\]$/g, '');
+    if (net.isIP(host) && !privateHostsAllowed() && !isPublicIp(host)) {
+      return { valid: false, error: 'Blocked: private or reserved address' };
+    }
+
     return new Promise((resolve) => {
       const socket = tls.connect(
         {
-          host: parsed.hostname,
+          host,
           port: parseInt(parsed.port) || 443,
-          servername: parsed.hostname,
+          servername: net.isIP(host) ? undefined : host,
+          lookup: safeLookup as unknown as typeof import('dns').lookup,
           rejectUnauthorized: false, // We want to check even invalid certs
         },
         () => {
@@ -569,7 +547,7 @@ export async function checkSSLCertificate(
 
             resolve({
               valid: isValid,
-              issuer: cert.issuer?.O || cert.issuer?.CN || 'Unknown',
+              issuer: [cert.issuer?.O, cert.issuer?.CN].flat().find(Boolean) || 'Unknown',
               validFrom: validFrom.toISOString().split('T')[0],
               validTo: validTo.toISOString().split('T')[0],
               daysUntilExpiry,

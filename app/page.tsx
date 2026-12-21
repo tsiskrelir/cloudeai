@@ -282,7 +282,7 @@ export default function SEOChecker() {
         import('@react-pdf/renderer'),
         import('./components/PdfReport'),
       ]);
-      const blob = await pdf(PdfReport({ result }) as React.ReactElement).toBlob();
+      const blob = await pdf(PdfReport({ result }) as Parameters<typeof pdf>[0]).toBlob();
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
       a.download = `seo-audit-${new Date().toISOString().split('T')[0]}.pdf`;
@@ -427,17 +427,6 @@ export default function SEOChecker() {
           return;
         }
 
-        // Backward compatibility for older long links
-        const shared = params.get('audit');
-        if (!shared) return;
-        const parsed = JSON.parse(decodeURIComponent(escape(atob(shared)))) as AuditResult;
-        if (parsed && parsed.url && typeof parsed.score === 'number') {
-          setResults(parsed);
-          setMultiResults([parsed]);
-          toggleAllSections(true);
-          saveToHistory([parsed]);
-          setError('');
-        }
       } catch {
         // Ignore invalid shared payloads
       }
