@@ -9,7 +9,7 @@
 
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
-import { redisConfig, redisPipeline } from '../storage/redis';
+import { redisCommand, redisConfig } from '../storage/redis';
 
 type Bucket = { count: number; resetAt: number };
 const buckets = new Map<string, Bucket>();
@@ -60,6 +60,17 @@ export function hitRateLimit(key: string, limit: number, windowMs: number): bool
   return true;
 }
 
+// Fixed window, counted and given its expiry in one atomic step (a pipeline of
+// separate commands is not atomic: a key that expired between them would be
+// recreated without an expiry and block its client forever). Any counter that
+// somehow has no expiry gets one on its next hit.
+const RATE_LIMIT_SCRIPT = `
+local count = redis.call('INCR', KEYS[1])
+if redis.call('PTTL', KEYS[1]) < 0 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+end
+return count`;
+
 let redisFailureLogged = 0;
 
 /**
@@ -70,12 +81,7 @@ let redisFailureLogged = 0;
 export async function hitSharedRateLimit(key: string, limit: number, windowMs: number): Promise<boolean> {
   if (!redisConfig()) return hitRateLimit(key, limit, windowMs);
   try {
-    // Fixed window: the key is created with its expiry, then counted.
-    const redisKey = `rl:${key}`;
-    const [, count] = await redisPipeline(
-      [['SET', redisKey, 0, 'PX', windowMs, 'NX'], ['INCR', redisKey]],
-      1500
-    );
+    const count = await redisCommand(['EVAL', RATE_LIMIT_SCRIPT, 1, `rl:${key}`, windowMs], 1500);
     return Number(count) <= limit;
   } catch (error) {
     const now = Date.now();

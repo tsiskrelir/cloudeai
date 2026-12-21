@@ -23,6 +23,15 @@ function fakeUpstash() {
         data.set(key, { value: rest[0], expiresAt: Date.now() + ttl });
         return 'OK';
       }
+      case 'EVAL': {
+        // Only the rate-limit script is used; emulate it (Redis runs it atomically).
+        const [, k, ms] = rest; // numkeys, key, window
+        expect(key).toMatch(/INCR[\s\S]*PTTL[\s\S]*PEXPIRE/);
+        const count = run(['INCR', k]) as number;
+        const e = data.get(k)!;
+        if (e.expiresAt === Infinity) e.expiresAt = Date.now() + Number(ms);
+        return count;
+      }
       case 'INCR': {
         const e = live(key) ?? { value: '0', expiresAt: Infinity };
         e.value = String(Number(e.value) + 1);
@@ -110,6 +119,16 @@ describe('shared rate limit', () => {
     for (let i = 0; i < 4; i++) results.push(await hitSharedRateLimit('audit:1.2.3.4', 3, 60_000));
     expect(results).toEqual([true, true, true, false]);
     expect(await hitSharedRateLimit('audit:5.6.7.8', 3, 60_000)).toBe(true);
+  });
+
+  it('gives a counter without expiry one, so a client is never blocked forever', async () => {
+    const fake = useRedis();
+    fake.data.set('rl:audit:1.2.3.4', { value: '99', expiresAt: Infinity });
+    const { hitSharedRateLimit } = await import('../lib/security/rateLimit');
+    expect(await hitSharedRateLimit('audit:1.2.3.4', 3, 60_000)).toBe(false);
+    expect(fake.data.get('rl:audit:1.2.3.4')!.expiresAt).toBeLessThanOrEqual(Date.now() + 60_000);
+    fake.data.get('rl:audit:1.2.3.4')!.expiresAt = Date.now() - 1; // window passes
+    expect(await hitSharedRateLimit('audit:1.2.3.4', 3, 60_000)).toBe(true);
   });
 
   it('falls back to in-memory limits when Redis fails', async () => {
