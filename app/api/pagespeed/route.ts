@@ -8,7 +8,7 @@ import { readJsonBody, BodyError } from '@/lib/security/body';
 
 export async function POST(request: NextRequest) {
   try {
-    const limited = rateLimit(request, 'pagespeed', 10);
+    const limited = await rateLimit(request, 'pagespeed', 10);
     if (limited) return limited;
 
     let body: { url?: unknown; strategy?: unknown };

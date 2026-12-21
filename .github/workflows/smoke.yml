@@ -1,0 +1,38 @@
+name: Production smoke test
+
+# Runs after Vercel reports a successful production deployment, once a day,
+# and on demand. A failed run makes GitHub notify the repository owner, so a
+# broken production (like an audit API that answers every request with 500)
+# is noticed without anyone having to try the site.
+#
+# The test runs against the production domain, not the deployment's own URL:
+# deployment URLs sit behind Vercel's login (Deployment Protection).
+# Set the repository variable SMOKE_BASE_URL to change the domain.
+
+on:
+  deployment_status:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: >-
+      github.event_name != 'deployment_status' ||
+      (github.event.deployment_status.state == 'success' &&
+       github.event.deployment.environment == 'Production')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+      - name: Smoke test production
+        env:
+          BASE_URL: ${{ vars.SMOKE_BASE_URL || 'https://cloudeai.vercel.app' }}
+          DEPLOYED_SHA: ${{ github.event.deployment.sha }}
+        run: node scripts/smoke.mjs "$BASE_URL" "$DEPLOYED_SHA"

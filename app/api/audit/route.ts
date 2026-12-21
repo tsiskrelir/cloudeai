@@ -38,7 +38,7 @@ const settled = <T,>(r: PromiseSettledResult<T>): T | null => (r.status === 'ful
 
 export async function POST(request: NextRequest) {
   try {
-    const limited = rateLimit(request, 'audit', 20);
+    const limited = await rateLimit(request, 'audit', 20);
     if (limited) return limited;
 
     let body: { url?: unknown; html?: unknown };

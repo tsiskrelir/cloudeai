@@ -16,7 +16,7 @@ function clampInt(value: unknown, fallback: number, min: number, max: number): n
 export async function POST(request: NextRequest) {
   try {
     // A crawl makes up to ~100 outbound requests: keep this tight.
-    const limited = rateLimit(request, 'crawl', 3);
+    const limited = await rateLimit(request, 'crawl', 3);
     if (limited) return limited;
 
     let body: { url?: unknown; maxPages?: unknown; maxDepth?: unknown };

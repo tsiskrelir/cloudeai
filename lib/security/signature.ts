@@ -4,21 +4,38 @@
 // stores results with a valid signature, so nobody can publish a made-up
 // "audit report" under this site's name by POSTing arbitrary JSON.
 //
-// Set SHARE_SECRET (any long random string) in production. Without it a random
-// secret is generated per process, which works but means results audited
-// before a restart can no longer be shared.
+// Every server instance must use the same key, or a result audited on one
+// instance cannot be shared through another. Where the key comes from:
+// 1. SHARE_SECRET (any long random string): set this in production.
+// 2. Otherwise a key derived from the Redis token, which every instance of a
+//    Vercel deployment with Redis connected already shares.
+// 3. Otherwise a random key per process: sharing then only works for results
+//    from the same process (on Vercel: the same instance, so mostly not).
 
 import crypto from 'crypto';
+import { redisConfig } from '../storage/redis';
 
 let fallbackSecret: string | null = null;
 
-function getSecret(): string {
+export type SigningKeySource = 'configured' | 'derived' | 'ephemeral';
+
+export function signingKeySource(): SigningKeySource {
   const configured = process.env.SHARE_SECRET;
-  if (configured && configured.length >= 16) return configured;
+  if (configured && configured.length >= 16) return 'configured';
+  return redisConfig() ? 'derived' : 'ephemeral';
+}
+
+function getSecret(): string {
+  const source = signingKeySource();
+  if (source === 'configured') return process.env.SHARE_SECRET as string;
+  if (source === 'derived') {
+    // One-way: the derived key does not reveal the token.
+    return crypto.createHmac('sha256', redisConfig()!.token).update('cloudeai/share-signature/v1').digest('hex');
+  }
   if (!fallbackSecret) {
     fallbackSecret = crypto.randomBytes(32).toString('hex');
     if (process.env.NODE_ENV === 'production') {
-      console.warn('[security] SHARE_SECRET is not set (or shorter than 16 chars); using a per-process secret. Share links only work for audits made since the last restart.');
+      console.warn('[security] SHARE_SECRET is not set (or shorter than 16 chars) and no Redis is configured; using a per-process secret. Results can only be shared through the process that audited them.');
     }
   }
   return fallbackSecret;
