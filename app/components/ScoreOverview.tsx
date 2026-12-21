@@ -1,5 +1,6 @@
 'use client';
 
+import { SCORE_RULES } from '@/lib/audit/score';
 import React from 'react';
 import { Icons } from './Icons';
 import { COLORS, getScoreColor } from './constants';
@@ -44,8 +45,12 @@ export const ScoreOverview = ({ results, expanded, setExpanded, exportData, expo
             </div>
           </div>
           <div className="mt-4 text-center">
-            <div className="font-semibold text-gray-800">{results.score >= 90 ? 'Excellent!' : results.score >= 70 ? 'Good' : results.score >= 50 ? 'Average' : 'Needs Improvement'}</div>
+            <div className="font-semibold text-gray-800">{results.score >= 90 ? 'Excellent' : results.score >= 70 ? 'Good' : results.score >= 50 ? 'Average' : 'Needs Improvement'}</div>
             <div className="text-sm text-gray-500 mt-1 truncate max-w-xs">{results.url}</div>
+            <details className="mt-2 text-left max-w-xs">
+              <summary className="text-xs text-gray-500 cursor-pointer hover:text-gray-700">How is this calculated?</summary>
+              <p className="mt-1 text-xs text-gray-600">{SCORE_RULES} Not measured here: Core Web Vitals from real users, JavaScript-rendered content, and other pages of the site.</p>
+            </details>
           </div>
         </div>
 

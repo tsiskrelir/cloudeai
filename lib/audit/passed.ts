@@ -14,7 +14,7 @@ export function collectPassed(data: PageAnalysis): string[] {
   if (images.withoutAlt === 0 && images.total > 0) passed.push('All images have alt ✓');
   if (images.withoutDimensions === 0 && images.total > 0) passed.push('Images have dimensions ✓');
   if (links.broken === 0) passed.push('No broken links ✓');
-  if (schema.count > 0 && schema.invalid === 0) passed.push(`Schema.org (${schema.types.join(', ')}) ✓`);
+  if (schema.count > 0 && schema.invalid === 0) passed.push(`Schema.org without errors (${schema.types.join(', ')}) ✓`);
   if (social.isComplete) passed.push('Open Graph complete ✓');
   if (social.twitter.card) passed.push('Twitter Card ✓');
   if (accessibility.hasLangAttribute) passed.push(`lang: ${technical.language} ✓`);
@@ -23,7 +23,6 @@ export function collectPassed(data: PageAnalysis): string[] {
   if (technical.favicon) passed.push('Favicon ✓');
   if (technical.appleTouchIcon) passed.push('Apple Touch Icon ✓');
   if (technical.charset) passed.push('Charset ✓');
-  if (technical.llmsTxt.found) passed.push('llms.txt ✓');
   if (international.hreflangs.length > 0 && international.hasXDefault && international.hasSelfReference) passed.push(`Hreflang (${international.hreflangs.length}) ✓`);
   if (security.isHttps) passed.push('HTTPS ✓');
   if (security.mixedContentCount === 0 && security.isHttps) passed.push('No mixed content ✓');

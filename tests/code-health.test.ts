@@ -73,12 +73,12 @@ describe('issue IDs', () => {
     const block = (json: object) => `<script type="application/ld+json">${JSON.stringify(json)}</script>`;
     const html = `<html lang="en"><head><title>t</title>
       ${block({ '@context': 'https://schema.org', '@type': 'WebSite', name: 'x', url: 'https://example.org/' })}
-      ${block({ '@context': 'https://schema.org', '@type': 'Article' })}
-      ${block({ '@context': 'https://schema.org', '@type': 'Article' })}
+      ${block({ '@context': 'https://schema.org', '@type': 'Event' })}
+      ${block({ '@context': 'https://schema.org', '@type': 'Event' })}
     </head><body><h1>x</h1></body></html>`;
     const result = await runAudit(html, 'https://example.org/');
     const schemaIds = result.issues.map((i) => i.id).filter((id) => id.startsWith('schema-fields-'));
-    expect(schemaIds).toEqual(['schema-fields-article', 'schema-fields-article-2']);
+    expect(schemaIds).toEqual(['schema-fields-event', 'schema-fields-event-2']);
   });
 
   it('result carries no internal helper data and no removed sections', async () => {

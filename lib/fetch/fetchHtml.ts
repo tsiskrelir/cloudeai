@@ -197,9 +197,12 @@ export async function checkImageSize(
 
   const LARGE_SIZE_THRESHOLD = 500 * 1024; // 500KB
   const oldFormats = ['image/jpeg', 'image/png', 'image/gif', 'image/bmp'];
+  // Converting icons and flags gains nothing measurable.
+  const OLD_FORMAT_MIN_BYTES = 10 * 1024;
+  const unique = [...new Map(images.map((img) => [img.src, img])).values()];
 
-  for (let i = 0; i < images.length; i += concurrency) {
-    const batch = images.slice(i, i + concurrency);
+  for (let i = 0; i < unique.length; i += concurrency) {
+    const batch = unique.slice(i, i + concurrency);
     await Promise.all(
       batch.map(async (img) => {
         try {
@@ -218,15 +221,15 @@ export async function checkImageSize(
             if (contentLength > LARGE_SIZE_THRESHOLD) {
               const sizeKB = Math.round(contentLength / 1024);
               largeList.push({
-                src: img.src.substring(0, 100),
+                src: img.src,
                 size: `${sizeKB}KB`,
                 type: contentType,
               });
             }
 
-            if (contentType && oldFormats.some(f => contentType.includes(f))) {
+            if (contentType && oldFormats.some(f => contentType.includes(f)) && contentLength >= OLD_FORMAT_MIN_BYTES) {
               oldFormatList.push({
-                src: img.src.substring(0, 100),
+                src: img.src,
                 type: contentType,
               });
             }

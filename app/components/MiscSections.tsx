@@ -181,9 +181,9 @@ export const MobileSection = ({ results, expanded, setExpanded }: SectionProps) 
             <div className={`text-xl font-bold ${results.mobile.hasWidthDeviceWidth ? 'text-green-700' : 'text-yellow-700'}`}>{results.mobile.hasWidthDeviceWidth ? '✓' : '✗'}</div>
             <div className="text-xs text-gray-600">Width Device</div>
           </div>
-          <div className={`p-3 rounded-lg text-center ${results.mobile.hasMediaQueries ? 'bg-green-50' : 'bg-yellow-50'}`}>
-            <div className={`text-xl font-bold ${results.mobile.hasMediaQueries ? 'text-green-700' : 'text-yellow-700'}`}>{results.mobile.hasMediaQueries ? '✓' : '✗'}</div>
-            <div className="text-xs text-gray-600">Media Queries</div>
+          <div className={`p-3 rounded-lg text-center ${results.mobile.hasMediaQueries ? 'bg-green-50' : results.mobile.responsiveUnknown ? 'bg-gray-50' : 'bg-yellow-50'}`}>
+            <div className={`text-xl font-bold ${results.mobile.hasMediaQueries ? 'text-green-700' : results.mobile.responsiveUnknown ? 'text-gray-500' : 'text-yellow-700'}`}>{results.mobile.hasMediaQueries ? '✓' : results.mobile.responsiveUnknown ? '?' : '✗'}</div>
+            <div className="text-xs text-gray-600">{!results.mobile.hasMediaQueries && results.mobile.responsiveUnknown ? 'Media Queries (in linked CSS, not checked)' : 'Media Queries'}</div>
           </div>
           <div className={`p-3 rounded-lg text-center ${results.mobile.horizontalScrollRisk ? 'bg-red-50' : 'bg-green-50'}`}>
             <div className={`text-xl font-bold ${results.mobile.horizontalScrollRisk ? 'text-red-700' : 'text-green-700'}`}>{results.mobile.horizontalScrollRisk ? '✗' : '✓'}</div>
@@ -197,8 +197,8 @@ export const MobileSection = ({ results, expanded, setExpanded }: SectionProps) 
             <div className="text-xs text-gray-600">Media Queries</div>
           </div>
           <div className="p-3 bg-gray-50 rounded-lg">
-            <div className="text-lg font-bold" style={{ color: COLORS.primary }}>{results.mobile.responsiveImagesCount || 0}/{results.mobile.totalImages || 0}</div>
-            <div className="text-xs text-gray-600">Responsive Images</div>
+            <div className="text-lg font-bold" style={{ color: COLORS.primary }}>{results.mobile.responsiveImagesCount || 0}/{results.mobile.srcsetCandidates ?? 0}</div>
+            <div className="text-xs text-gray-600">Responsive Images <span className="text-gray-400">(of {results.mobile.srcsetCandidates ?? 0} content images; icons and SVGs excluded)</span></div>
           </div>
           <div className={`p-3 rounded-lg ${results.mobile.smallTapTargets > 0 ? 'bg-yellow-50' : 'bg-green-50'}`}>
             <div className={`text-lg font-bold ${results.mobile.smallTapTargets > 0 ? 'text-yellow-700' : 'text-green-700'}`}>{results.mobile.smallTapTargets || 0}</div>
@@ -280,7 +280,7 @@ export const MobileSection = ({ results, expanded, setExpanded }: SectionProps) 
               </div>
             )}
 
-            {!results.mobile.hasMediaQueries && (
+            {!results.mobile.hasMediaQueries && !results.mobile.responsiveUnknown && (
               <div className="p-3 bg-white rounded-lg border-l-3 border-orange-500">
                 <div className="font-medium text-orange-800">{results.mobile.hasViewport ? '1' : '2'}. Add CSS media queries for responsive layout</div>
                 <p className="text-gray-600 mt-1">Add breakpoints to your CSS to adapt layout for different screen sizes:</p>
@@ -333,9 +333,9 @@ img, video, table { max-width: 100%; height: auto; }
               </div>
             )}
 
-            {(results.mobile.responsiveImagesCount || 0) < (results.mobile.totalImages || 0) && (results.mobile.totalImages || 0) > 0 && (
+            {(results.mobile.responsiveImagesCount || 0) < (results.mobile.srcsetCandidates ?? 0) && (
               <div className="p-3 bg-white rounded-lg border-l-3 border-blue-500">
-                <div className="font-medium text-blue-800">Make images responsive ({results.mobile.responsiveImagesCount || 0}/{results.mobile.totalImages || 0} responsive)</div>
+                <div className="font-medium text-blue-800">Make images responsive ({results.mobile.responsiveImagesCount || 0}/{results.mobile.srcsetCandidates ?? 0} content images have srcset)</div>
                 <p className="text-gray-600 mt-1">Use <code className="bg-gray-100 px-1 rounded">srcset</code> and <code className="bg-gray-100 px-1 rounded">sizes</code> for responsive images:</p>
                 <pre className="mt-2 p-2 bg-gray-800 text-green-400 rounded text-xs overflow-x-auto">{`<img
   src="image-800.jpg"
@@ -347,36 +347,6 @@ img, video, table { max-width: 100%; height: auto; }
               </div>
             )}
 
-            {!results.mobile.hasManifest && (
-              <div className="p-3 bg-white rounded-lg border-l-3 border-gray-400">
-                <div className="font-medium text-gray-800">Add Web App Manifest (PWA)</div>
-                <p className="text-gray-600 mt-1">Create a <code className="bg-gray-100 px-1 rounded">manifest.json</code> in your root directory and link it in <code className="bg-gray-100 px-1 rounded">&lt;head&gt;</code>:</p>
-                <pre className="mt-2 p-2 bg-gray-800 text-green-400 rounded text-xs overflow-x-auto">{`<!-- In <head> -->
-<link rel="manifest" href="/manifest.json">
-
-// manifest.json
-{
-  "name": "Your Site Name",
-  "short_name": "Site",
-  "start_url": "/",
-  "display": "standalone",
-  "theme_color": "#1d4ed8",
-  "background_color": "#ffffff",
-  "icons": [
-    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }
-  ]
-}`}</pre>
-              </div>
-            )}
-
-            {!results.mobile.hasThemeColor && (
-              <div className="p-3 bg-white rounded-lg border-l-3 border-gray-400">
-                <div className="font-medium text-gray-800">Add theme color</div>
-                <p className="text-gray-600 mt-1">Set the browser address bar color on mobile:</p>
-                <pre className="mt-2 p-2 bg-gray-800 text-green-400 rounded text-xs overflow-x-auto">{`<meta name="theme-color" content="#1d4ed8">`}</pre>
-              </div>
-            )}
 
             {!results.mobile.hasAppleTouchIcon && (
               <div className="p-3 bg-white rounded-lg border-l-3 border-gray-400">
@@ -402,7 +372,10 @@ export const PerformanceSection = ({ results, expanded, setExpanded }: SectionPr
       </div>
       <div className={`p-4 rounded-lg text-center ${results.performance.renderBlockingScripts > 3 ? 'bg-red-50' : 'bg-green-50'}`}>
         <div className={`text-2xl font-bold ${results.performance.renderBlockingScripts > 3 ? 'text-red-700' : 'text-green-700'}`}>{results.performance.renderBlockingScripts}</div>
-        <div className="text-sm text-gray-500">Render Blocking</div>
+        <div className="text-sm text-gray-500">Render-blocking scripts</div>
+        {results.performance.parserBlockingBodyScripts > 0 && (
+          <div className="text-xs text-gray-500 mt-1">+{results.performance.parserBlockingBodyScripts} blocking in body</div>
+        )}
       </div>
       <div className="p-4 bg-gray-50 rounded-lg text-center">
         <div className="text-2xl font-bold text-gray-800">{results.performance.preloads}</div>
@@ -474,7 +447,8 @@ export const LoadedFilesSection = ({ results, expanded, setExpanded }: SectionPr
                     {file.async && <span className="mr-2">async</span>}
                     {file.defer && <span className="mr-2">defer</span>}
                     {file.module && <span className="mr-2">module</span>}
-                    {!file.async && !file.defer && !file.module && <span>blocking</span>}
+                    {file.blocking === 'head' && <span className="text-red-600">render-blocking (in &lt;head&gt;)</span>}
+                    {file.blocking === 'body' && <span className="text-amber-600">parser-blocking (in body)</span>}
                   </div>
                 </div>
               ))}
@@ -523,7 +497,7 @@ export const SecuritySection = ({ results, expanded, setExpanded }: SectionProps
       </div>
       <div className={`text-center p-4 rounded-lg ${results.links.unsafeExternalCount === 0 ? 'bg-green-50' : 'bg-yellow-50'}`}>
         <div className={`text-2xl font-bold ${results.links.unsafeExternalCount === 0 ? 'text-green-700' : 'text-yellow-700'}`}>{results.links.unsafeExternalCount}</div>
-        <div className="text-sm text-gray-600">Unsafe Links</div>
+        <div className="text-sm text-gray-600" title="External links with target=_blank and no rel=noopener. Modern browsers add noopener themselves; this matters only for old browsers.">target=_blank without noopener</div>
       </div>
       <div className="text-center p-4 bg-gray-50 rounded-lg">
         <div className="text-2xl font-bold text-gray-700">{results.security.protocolRelativeCount}</div>
@@ -567,56 +541,75 @@ export const SchemaSection = ({ results, expanded, setExpanded }: SectionProps) 
         </div>
 
         <div className="mt-4 grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="p-3 rounded-lg text-center bg-gray-50">
+            <div className="text-xl font-bold text-gray-700">{results.schema.count}</div>
+            <div className="text-xs text-gray-500">Entities</div>
+          </div>
           <div className={`p-3 rounded-lg text-center ${results.schema.valid > 0 ? 'bg-green-50' : 'bg-gray-50'}`}>
             <div className={`text-xl font-bold ${results.schema.valid > 0 ? 'text-green-700' : 'text-gray-500'}`}>{results.schema.valid}</div>
-            <div className="text-xs text-gray-500">Valid</div>
+            <div className="text-xs text-gray-500">Without errors</div>
           </div>
           <div className={`p-3 rounded-lg text-center ${results.schema.invalid > 0 ? 'bg-red-50' : 'bg-gray-50'}`}>
             <div className={`text-xl font-bold ${results.schema.invalid > 0 ? 'text-red-700' : 'text-gray-500'}`}>{results.schema.invalid}</div>
-            <div className="text-xs text-gray-500">Invalid</div>
+            <div className="text-xs text-gray-500">With errors{results.schema.parseErrors ? ` (${results.schema.parseErrors} invalid JSON)` : ''}</div>
           </div>
-          <div className={`p-3 rounded-lg text-center ${results.schema.missingContext > 0 ? 'bg-yellow-50' : 'bg-gray-50'}`}>
-            <div className={`text-xl font-bold ${results.schema.missingContext > 0 ? 'text-yellow-700' : 'text-gray-500'}`}>{results.schema.missingContext}</div>
-            <div className="text-xs text-gray-500">Missing @context</div>
-          </div>
-          <div className="p-3 rounded-lg text-center bg-gray-50">
-            <div className="text-xl font-bold text-gray-700">{results.schema.count}</div>
-            <div className="text-xs text-gray-500">Total</div>
+          <div className={`p-3 rounded-lg text-center ${(results.schema.withWarnings ?? 0) > 0 ? 'bg-yellow-50' : 'bg-gray-50'}`}>
+            <div className={`text-xl font-bold ${(results.schema.withWarnings ?? 0) > 0 ? 'text-yellow-700' : 'text-gray-500'}`}>{results.schema.withWarnings ?? 0}</div>
+            <div className="text-xs text-gray-500">With warnings</div>
           </div>
         </div>
 
-        <div className="mt-4 p-3 bg-gray-50 rounded-lg">
-          <div className="text-sm font-medium text-gray-700 mb-2">Rich Results Eligibility</div>
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
-            <CheckBadge ok={results.schema.hasOrganization} label="Organization" />
-            <CheckBadge ok={results.schema.hasBreadcrumb} label="Breadcrumb" />
-            <CheckBadge ok={results.schema.hasFAQ} label="FAQ" />
-            <CheckBadge ok={results.schema.hasHowTo} label="HowTo" />
-            <CheckBadge ok={results.schema.hasWebSiteSearch} label="SearchBox" />
+        {(() => {
+          const features = results.schema.details.filter((d) => d.richResult);
+          if (features.length === 0) return null;
+          const label = { eligible: 'Eligible', 'missing-required': 'Missing required properties', retired: 'Retired by Google', restricted: 'Restricted' } as const;
+          const tone = { eligible: 'bg-green-100 text-green-800', 'missing-required': 'bg-red-100 text-red-800', retired: 'bg-gray-200 text-gray-600', restricted: 'bg-yellow-100 text-yellow-800' } as const;
+          return (
+            <div className="mt-4 p-3 bg-gray-50 rounded-lg">
+              <div className="text-sm font-medium text-gray-700 mb-2">Google rich results <span className="text-xs text-gray-400 font-normal">(rules as of {results.schema.rulesDate ?? 'unknown'}; Google decides whether to show them)</span></div>
+              <div className="flex flex-wrap gap-2">
+                {features.map((d, i) => (
+                  <span key={i} className={`text-xs px-2 py-1 rounded ${tone[d.richResult!.status]}`} title={d.notes?.join(' ')}>
+                    {d.richResult!.feature}: {label[d.richResult!.status]}
+                  </span>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+
+        {((results.schema.duplicateEntities?.length ?? 0) > 0 || (results.schema.deprecatedTypes?.length ?? 0) > 0) && (
+          <div className="mt-4 p-3 bg-yellow-50 border border-yellow-200 rounded-lg text-sm text-yellow-900 space-y-1">
+            {results.schema.duplicateEntities?.map((d, i) => <p key={`d${i}`}>{d}</p>)}
+            {results.schema.deprecatedTypes?.map((d, i) => <p key={`t${i}`}>{d.type} is deprecated: use {d.replacement}.</p>)}
           </div>
-        </div>
+        )}
 
         {results.schema.details && results.schema.details.length > 0 && (
           <details className="mt-4">
-            <summary className="cursor-pointer text-sm font-medium text-gray-700 hover:text-gray-900">Schema Validation Details</summary>
-            <div className="mt-2 space-y-2 max-h-64 overflow-auto">
-              {results.schema.details.map((schema, i) => (
-                <div key={i} className={`p-3 rounded-lg ${schema.valid ? 'bg-green-50 border border-green-200' : 'bg-red-50 border border-red-200'}`}>
-                  <div className="flex items-center justify-between">
-                    <span className={`font-medium ${schema.valid ? 'text-green-800' : 'text-red-800'}`}>{schema.type}</span>
-                    <span className={`text-xs px-2 py-0.5 rounded ${schema.valid ? 'bg-green-200 text-green-800' : 'bg-red-200 text-red-800'}`}>
-                      {schema.valid ? '✓ Valid' : '✗ Invalid'}
-                    </span>
+            <summary className="cursor-pointer text-sm font-medium text-gray-700 hover:text-gray-900">Schema validation details</summary>
+            <div className="mt-2 space-y-2 max-h-96 overflow-auto">
+              {results.schema.details.map((schema, i) => {
+                const errors = schema.errors ?? schema.issues ?? [];
+                const warnings = schema.warnings ?? [];
+                const status = !schema.valid ? 'errors' : warnings.length ? 'warnings' : 'ok';
+                const box = { errors: 'bg-red-50 border-red-200', warnings: 'bg-yellow-50 border-yellow-200', ok: 'bg-green-50 border-green-200' }[status];
+                const badge = { errors: 'bg-red-200 text-red-800', warnings: 'bg-yellow-200 text-yellow-800', ok: 'bg-green-200 text-green-800' }[status];
+                return (
+                  <div key={i} className={`p-3 rounded-lg border ${box}`}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-gray-800">{schema.type} <span className="text-xs text-gray-400">#{schema.index}</span></span>
+                      <span className={`text-xs px-2 py-0.5 rounded ${badge}`}>
+                        {status === 'errors' ? `✗ ${errors.length} error${errors.length === 1 ? '' : 's'}` : status === 'warnings' ? `${warnings.length} warning${warnings.length === 1 ? '' : 's'}` : '✓ No problems'}
+                      </span>
+                    </div>
+                    {schema.id && <div className="text-xs text-gray-500 mt-1 break-all">@id: {schema.id}</div>}
+                    {errors.length > 0 && <ul className="mt-2 text-xs text-red-700 space-y-1">{errors.map((e, j) => <li key={j}>• {e}</li>)}</ul>}
+                    {warnings.length > 0 && <ul className="mt-2 text-xs text-yellow-800 space-y-1">{warnings.map((w, j) => <li key={j}>• {w}</li>)}</ul>}
+                    {(schema.notes?.length ?? 0) > 0 && <ul className="mt-2 text-xs text-gray-600 space-y-1">{schema.notes.map((n, j) => <li key={j}>ℹ {n}</li>)}</ul>}
                   </div>
-                  {schema.issues && schema.issues.length > 0 && (
-                    <ul className="mt-2 text-xs text-red-700 space-y-1">
-                      {schema.issues.map((issue, j) => (
-                        <li key={j}>• {issue}</li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           </details>
         )}
@@ -662,7 +655,7 @@ export const PlatformSection = ({ results, expanded, setExpanded }: SectionProps
 );
 
 /* ─── AI Content ─────────────────────────────────────────────────────── */
-const AI_SUPPORTED_LANGS = ['en'];
+const AI_SUPPORTED_LANGS = ['en', 'de'];
 // This is a phrase count, not an authorship test: the phrases are ordinary English
 // and people use them too. The wording says what was measured, nothing more.
 const getAiScoreLabel = (score: number) => score >= 50 ? 'High phrase density' : score >= 30 ? 'Moderate phrase density' : 'Low phrase density';
@@ -690,12 +683,12 @@ export const AiContentSection = ({ results, expanded, setExpanded }: SectionProp
             <div className="flex items-start gap-3">
               <span className="text-blue-600 mt-0.5"><Icons.Alert /></span>
               <div>
-                <div className="font-medium text-blue-800">AI Detection Not Available for {langNames[detectedLang] || detectedLang}</div>
+                <div className="font-medium text-blue-800">Stock-phrase count not available for {langNames[detectedLang] || detectedLang}</div>
                 <div className="text-sm text-blue-700 mt-1">
-                  AI content detection is currently supported only for <strong>English</strong> language content. The detected content language is <strong>{langNames[detectedLang] || detectedLang}</strong>, so AI detection results would not be reliable for this page.
+                  The stock-phrase count is available for <strong>English</strong> and <strong>German</strong>. The content language is <strong>{langNames[detectedLang] || detectedLang}</strong>, so no count is shown.
                 </div>
                 <div className="text-xs text-blue-600 mt-2">
-                  AI phrase detection works by identifying patterns commonly used by large language models (e.g., &quot;delve into&quot;, &quot;it is important to note&quot;, &quot;in today&apos;s digital landscape&quot;). These patterns are language-specific and currently calibrated for English only.
+                  The count looks for phrases commonly used by large language models (e.g., &quot;delve into&quot;, &quot;it is important to note&quot;, &quot;in today&apos;s digital landscape&quot;). Phrase lists are language-specific.
                 </div>
               </div>
             </div>
@@ -737,17 +730,15 @@ export const AiContentSection = ({ results, expanded, setExpanded }: SectionProp
 
             {/* How scoring works */}
             <details className="mt-4">
-              <summary className="cursor-pointer text-sm font-medium text-gray-600 hover:text-gray-800">How AI detection scoring works</summary>
+              <summary className="cursor-pointer text-sm font-medium text-gray-600 hover:text-gray-800">What this measures, and what it does not</summary>
               <div className="mt-2 p-3 bg-gray-50 rounded-lg text-sm text-gray-600 space-y-2">
-                <p>The AI detection score is calculated by scanning page content for phrases and patterns commonly overused by large language models (LLMs) like ChatGPT, Claude, and others.</p>
-                <p>Each detected AI-typical phrase adds <strong>5 points per occurrence</strong> to the score (capped at 100%). The phrases include overused transitions (&quot;moreover&quot;, &quot;furthermore&quot;), filler expressions (&quot;it is important to note&quot;, &quot;in today&apos;s digital landscape&quot;), and buzzwords (&quot;leverage&quot;, &quot;streamline&quot;, &quot;game-changer&quot;).</p>
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-2">
-                  <div className="p-2 bg-green-50 rounded text-center"><div className="font-bold text-green-700">0-29%</div><div className="text-xs">Human-written</div></div>
-                  <div className="p-2 bg-yellow-50 rounded text-center"><div className="font-bold text-yellow-700">30-49%</div><div className="text-xs">Possibly AI-assisted</div></div>
-                  <div className="p-2 bg-orange-50 rounded text-center"><div className="font-bold text-orange-700">50-74%</div><div className="text-xs">Likely AI-generated</div></div>
-                  <div className="p-2 bg-red-50 rounded text-center"><div className="font-bold text-red-700">75-100%</div><div className="text-xs">Very likely AI</div></div>
+                <p>The page text is searched for stock phrases that language models overuse (&quot;delve into&quot;, &quot;it is important to note&quot;, &quot;in today&apos;s digital landscape&quot;; in German &quot;es ist wichtig zu beachten&quot;, &quot;in der heutigen schnelllebigen Welt&quot;). The figure is phrases per 1,000 words: 10 or more per 1,000 words shows as 100%, so long articles are not penalised for their length.</p>
+                <div className="grid grid-cols-3 gap-2 mt-2">
+                  <div className="p-2 bg-green-50 rounded text-center"><div className="font-bold text-green-700">0-29%</div><div className="text-xs">Low density</div></div>
+                  <div className="p-2 bg-yellow-50 rounded text-center"><div className="font-bold text-yellow-700">30-49%</div><div className="text-xs">Moderate density</div></div>
+                  <div className="p-2 bg-red-50 rounded text-center"><div className="font-bold text-red-700">50-100%</div><div className="text-xs">High density</div></div>
                 </div>
-                <p className="text-xs text-gray-500 mt-2"><strong>Note:</strong> This is a heuristic indicator, not a definitive classifier. Formal academic writing may score higher due to similar vocabulary patterns. The score helps identify content that may benefit from a more natural, conversational tone.</p>
+                <p className="text-xs text-gray-500 mt-2"><strong>It does not detect AI authorship.</strong> Current models, especially with a style prompt, rarely use these phrases, so a low figure says nothing about who wrote the text; formal writing can score high without any AI involved. Google does not penalise AI text as such; it demotes generic text that adds no information. The figure does not affect the score.</p>
               </div>
             </details>
           </>
@@ -790,3 +781,78 @@ export const TrustSection = ({ results, expanded, setExpanded }: SectionProps) =
     )}
   </Section>
 );
+
+/* ─── AI search (GEO) ────────────────────────────────────────────────── */
+export const GeoSection = ({ results, expanded, setExpanded }: SectionProps) => {
+  const geo = results.geo;
+  if (!geo) return null;
+  const purposeLabel = { search: 'AI search index', user: 'Fetches when a user asks', training: 'Model training' } as const;
+  const blockedSearch = geo.aiCrawlers.filter((c) => c.allowed === false && c.purpose !== 'training').length;
+  return (
+    <Section title="AI Search (GEO)" icon={Icons.Brain} id="geo" expanded={expanded} setExpanded={setExpanded}
+      badge={<span className={`px-2 py-0.5 rounded-full text-sm ${blockedSearch || geo.snippet.nosnippet ? 'bg-red-100 text-red-700' : 'bg-green-100 text-green-700'}`}>{blockedSearch || geo.snippet.nosnippet ? 'Restricted' : 'Open'}</span>}>
+      <div className="mt-4 space-y-4">
+        <div>
+          <div className="text-sm font-medium text-gray-700 mb-2">AI crawlers allowed by robots.txt for this page</div>
+          {!geo.robotsTxtChecked ? (
+            <p className="text-sm text-gray-500">robots.txt was not checked (pasted HTML or not reachable).</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead><tr className="text-left text-gray-500"><th className="py-1 pr-4">Agent</th><th className="py-1 pr-4">Owner</th><th className="py-1 pr-4">Purpose</th><th className="py-1">Access</th></tr></thead>
+                <tbody>
+                  {geo.aiCrawlers.map((c) => (
+                    <tr key={c.agent} className="border-t border-gray-100">
+                      <td className="py-1 pr-4 font-mono text-xs">{c.agent}</td>
+                      <td className="py-1 pr-4">{c.owner}</td>
+                      <td className="py-1 pr-4 text-gray-600">{purposeLabel[c.purpose]}</td>
+                      <td className="py-1">{c.allowed ? <span className="text-green-700">Allowed</span> : <span className={c.purpose === 'training' ? 'text-gray-600' : 'text-red-700 font-medium'}>Blocked</span>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="text-xs text-gray-500 mt-2">Search and user agents decide whether AI assistants can cite this page. Blocking training crawlers is a separate choice and does not affect citations. robots.txt only; a firewall or CDN can still block these agents.</p>
+            </div>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className={`p-3 rounded-lg ${geo.snippet.nosnippet || geo.snippet.maxSnippet === 0 ? 'bg-red-50' : 'bg-green-50'}`}>
+            <div className="text-sm font-medium text-gray-800">Snippets</div>
+            <div className="text-xs text-gray-600 mt-1">{geo.snippet.nosnippet || geo.snippet.maxSnippet === 0 ? 'Switched off: AI Overviews cannot quote this page' : geo.snippet.maxSnippet !== null ? `max-snippet:${geo.snippet.maxSnippet}` : 'No limit'}</div>
+          </div>
+          <div className="p-3 rounded-lg bg-gray-50">
+            <div className="text-sm font-medium text-gray-800">data-nosnippet</div>
+            <div className="text-xs text-gray-600 mt-1">{geo.snippet.dataNosnippet} element(s) excluded from snippets</div>
+          </div>
+          <div className={`p-3 rounded-lg ${results.platform.isCSR ? 'bg-red-50' : 'bg-green-50'}`}>
+            <div className="text-sm font-medium text-gray-800">Content without JavaScript</div>
+            <div className="text-xs text-gray-600 mt-1">{results.content.wordCount} words in the HTML as served{results.platform.isCSR ? ': the page needs JavaScript, which most AI crawlers do not run' : ''}</div>
+          </div>
+        </div>
+
+        {geo.businessNames.length > 0 && (
+          <div>
+            <div className="text-sm font-medium text-gray-700 mb-2">Business name by source</div>
+            <ul className="text-sm space-y-1">
+              {geo.businessNames.map((n, i) => <li key={i}><span className="text-gray-500">{n.source}:</span> {n.name}</li>)}
+            </ul>
+            {geo.nameConflicts.length > 0 && <div className="mt-2 p-2 bg-yellow-50 border border-yellow-200 rounded text-xs text-yellow-900">{geo.nameConflicts.join('. ')}.</div>}
+          </div>
+        )}
+
+        {(geo.blockedTrustPages.length > 0 || geo.schemaPageMismatches.length > 0 || geo.llmsDuplicateDescriptions.length > 0 || geo.authorArchivesBlocked) && (
+          <div>
+            <div className="text-sm font-medium text-gray-700 mb-2">Cross-checks</div>
+            <ul className="text-sm text-gray-700 space-y-1">
+              {geo.blockedTrustPages.map((b, i) => <li key={`b${i}`}>• robots.txt blocks the {b.kind} page <span className="break-all">{b.href}</span></li>)}
+              {geo.authorArchivesBlocked && geo.blockedTrustPages.length === 0 && <li>• robots.txt blocks WordPress author archives (/author/)</li>}
+              {geo.schemaPageMismatches.map((m, i) => <li key={`m${i}`}>• {m}</li>)}
+              {geo.llmsDuplicateDescriptions.map((d, i) => <li key={`l${i}`}>• llms.txt gives these pages the same description: {d}</li>)}
+            </ul>
+          </div>
+        )}
+      </div>
+    </Section>
+  );
+};

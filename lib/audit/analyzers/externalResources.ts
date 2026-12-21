@@ -1,5 +1,6 @@
 // lib/audit/analyzers/externalResources.ts
 import type { ExternalResourcesData } from '../types';
+import { scriptBlocking } from './performance';
 
 export function analyzeExternalResources(doc: Document, sourceUrl: string): ExternalResourcesData {
   let sourceDomain = '';
@@ -40,7 +41,7 @@ export function analyzeExternalResources(doc: Document, sourceUrl: string): Exte
 
   // JavaScript Files
   const scripts = doc.querySelectorAll('script[src]');
-  const jsFiles: { url: string; isThirdParty: boolean; async: boolean; defer: boolean; module: boolean }[] = [];
+  const jsFiles: ExternalResourcesData['jsFiles'] = [];
 
   scripts.forEach((script) => {
     const src = script.getAttribute('src');
@@ -50,7 +51,8 @@ export function analyzeExternalResources(doc: Document, sourceUrl: string): Exte
         isThirdParty: isThirdParty(src),
         async: script.hasAttribute('async'),
         defer: script.hasAttribute('defer'),
-        module: script.getAttribute('type') === 'module'
+        module: script.getAttribute('type') === 'module',
+        blocking: scriptBlocking(script),
       });
     }
   });

@@ -9,13 +9,15 @@ export type AnalyzedContent = ContentData & { languageGuess: LanguageGuess };
 /** Everything the analyzers produce for one page: the input of collectIssues and collectPassed. */
 export type PageAnalysis = Pick<
   AuditResult,
-  'technical' | 'international' | 'links' | 'images' | 'schema' | 'social' | 'accessibility' | 'dom' | 'performance' | 'security' | 'platform' | 'trustSignals' | 'mobile' | 'urlStructure'
+  'technical' | 'international' | 'links' | 'images' | 'schema' | 'social' | 'accessibility' | 'dom' | 'performance' | 'security' | 'platform' | 'trustSignals' | 'mobile' | 'urlStructure' | 'geo'
 > & { content: AnalyzedContent };
 
 export interface AuditOptions {
   robotsTxt?: string | null;
   sitemapFound?: boolean;
   llmsTxtFound?: boolean;
+  /** Content of /llms.txt, when fetched. */
+  llmsTxt?: string | null;
   /** Response headers of the page (lower-case names), when it was fetched. */
   headers?: Record<string, string | string[] | undefined>;
 }

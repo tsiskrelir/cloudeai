@@ -30,6 +30,7 @@ import {
   SecuritySection,
   InternationalSection,
   SchemaSection,
+  GeoSection,
   SocialSection,
   PlatformSection,
   AiContentSection,
@@ -557,6 +558,7 @@ export default function SEOChecker() {
             <SocialSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <PlatformSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <AiContentSection results={results} expanded={expanded} setExpanded={setExpanded} />
+            <GeoSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <TrustSection results={results} expanded={expanded} setExpanded={setExpanded} />
           </div>
         )}
