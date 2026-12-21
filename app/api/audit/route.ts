@@ -31,7 +31,7 @@ const MAX_BODY_SIZE = MAX_HTML_SIZE + 64 * 1024;
 type Severity = AuditIssue['severity'];
 
 const issue = (id: string, severity: Severity, category: string, text: string, location: string, fix: string, details: string): AuditIssue => ({
-  id, severity, category, issue: text, issueGe: text, location, fix, fixGe: fix, details,
+  id, severity, category, issue: text, location, fix, details,
 });
 
 const settled = <T,>(r: PromiseSettledResult<T>): T | null => (r.status === 'fulfilled' ? r.value : null);

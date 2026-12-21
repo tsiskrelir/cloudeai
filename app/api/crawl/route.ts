@@ -46,7 +46,12 @@ export async function POST(request: NextRequest) {
     const robotsTxt = await fetchRobotsTxt(baseUrl);
     const robotsValidation = robotsTxt ? validateRobotsTxt(robotsTxt) : null;
     const sitemapData = await parseSitemap(baseUrl, 1000, robotsValidation?.sitemaps ?? []);
-    const crawlResult = await crawlSite(parsedUrl.href, maxPages, maxDepth);
+    const crawlResult = await crawlSite(parsedUrl.href, {
+      maxPages,
+      maxDepth,
+      robotsTxt,
+      sitemapUrls: sitemapData.urls.map((u) => u.loc),
+    });
 
     return NextResponse.json({
       crawl: crawlResult,

@@ -1,0 +1,69 @@
+// lib/audit/analyzers/international.ts
+import { contradictsDeclared, baseLang } from '../../checks/language';
+import type { LanguageGuess } from '../../checks/language';
+import type { HreflangTag, InternationalData } from '../types';
+import { normalizeUrlForComparison } from '../shared';
+
+export function analyzeInternational(doc: Document, sourceUrl: string, canonicalHref: string | null, htmlLang: string | null, languageGuess: LanguageGuess): InternationalData {
+  const hreflangs: HreflangTag[] = Array.from(doc.querySelectorAll('link[rel~="alternate" i][hreflang]')).map((link) => ({ hreflang: (link.getAttribute('hreflang') || '').trim(), href: (link.getAttribute('href') || '').trim() }));
+  const hasXDefault = hreflangs.some((h) => h.hreflang.toLowerCase() === 'x-default');
+  const sourceUrlNormalized = normalizeUrlForComparison(sourceUrl);
+  const hasSelfReference = hreflangs.some((h) => normalizeUrlForComparison(h.href) === sourceUrlNormalized);
+  const canonicalNormalized = normalizeUrlForComparison(canonicalHref);
+  const canonicalInHreflang = !canonicalHref || hreflangs.some((h) => normalizeUrlForComparison(h.href) === canonicalNormalized);
+
+  let langMatchesHreflang = true;
+  if (htmlLang && hreflangs.length > 0) {
+    const langCode = htmlLang.toLowerCase().split('-')[0];
+    langMatchesHreflang = hreflangs.some((h) => h.hreflang?.toLowerCase().split('-')[0] === langCode || h.hreflang.toLowerCase() === 'x-default');
+  }
+
+  // Does the content clearly contradict the language this page's own hreflang declares?
+  let contentMatchesHreflang = true;
+  let selfHreflangLang: string | null = null;
+  const selfHreflang = hreflangs.find((h) => h.hreflang.toLowerCase() !== 'x-default' && normalizeUrlForComparison(h.href) === sourceUrlNormalized);
+  if (selfHreflang) {
+    selfHreflangLang = baseLang(selfHreflang.hreflang);
+    contentMatchesHreflang = !contradictsDeclared(selfHreflangLang, languageGuess);
+  }
+
+  const issues: string[] = [];
+
+  // A conflict is the same hreflang code pointing to two different URLs.
+  // "de" plus "de-AT" is a normal setup (generic German + Austria), not a duplicate.
+  const duplicateHreflangs: string[] = [];
+  const urlsByCode = new Map<string, Set<string>>();
+  hreflangs.forEach((h) => {
+    const code = h.hreflang.toLowerCase();
+    if (!code) return;
+    const set = urlsByCode.get(code) || new Set<string>();
+    set.add(normalizeUrlForComparison(h.href));
+    urlsByCode.set(code, set);
+  });
+  urlsByCode.forEach((urls, code) => {
+    if (urls.size > 1) duplicateHreflangs.push(`${code} → ${urls.size} different URLs`);
+  });
+
+  // Hreflang targets with query strings or fragments are often not the canonical URL.
+  const nonCanonicalHreflangs: string[] = [];
+  const relative: string[] = [];
+  const invalidCodes: string[] = [];
+  hreflangs.forEach((h) => {
+    if (!/^https?:\/\//i.test(h.href)) relative.push(h.href || '(empty)');
+    else {
+      try {
+        const url = new URL(h.href);
+        if (url.search.length > 1) nonCanonicalHreflangs.push(`${h.hreflang}: has query params (${url.search})`);
+        if (url.hash.length > 1) nonCanonicalHreflangs.push(`${h.hreflang}: has fragment (${url.hash})`);
+      } catch {
+        relative.push(h.href);
+      }
+    }
+    // Language (ISO 639-1), optional script, optional region (ISO 3166-1 alpha-2 or UN M.49). Case does not matter.
+    if (h.hreflang.toLowerCase() !== 'x-default' && !/^[a-z]{2,3}(-[a-z]{4})?(-([a-z]{2}|\d{3}))?$/i.test(h.hreflang)) invalidCodes.push(h.hreflang || '(empty)');
+  });
+  if (relative.length > 0) issues.push(`Hreflang must use absolute URLs: ${relative.slice(0, 3).join(', ')}`);
+  if (invalidCodes.length > 0) issues.push(`Invalid hreflang code(s): ${invalidCodes.slice(0, 5).join(', ')}`);
+
+  return { hreflangs, hasXDefault, hasSelfReference, canonicalInHreflang, langMatchesHreflang, contentMatchesHreflang, selfHreflangLang, issues, duplicateHreflangs, nonCanonicalHreflangs };
+}

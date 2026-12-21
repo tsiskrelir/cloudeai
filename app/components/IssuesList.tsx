@@ -152,7 +152,7 @@ export const IssuesList = ({ results, expanded, setExpanded, ignoredIssues, togg
                 <button
                   onClick={() => toggleIgnoreIssue(issue.id)}
                   className="text-xs px-2 py-1 rounded bg-white/40 hover:bg-white/70 text-gray-500 hover:text-gray-800 transition-colors whitespace-nowrap"
-                  title="Ignore this issue type in all audits"
+                  title="Ignore this issue on this site"
                 >
                   Ignore
                 </button>

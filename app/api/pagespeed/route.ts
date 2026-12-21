@@ -33,8 +33,8 @@ export async function POST(request: NextRequest) {
 
     const strategy = body.strategy === 'desktop' ? 'desktop' : 'mobile';
     const result = await getPageSpeedInsights(url, strategy);
-
-    return NextResponse.json(result);
+    // A failed upstream call is not a 200 with a score of 0.
+    return NextResponse.json(result, { status: result.error ? 502 : 200 });
   } catch (error) {
     console.error('[PageSpeed]', error);
     return NextResponse.json({ error: 'PageSpeed analysis failed' }, { status: 500 });

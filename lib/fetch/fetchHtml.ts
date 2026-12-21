@@ -2,7 +2,7 @@ import { URL } from 'url';
 import tls from 'tls';
 import net from 'net';
 import type { IncomingHttpHeaders } from 'http';
-import type { FetchResult } from '../audit/types';
+import type { FetchResult, SiteTreeData, SiteTreeNode } from '../audit/types';
 import { requestUrl } from './request';
 import { assertSafeUrl, isPublicIp, privateHostsAllowed, safeLookup } from '../security/netguard';
 
@@ -432,21 +432,12 @@ export async function checkHttpsRedirect(baseUrl: string): Promise<{
 // Site tree (from sitemap URLs already loaded)
 // --------------------
 
-export interface SiteTreeNode {
-  path: string;
-  fullUrl: string;
-  children: SiteTreeNode[];
-  isCurrentPage?: boolean;
-  status?: number;
-  inSitemap?: boolean;
-}
-
 export function buildSiteTree(
   sitemapUrls: string[],
   currentPageUrl: string,
   isCurrentPage: (url: string) => boolean,
   maxUrls = 1000
-): { tree: SiteTreeNode; totalUrls: number; displayedUrls: number; sitemapUrls: string[]; currentPagePath: string[]; issues: { url: string; issue: string; status?: number }[] } {
+): SiteTreeData {
   const current = new URL(currentPageUrl);
   const host = current.hostname.replace(/^www\./, '');
   const root: SiteTreeNode = { path: '/', fullUrl: `${current.protocol}//${current.host}/`, children: [], inSitemap: false };

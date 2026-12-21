@@ -1,6 +1,8 @@
 'use client';
 
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
+import { toCsv, parseUrlList, hostOf, readJson, apiError } from './components/utils';
+import { loadHistory, saveHistory, clearHistory, mergeHistory } from './components/historyStore';
 
 // Types & constants
 import type { AuditResult } from './components/types';
@@ -49,6 +51,7 @@ export default function SEOChecker() {
   const [currentUrlIndex, setCurrentUrlIndex] = useState(0);
   const [totalUrls, setTotalUrls] = useState(0);
   const [auditHistory, setAuditHistory] = useState<AuditResult[]>([]);
+  const historyLoaded = useRef(false);
 
   // Ignore list — global, by issue ID
   const [ignoredIssues, setIgnoredIssues] = useState<string[]>([]);
@@ -69,93 +72,61 @@ export default function SEOChecker() {
     setExpanded(ALL_SECTIONS.reduce((acc, sectionId) => ({ ...acc, [sectionId]: expandAll }), {}));
   };
 
-  const handleAnalyze = async () => {
+  /**
+   * Audit the given URLs one by one. Takes the list as an argument: the sitemap
+   * button calls it right after setUrl(), before React has re-rendered.
+   */
+  const auditUrls = async (urls: string[]) => {
     setError('');
     setResults(null);
     setMultiResults([]);
     setLoading(true);
 
     try {
-      if (inputMode === 'url') {
-        const urls = url.split('\n').map(u => u.trim()).filter(u => u && u.startsWith('http'));
-        if (urls.length === 0) {
-          throw new Error('Please enter at least one valid URL. URL must start with http:// or https://');
-        }
+      if (urls.length === 0) {
+        throw new Error('Please enter at least one valid URL. URL must start with http:// or https://');
+      }
 
-        setTotalUrls(urls.length);
-        const successfulResults: AuditResult[] = [];
-        const failedUrls: string[] = [];
+      setTotalUrls(urls.length);
+      const successfulResults: AuditResult[] = [];
+      const failedUrls: string[] = [];
 
-        for (let i = 0; i < urls.length; i++) {
-          setCurrentUrlIndex(i + 1);
-          try {
-            const res = await fetch('/api/audit', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ url: urls[i] })
-            });
-
-            let data: any = null;
-            try {
-              data = await res.json();
-            } catch {
-              // Keep null and use HTTP-level details below
-            }
-
-            if (res.ok && data) {
-              successfulResults.push(data as AuditResult);
-            } else {
-              const apiMessage = data?.error || data?.details || data?.message || 'No error details from API';
-              failedUrls.push(`${urls[i]} — HTTP ${res.status} ${res.statusText}. ${apiMessage}`);
-            }
-          } catch (err) {
-            const reason = err instanceof Error ? err.message : 'Unknown network error';
-            failedUrls.push(`${urls[i]} — Request failed. ${reason}`);
-          }
-        }
-
-        if (successfulResults.length === 0) {
-          const fullReason = failedUrls.length > 0
-            ? `Failed to analyze all URLs:\n${failedUrls.join('\n')}`
-            : 'Failed to analyze any URLs for an unknown reason.';
-          throw new Error(fullReason);
-        }
-
-        setMultiResults(successfulResults);
-        setResults(successfulResults[0]);
-        setExpanded(ALL_SECTIONS.reduce((acc, s) => ({ ...acc, [s]: true }), {}));
-        saveToHistory(successfulResults);
-
-        if (failedUrls.length > 0) {
-          setError(`Some URLs could not be analyzed:\n${failedUrls.join('\n')}`);
-        }
-      } else {
-        const res = await fetch('/api/audit', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ html: htmlInput, url })
-        });
-
-        let data: any = null;
+      for (let i = 0; i < urls.length; i++) {
+        setCurrentUrlIndex(i + 1);
         try {
-          data = await res.json();
-        } catch {
-          // Keep null and report HTTP details below
-        }
+          const res = await fetch('/api/audit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url: urls[i] })
+          });
 
-        if (!res.ok) {
-          const apiMessage = data?.error || data?.details || data?.message || 'No error details from API';
-          throw new Error(`Audit failed. HTTP ${res.status} ${res.statusText}. ${apiMessage}`);
+          const data = await readJson(res);
+          if (res.ok && data) {
+            successfulResults.push(data as unknown as AuditResult);
+          } else {
+            const apiMessage = apiError(data);
+            failedUrls.push(`${urls[i]} — HTTP ${res.status} ${res.statusText}. ${apiMessage}`);
+          }
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : 'Unknown network error';
+          failedUrls.push(`${urls[i]} — Request failed. ${reason}`);
         }
+      }
 
-        if (!data) {
-          throw new Error(`Audit failed. HTTP ${res.status} ${res.statusText}. Empty response body.`);
-        }
+      if (successfulResults.length === 0) {
+        const fullReason = failedUrls.length > 0
+          ? `Failed to analyze all URLs:\n${failedUrls.join('\n')}`
+          : 'Failed to analyze any URLs for an unknown reason.';
+        throw new Error(fullReason);
+      }
 
-        setResults(data as AuditResult);
-        setMultiResults([data as AuditResult]);
-        setExpanded(ALL_SECTIONS.reduce((acc, s) => ({ ...acc, [s]: true }), {}));
-        saveToHistory([data as AuditResult]);
+      setMultiResults(successfulResults);
+      setResults(successfulResults[0]);
+      setExpanded(ALL_SECTIONS.reduce((acc, s) => ({ ...acc, [s]: true }), {}));
+      saveToHistory(successfulResults);
+
+      if (failedUrls.length > 0) {
+        setError(`Some URLs could not be analyzed:\n${failedUrls.join('\n')}`);
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'An unknown error occurred while running the audit.');
@@ -164,6 +135,48 @@ export default function SEOChecker() {
       setCurrentUrlIndex(0);
       setTotalUrls(0);
     }
+  };
+
+  const auditPastedHtml = async () => {
+    setError('');
+    setResults(null);
+    setMultiResults([]);
+    setLoading(true);
+
+    try {
+      const res = await fetch('/api/audit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ html: htmlInput, url })
+      });
+
+      const data = await readJson(res);
+      if (!res.ok) {
+        const apiMessage = apiError(data);
+        throw new Error(`Audit failed. HTTP ${res.status} ${res.statusText}. ${apiMessage}`);
+      }
+
+      if (!data) {
+        throw new Error(`Audit failed. HTTP ${res.status} ${res.statusText}. Empty response body.`);
+      }
+
+      const result = data as unknown as AuditResult;
+      setResults(result);
+      setMultiResults([result]);
+      setExpanded(ALL_SECTIONS.reduce((acc, s) => ({ ...acc, [s]: true }), {}));
+      saveToHistory([result]);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'An unknown error occurred while running the audit.');
+    } finally {
+      setLoading(false);
+      setCurrentUrlIndex(0);
+      setTotalUrls(0);
+    }
+  };
+
+  const handleAnalyze = () => {
+    if (inputMode === 'html') return auditPastedHtml();
+    return auditUrls(parseUrlList(url));
   };
 
   const handleDrop = useCallback((e: React.DragEvent) => {
@@ -186,7 +199,7 @@ export default function SEOChecker() {
     } else if (format === 'csv') {
       const rows = [['Category', 'Issue', 'Severity', 'Location', 'Fix']];
       results.issues.forEach(i => rows.push([i.category, i.issue, i.severity, i.location, i.fix]));
-      const csv = rows.map(r => r.map(c => `"${c}"`).join(',')).join('\n');
+      const csv = toCsv(rows);
       const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
       a.download = `seo-audit-${new Date().toISOString().split('T')[0]}.csv`; a.click();
@@ -226,19 +239,9 @@ export default function SEOChecker() {
   const saveToHistory = (items: AuditResult[]) => {
     if (!items.length) return;
     setAuditHistory((prev) => {
-      const merged = [...items, ...prev].filter((item, index, arr) =>
-        index === arr.findIndex((x) => x.url === item.url && x.timestamp === item.timestamp)
-      ).slice(0, 25);
-      // Try storing progressively fewer items if quota is exceeded
-      let stored = false;
-      for (let limit = merged.length; limit > 0 && !stored; limit = Math.floor(limit / 2)) {
-        try {
-          localStorage.setItem('seo-audit-history', JSON.stringify(merged.slice(0, limit)));
-          stored = true;
-        } catch {
-          // QuotaExceededError — retry with fewer items
-        }
-      }
+      const merged = mergeHistory(items, prev);
+      // Until the stored history has loaded, writing would overwrite it.
+      if (historyLoaded.current) void saveHistory(merged);
       return merged;
     });
   };
@@ -250,15 +253,25 @@ export default function SEOChecker() {
     setError('');
   };
 
-  const clearHistory = () => {
+  const handleClearHistory = () => {
     setAuditHistory([]);
-    localStorage.removeItem('seo-audit-history');
+    void clearHistory();
   };
 
-  // Ignore list
+  // Ignore list: entries are "host|issue-id", so ignoring an issue on one site
+  // leaves it visible on others. Entries saved before this (a bare ID) stay global.
+  const currentHost = results ? hostOf(results.url) : '';
+  const ignoredForCurrent = ignoredIssues.flatMap((entry) => {
+    const sep = entry.indexOf('|');
+    if (sep < 0) return [entry];
+    return entry.slice(0, sep) === currentHost ? [entry.slice(sep + 1)] : [];
+  });
   const toggleIgnoreIssue = (issueId: string) => {
     setIgnoredIssues(prev => {
-      const next = prev.includes(issueId) ? prev.filter(id => id !== issueId) : [...prev, issueId];
+      const key = `${currentHost}|${issueId}`;
+      const next = prev.includes(key) || prev.includes(issueId)
+        ? prev.filter(e => e !== key && e !== issueId)
+        : [...prev, key];
       try { localStorage.setItem('seo-audit-ignored', JSON.stringify(next)); } catch { /* quota */ }
       return next;
     });
@@ -309,7 +322,7 @@ export default function SEOChecker() {
       String(e.summary.totalChecks),
       String(e.summary.passedChecks),
     ]);
-    const csv = [header, ...rows].map(r => r.map(c => `"${c.replace(/"/g, '""')}"`).join(',')).join('\n');
+    const csv = toCsv([header, ...rows]);
     const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -347,15 +360,13 @@ export default function SEOChecker() {
     }
   };
 
-  const handleSitemapAnalyze = useCallback(() => {
-    if (foundSitemapUrls.length === 0) return;
-    const validUrls = foundSitemapUrls.filter(u => u.startsWith('http'));
+  const handleSitemapAnalyze = () => {
+    const validUrls = parseUrlList(foundSitemapUrls.join('\n'));
     if (validUrls.length === 0) return;
     setUrl(validUrls.join('\n'));
     setInputMode('url');
-    // handleAnalyze reads from state; invoke after state updates settle via a short timeout
-    setTimeout(handleAnalyze, 50);
-  }, [foundSitemapUrls, handleAnalyze]);
+    void auditUrls(validUrls);
+  };
 
   const createShareLink = async (audit: AuditResult) => {
     const res = await fetch('/api/share', {
@@ -384,15 +395,16 @@ export default function SEOChecker() {
   };
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem('seo-audit-history');
-      if (raw) {
-        const parsed = JSON.parse(raw) as AuditResult[];
-        if (Array.isArray(parsed)) setAuditHistory(parsed.slice(0, 25));
-      }
-    } catch {
-      setAuditHistory([]);
-    }
+    // Entries added while this loads (a shared audit) come first.
+    loadHistory().then((stored) => {
+      historyLoaded.current = true;
+      setAuditHistory((prev) => {
+        if (!prev.length) return stored;
+        const merged = mergeHistory(prev, stored);
+        void saveHistory(merged);
+        return merged;
+      });
+    });
     try {
       const raw = localStorage.getItem('seo-audit-ignored');
       if (raw) {
@@ -483,7 +495,7 @@ export default function SEOChecker() {
         {/* Audit History */}
         <AuditHistory
           auditHistory={auditHistory}
-          clearHistory={clearHistory}
+          clearHistory={handleClearHistory}
           loadHistoryEntry={loadHistoryEntry}
           copyShareLink={copyShareLink}
           exportBulkCsv={exportBulkCsv}
@@ -527,7 +539,7 @@ export default function SEOChecker() {
         {results && (
           <div className="space-y-6">
             <ScoreOverview results={results} expanded={expanded} setExpanded={setExpanded} exportData={exportData} exportPdf={exportPdf} pdfLoading={pdfLoading} copyShareLink={copyShareLink} />
-            <IssuesList results={results} expanded={expanded} setExpanded={setExpanded} ignoredIssues={ignoredIssues} toggleIgnoreIssue={toggleIgnoreIssue} />
+            <IssuesList results={results} expanded={expanded} setExpanded={setExpanded} ignoredIssues={ignoredForCurrent} toggleIgnoreIssue={toggleIgnoreIssue} />
             <PassedChecks results={results} expanded={expanded} setExpanded={setExpanded} />
             <SitemapSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <ContentSection results={results} expanded={expanded} setExpanded={setExpanded} />

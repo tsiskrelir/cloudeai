@@ -144,30 +144,40 @@ sudo certbot --apache -d seo.yourdomain.com
 ## Project Structure
 
 ```
-/var/www/seo-audit/
-├── app/
-│   ├── layout.tsx
-│   ├── page.tsx
-│   ├── globals.css
-│   ├── seochecker/
-│   │   └── page.tsx          # Main UI
-│   └── api/
-│       └── audit/
-│           └── route.ts      # API endpoint
-├── lib/
-│   ├── audit/
-│   │   ├── runAudit.ts       # Audit logic
-│   │   └── types.ts          # TypeScript types
-│   ├── checks/
-│   │   └── patterns.ts       # CMS/Framework patterns
-│   └── fetch/
-│       └── fetchHtml.ts      # HTML fetch + helpers
-├── package.json
-├── tsconfig.json
-├── next.config.js
-├── tailwind.config.js
-└── postcss.config.js
+app/
+├── page.tsx                  # The whole UI (client component)
+├── layout.tsx, globals.css
+├── components/               # Report sections, PDF report, history, comparison
+│   ├── types.ts              # Re-exports the result types from lib/audit/types.ts
+│   ├── utils.ts              # CSV export, URL list parsing
+│   └── historyStore.ts       # Audit history in IndexedDB
+└── api/
+    ├── audit/route.ts        # POST: audit one URL or pasted HTML (used by the UI)
+    ├── sitemap/route.ts      # POST: list the URLs of a sitemap (used by the UI)
+    ├── share/route.ts        # POST/GET: signed share links
+    ├── crawl/route.ts        # POST: crawl up to 50 pages of a site (API only)
+    └── pagespeed/route.ts    # POST: Lighthouse lab data + real-user Core Web Vitals (API only)
+lib/
+├── audit/
+│   ├── runAudit.ts           # Entry point: parses the HTML and runs the analyzers
+│   ├── analyzers/            # One file per area: technical, content, links, images, ...
+│   ├── issues.ts             # Turns analyzer output into issues with severity and fix
+│   ├── passed.ts             # Checks that passed
+│   ├── score.ts              # Score from issues and passed checks
+│   ├── shared.ts             # Helpers shared by the analyzers
+│   └── types.ts              # Result types, used by the API and the UI
+├── checks/                   # robots.txt parser, language detection, readability, CMS patterns
+├── fetch/                    # Safe HTTP client, sitemap loader, link/SSL/redirect checks, crawler
+└── security/                 # SSRF guard, rate limit, body limits, result signatures
+tests/                        # Vitest: fixture pages and unit tests
 ```
+
+### Adding a check
+
+1. Collect the data in the matching file in `lib/audit/analyzers/` and add the field to its type in `lib/audit/types.ts`.
+2. Raise the issue in `lib/audit/issues.ts`. Give it a fixed `id`: the ignore list stores it.
+3. Add a "passed" line in `lib/audit/passed.ts` if the check can pass.
+4. Add a test page or case under `tests/`.
 
 ---
 
@@ -204,7 +214,7 @@ pm2 stop seo-audit
 
 ### "Cannot find module 'jsdom'"
 ```bash
-npm install jsdom @types/jsdom
+npm ci
 ```
 
 ### Port 3000 is in use

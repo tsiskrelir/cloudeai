@@ -1,0 +1,250 @@
+// lib/audit/issues.ts
+import type { PageAnalysis } from './shared';
+import { contradictsDeclared, baseLang, langName } from '../checks/language';
+import type { LanguageGuess } from '../checks/language';
+import type { Severity, AuditIssue, SchemaItem } from './types';
+
+// Severity phrases in English
+const SEVERITY_PHRASES = {
+  critical: 'CRITICAL! Requires immediate attention.',
+  high: 'High priority! Significantly impacts SEO.',
+  medium: 'Medium priority. Recommended to fix.',
+  low: 'Low priority. Nice to have improvement.'
+};
+
+/** Stable, readable ID part: 'Hreflang must use absolute URLs' → 'hreflang-must-use-absolute-urls'. */
+const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
+
+const sameBase = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && baseLang(a) === baseLang(b);
+
+export function collectIssues(data: PageAnalysis): AuditIssue[] {
+  const issues: AuditIssue[] = [];
+  const { technical, international, content, links, images, schema, social, accessibility, dom, performance, security, platform, mobile } = data;
+
+  // Title - CRITICAL for SEO
+  if (!technical.title.value) issues.push({ id: 'no-title', severity: 'critical', category: 'Technical', issue: 'Missing title tag', location: '<head>', fix: 'Add <title>Your Page Title</title> in <head>', details: `${SEVERITY_PHRASES.critical} Title tag is the most important SEO element. Google uses it in search results. Without it, the page cannot rank properly.` });
+  else if (technical.title.length < 30) issues.push({ id: 'title-short', severity: 'medium', category: 'Technical', issue: `Title too short (${technical.title.length} chars)`, location: `<title>${technical.title.value}</title>`, fix: 'Expand to 30-60 characters with keywords', details: `${SEVERITY_PHRASES.medium} Current: "${technical.title.value}". Short titles lose ranking potential. Add target keywords.` });
+  else if (technical.title.length > 60) issues.push({ id: 'title-long', severity: 'medium', category: 'Technical', issue: `Title may be truncated (${technical.title.length} chars)`, location: `<title>${technical.title.value}</title>`, fix: 'Keep important keywords in first 60 chars', details: `${SEVERITY_PHRASES.medium} Current: "${technical.title.value.substring(0, 70)}...". Google displays max 60 characters.` });
+
+  // Meta description - Important for CTR
+  if (!technical.metaDesc.value) issues.push({ id: 'no-meta-desc', severity: 'high', category: 'Technical', issue: 'Missing meta description', location: '<head>', fix: 'Add <meta name="description" content="...">', details: `${SEVERITY_PHRASES.high} Meta description affects CTR (Click-Through Rate). Without it, Google will select text from the page, which may not be optimal.` });
+  else if (technical.metaDesc.length < 70) issues.push({ id: 'meta-desc-short', severity: 'low', category: 'Technical', issue: `Meta description short (${technical.metaDesc.length} chars)`, location: `<meta name="description" content="${technical.metaDesc.value}">`, fix: 'Expand to 120-160 chars with call-to-action', details: `${SEVERITY_PHRASES.low} Current: "${technical.metaDesc.value}". Short descriptions fail to attract users. Add benefits and CTA.` });
+  else if (technical.metaDesc.length > 160) issues.push({ id: 'meta-desc-long', severity: 'low', category: 'Technical', issue: `Meta description truncated (${technical.metaDesc.length} chars)`, location: `<meta name="description" content="${technical.metaDesc.value.substring(0, 80)}...">`, fix: 'Keep under 160 chars', details: `${SEVERITY_PHRASES.low} Google truncates 160+ chars with "...". Put key information at the beginning.` });
+
+  // Canonical
+  if (technical.canonical.count === 0) issues.push({ id: 'no-canonical', severity: 'medium', category: 'Technical', issue: 'Missing canonical tag', location: '<head>', fix: 'Add <link rel="canonical" href="...">', details: `${SEVERITY_PHRASES.medium} Canonical tag tells Google which is the main version of the page. This prevents duplicate content issues.` });
+  else if (technical.canonical.count > 1) issues.push({ id: 'multi-canonical', severity: 'high', category: 'Technical', issue: `Multiple canonicals found (${technical.canonical.count})`, location: '<head>', fix: 'Keep only one canonical tag', details: `${SEVERITY_PHRASES.high} Multiple canonical tags confuse Google. There should be only one canonical per page.` });
+  else if (technical.canonical.isCrossDomain) issues.push({ id: 'cross-domain-canonical', severity: 'high', category: 'Technical', issue: 'Cross-domain canonical detected', location: `<link rel="canonical" href="${technical.canonical.href}">`, fix: 'Verify this is intentional', details: `${SEVERITY_PHRASES.high} Canonical points to another domain: ${technical.canonical.href}. Google will usually index the other URL instead of this one.` });
+
+  // Viewport
+  if (!technical.viewport.content) issues.push({ id: 'no-viewport', severity: 'critical', category: 'Mobile', issue: 'Missing viewport meta tag', location: '<head>', fix: 'Add <meta name="viewport" content="width=device-width, initial-scale=1">', details: `${SEVERITY_PHRASES.critical} Viewport is required for mobile devices. Without it, the page will display incorrectly on mobile and Google's Mobile-First indexing will be affected.` });
+  else if (!technical.viewport.isMobileOptimized) issues.push({ id: 'viewport-not-mobile', severity: 'high', category: 'Mobile', issue: 'Viewport not mobile-optimized', location: `<meta name="viewport" content="${technical.viewport.content}">`, fix: 'Use width=device-width, initial-scale=1', details: `${SEVERITY_PHRASES.high} Current viewport: "${technical.viewport.content}". Must contain width=device-width.` });
+
+  // Language & Charset
+  if (!technical.language) issues.push({ id: 'no-lang', severity: 'medium', category: 'Accessibility', issue: 'Missing lang attribute on <html>', location: '<html>', fix: 'Add lang="en" or appropriate language code', details: `${SEVERITY_PHRASES.medium} lang attribute helps browsers and screen readers determine language. Also important for international SEO.` });
+  if (!technical.charset) issues.push({ id: 'no-charset', severity: 'medium', category: 'Technical', issue: 'Missing charset declaration', location: '<head>', fix: 'Add <meta charset="UTF-8">', details: `${SEVERITY_PHRASES.medium} Charset defines character encoding. UTF-8 is required for international characters.` });
+
+  // Content language vs declared lang: only when detection is confident and clearly different.
+  const languageGuess: LanguageGuess = content.languageGuess;
+  if (technical.language && contradictsDeclared(technical.language, languageGuess)) {
+    const detected = languageGuess.lang as string;
+    issues.push({
+      id: 'lang-content-mismatch',
+      severity: 'high',
+      category: 'International',
+      issue: `Content language mismatch: declared "${technical.language}" but content looks ${langName(detected)}`,
+      location: `<html lang="${technical.language}">`,
+      fix: `Change lang="${technical.language}" to lang="${detected}" (or translate the content)`,
+      details: `${SEVERITY_PHRASES.high} The page text reads as ${langName(detected)}, but the HTML lang attribute says "${technical.language}". Screen readers then use the wrong pronunciation and search engines get a wrong language signal.`
+    });
+  }
+
+  // Title written in a different script from the content (e.g. Latin title on a Cyrillic page).
+  if (content.titleContentLangMismatch) {
+    issues.push({
+      id: 'title-content-lang-mismatch',
+      severity: 'medium',
+      category: 'Content',
+      issue: 'Title is written in a different script than the page content',
+      location: `<title>${technical.title.value}</title>`,
+      fix: 'Write the title in the language of the page',
+      details: `${SEVERITY_PHRASES.medium} The visible title "${(content.headings.h1[0] || technical.title.value).substring(0, 80)}" uses a different writing system than the body text. Searchers in the page's language may not recognise it as relevant.`
+    });
+  }
+
+  // robots.txt
+  if (technical.robotsTxt?.blocksPage) {
+    issues.push({
+      id: 'robots-blocks-page',
+      severity: 'critical',
+      category: 'Technical',
+      issue: technical.robotsTxt.blocksAll ? 'robots.txt blocks Googlebot from the whole site' : 'robots.txt blocks Googlebot from this page',
+      location: '/robots.txt',
+      fix: 'Remove or narrow the Disallow rule that matches this URL',
+      details: `${SEVERITY_PHRASES.critical} Google cannot crawl a disallowed URL, so it cannot read the content. The URL may still show up in results without a description.`
+    });
+  }
+
+  // Robots
+  if (technical.robots.hasNoindex) issues.push({ id: 'noindex', severity: 'critical', category: 'Technical', issue: 'Page blocked from indexing (noindex)', location: technical.robots.meta && /noindex|none/.test(technical.robots.meta) ? `<meta name="robots" content="${technical.robots.meta}">` : technical.robots.xRobotsTag ? `X-Robots-Tag: ${technical.robots.xRobotsTag}` : '<meta name="googlebot">', fix: 'Remove noindex if page should be indexed', details: `${SEVERITY_PHRASES.critical} noindex meta tag blocks page indexing in Google. Page will not appear in search results!` });
+
+  // llms.txt - NOTE: This check is now done in the API route after actual fetch
+  // The issue is added there to avoid false positives when llms.txt exists but wasn't fetched yet
+
+  // Headings
+  if (content.headings.h1.length === 0) issues.push({ id: 'no-h1', severity: 'high', category: 'Content', issue: 'No H1 heading found', location: '<body>', fix: 'Add one H1 heading describing page content', details: `${SEVERITY_PHRASES.high} H1 is the main heading of the page. Every page should have exactly one H1 that describes the page content.` });
+  else if (content.headings.h1.length > 1) issues.push({ id: 'multi-h1', severity: 'low', category: 'Content', issue: `Multiple H1 headings (${content.headings.h1.length})`, location: content.headings.h1.slice(0, 2).map((h: string) => `<h1>${h.substring(0, 50)}</h1>`).join(' '), fix: 'Use only one H1, use H2-H6 for subheadings', details: `${SEVERITY_PHRASES.low} Found H1s: ${content.headings.h1.slice(0, 3).map((h: string) => `"${h.substring(0, 40)}"`).join(', ')}. One H1 is recommended.` });
+  if (accessibility.skippedHeadings.length > 0) issues.push({ id: 'skipped-headings', severity: 'medium', category: 'Accessibility', issue: `Heading levels skipped: ${accessibility.skippedHeadings.join(', ')}`, location: '<h1>-<h6>', fix: 'Use sequential heading levels (H1→H2→H3)', details: `${SEVERITY_PHRASES.medium} Skipped levels: ${accessibility.skippedHeadings.join(', ')}. Headings should be sequential (H1→H2→H3) for screen readers.` });
+
+  // Content & Readability
+  if (content.wordCount < 300 && !platform.isCSR) issues.push({ id: 'thin-content', severity: 'medium', category: 'Content', issue: `Thin content (${content.wordCount} words)`, location: '<body>', fix: 'Add more valuable content (300+ words recommended)', details: `${SEVERITY_PHRASES.medium} Page has only ${content.wordCount} words. Pages with little text often rank poorly unless the topic really needs few words (contact pages, tools).` });
+  if (content.readability.fleschScore > 0 && content.readability.fleschScore < 30) issues.push({ id: 'hard-to-read', severity: 'low', category: 'Content', issue: `Hard to read (Flesch: ${content.readability.fleschScore})`, location: '<body>', fix: 'Use shorter sentences and simpler words', details: `${SEVERITY_PHRASES.low} Flesch score: ${content.readability.fleschScore}/100 (${content.readability.fleschGrade}). Average sentence length: ${content.readability.avgSentenceLength} words. Simplify the text.` });
+  // AI phrase density is shown in its own section as information, not as an issue:
+  // the phrases are ordinary English and say nothing reliable about who wrote the text.
+
+  // Hreflang
+  if (international.hreflangs.length > 0) {
+    if (!international.hasXDefault) issues.push({ id: 'no-x-default', severity: 'low', category: 'International', issue: 'Missing hreflang x-default', location: '<head>', fix: 'Add <link rel="alternate" hreflang="x-default" href="...">', details: `${SEVERITY_PHRASES.low} x-default indicates the default page for users whose language is not in the list.` });
+    if (!international.hasSelfReference) issues.push({ id: 'no-self-hreflang', severity: 'high', category: 'International', issue: 'Missing self-referencing hreflang', location: '<head>', fix: 'Add hreflang pointing to current page', details: `${SEVERITY_PHRASES.high} All hreflang sets must include a self-referencing link to the current page.` });
+    if (!international.canonicalInHreflang) issues.push({ id: 'canonical-not-in-hreflang', severity: 'high', category: 'International', issue: 'Canonical URL missing from hreflang set', location: '<head>', fix: 'Add canonical URL to hreflang set', details: `${SEVERITY_PHRASES.high} Canonical URL must be in the hreflang set.` });
+    if (!international.langMatchesHreflang) issues.push({ id: 'lang-mismatch', severity: 'medium', category: 'International', issue: 'HTML lang not matching hreflang', location: `<html lang="${technical.language}">`, fix: 'Ensure lang attribute matches a hreflang', details: `${SEVERITY_PHRASES.medium} HTML lang="${technical.language}" doesn't match any hreflang value.` });
+
+    // Content contradicts the page's own hreflang. Skipped when lang-content-mismatch already says the same.
+    const alreadyReported = issues.some((x) => x.id === 'lang-content-mismatch') && sameBase(technical.language, international.selfHreflangLang);
+    if (!international.contentMatchesHreflang && international.selfHreflangLang && !alreadyReported) {
+      const detected = languageGuess.lang as string;
+      issues.push({
+        id: 'content-hreflang-mismatch',
+        severity: 'high',
+        category: 'International',
+        issue: `hreflang="${international.selfHreflangLang}" but the content looks ${langName(detected)}`,
+        location: `<link rel="alternate" hreflang="${international.selfHreflangLang}">`,
+        fix: `Change hreflang to "${detected}" or translate the content to ${langName(international.selfHreflangLang)}`,
+        details: `${SEVERITY_PHRASES.high} The hreflang set tells Google this URL is the ${langName(international.selfHreflangLang)} version, but its text reads as ${langName(detected)}. Users searching in ${langName(international.selfHreflangLang)} would land on the wrong language.`
+      });
+    }
+
+    // Duplicate hreflang languages
+    if (international.duplicateHreflangs && international.duplicateHreflangs.length > 0) {
+      issues.push({ id: 'duplicate-hreflangs', severity: 'high', category: 'International', issue: `Conflicting hreflang: ${international.duplicateHreflangs.join(', ')}`, location: '<head>', fix: 'Give each hreflang code exactly one URL', details: `${SEVERITY_PHRASES.high} The same hreflang code points to different URLs, so Google cannot tell which one to show. (Using both "de" and "de-AT" is fine; that is not flagged.)` });
+    }
+
+    // Hreflangs pointing to non-canonical URLs
+    if (international.nonCanonicalHreflangs && international.nonCanonicalHreflangs.length > 0) {
+      issues.push({ id: 'hreflang-non-canonical', severity: 'low', category: 'International', issue: `Hreflang URLs may not be canonical`, location: '<head>', fix: 'Hreflang URLs should be clean canonical URLs without query params or fragments', details: `${SEVERITY_PHRASES.low} Issues: ${international.nonCanonicalHreflangs.slice(0, 5).join('; ')}` });
+    }
+
+    international.issues.forEach((issue: string) => issues.push({ id: `hreflang-${slug(issue.split(':')[0])}`, severity: 'medium', category: 'International', issue, location: '<head>', fix: 'Fix hreflang configuration', details: `${SEVERITY_PHRASES.medium} ${issue}` }));
+  }
+
+  // Images - Show full HTML tags
+  if (images.withoutAlt > 0) {
+    const imgExamples = images.withoutAltList?.slice(0, 5)
+      .map(img => img.snippet || `<img src="${img.src?.substring(0, 50)}${img.src?.length > 50 ? '...' : ''}">`)
+      .join(' ') || '<img>';
+    issues.push({ id: 'img-no-alt', severity: images.withoutAlt > 5 ? 'high' : 'medium', category: 'Accessibility', issue: `${images.withoutAlt} image(s) missing alt text`, location: imgExamples, fix: 'Add descriptive alt text to all images', details: `${images.withoutAlt > 5 ? SEVERITY_PHRASES.high : SEVERITY_PHRASES.medium} ${images.withoutAlt} images missing alt attribute. Alt text is required for accessibility and image SEO.` });
+  }
+  if (images.withoutDimensions > 0) {
+    const imgExamples = images.withoutDimensionsList?.slice(0, 4)
+      .map(img => img.snippet || `<img src="${img.src?.substring(0, 40)}..." alt="${img.alt?.substring(0, 20) || ''}">`)
+      .join(' ') || '<img>';
+    issues.push({ id: 'img-no-dim', severity: 'medium', category: 'Performance', issue: `${images.withoutDimensions} image(s) without dimensions`, location: imgExamples, fix: 'Add width and height attributes', details: `${SEVERITY_PHRASES.medium} Specifying image dimensions prevents CLS (Cumulative Layout Shift) and improves Core Web Vitals.` });
+  }
+  if (images.brokenCount) {
+    const brokenExamples = images.brokenList?.slice(0, 3).map(img => `<img src="${img.src}" alt="${img.alt || ''}">`).join(' ') || '<img src="">';
+    issues.push({ id: 'broken-images', severity: 'high', category: 'Images', issue: `${images.brokenCount} broken/invalid image(s) found`, location: brokenExamples, fix: 'Fix or remove broken image sources', details: `${SEVERITY_PHRASES.high} Broken images: ${images.brokenList?.slice(0, 5).map(img => `"${img.alt || 'no alt'}" (src: ${img.src})`).join('; ')}. Empty or invalid src damages UX.` });
+  }
+  if (images.lazyAboveFold > 0) issues.push({ id: 'lazy-above-fold', severity: 'medium', category: 'Performance', issue: `${images.lazyAboveFold} above-fold image(s) with lazy loading`, location: '<img loading="lazy">', fix: 'Remove lazy loading from above-fold images', details: `${SEVERITY_PHRASES.medium} First 1-3 images (above-fold) should not be lazy-loaded as this slows LCP (Largest Contentful Paint).` });
+
+  // Links - Show full HTML tags with href, anchor text, and specific issues
+  if (links.broken > 0) {
+    const linkExamples = links.brokenList?.slice(0, 3).map(l => l.htmlTag || `<a href="${l.href}">${l.text}</a>`).join('\n') || '<a href="">';
+    const brokenDetails = links.brokenList?.slice(0, 5).map(l => `• ${l.htmlTag || `<a href="${l.href}">${l.text}</a>`}\n  Issue: ${l.reason || 'Invalid href'}`).join('\n') || 'Empty href attributes found';
+    issues.push({ id: 'broken-links', severity: 'high', category: 'Links', issue: `${links.broken} empty/invalid link(s) found`, location: linkExamples, fix: 'Add valid href URLs or remove links. For navigation elements, use <button> instead of <a> with empty href.', details: `${SEVERITY_PHRASES.high} Problematic links found:\n${brokenDetails}\n\nRecommendations:\n• Empty href="" - Add a valid URL or use <button> for actions\n• javascript:void(0) - Use <button> with event handlers instead\n• about:blank - Remove or replace with valid URL` });
+  }
+  if (links.genericAnchors > 0) {
+    const genericExamples = links.genericAnchorsList?.slice(0, 3).map(l => `<a href="${l.href?.substring(0, 40)}">${l.text}</a>`).join(' ') || '<a>click here</a>';
+    issues.push({ id: 'generic-anchors', severity: 'medium', category: 'Links', issue: `${links.genericAnchors} link(s) with generic anchor text`, location: genericExamples, fix: 'Use descriptive anchor text', details: `${SEVERITY_PHRASES.medium} Generic anchors like "click here", "more" don't give Google context about the linked page.` });
+  }
+  // target="_blank" without rel="noopener" is not flagged: browsers imply noopener since 2021.
+
+  // Schema
+  if (schema.count === 0) issues.push({ id: 'no-schema', severity: 'medium', category: 'SEO', issue: 'No structured data (Schema.org) found', location: '<script type="application/ld+json">', fix: 'Add Schema.org markup (Organization, WebPage, etc.)', details: `${SEVERITY_PHRASES.medium} Schema.org markup helps Google understand page content and can enable Rich Snippets in search.` });
+  if (schema.invalid > 0) issues.push({ id: 'invalid-schema', severity: 'high', category: 'Schema', issue: `${schema.invalid} schema block(s) with invalid JSON`, location: '<script type="application/ld+json">', fix: 'Fix JSON syntax errors', details: `${SEVERITY_PHRASES.high} Invalid JSON syntax. Google cannot read schema data. Validate with JSON validator.` });
+  if (schema.missingContext > 0) issues.push({ id: 'schema-no-context', severity: 'medium', category: 'Schema', issue: `${schema.missingContext} schema block(s) missing @context`, location: '<script type="application/ld+json">', fix: 'Add "@context": "https://schema.org"', details: `${SEVERITY_PHRASES.medium} @context is required for Schema.org to work properly.` });
+  // IDs name the schema type, not its position, so ignoring one stays tied to that problem.
+  const schemaIds = new Map<string, number>();
+  schema.details.forEach((s: SchemaItem) => {
+    if (s.issues.length === 0 || s.type === 'Invalid JSON') return;
+    const base = `schema-fields-${slug(s.type)}`;
+    const n = (schemaIds.get(base) ?? 0) + 1;
+    schemaIds.set(base, n);
+    issues.push({ id: n === 1 ? base : `${base}-${n}`, severity: 'medium', category: 'Schema', issue: `${s.type}: ${s.issues.join(', ')}`, location: `Schema #${s.index}`, fix: 'Add required fields', details: `${SEVERITY_PHRASES.medium} ${s.type} schema is missing: ${s.issues.join(', ')}` });
+  });
+
+  // Social
+  if (!social.isComplete) { const missing = [!social.og.title && 'og:title', !social.og.description && 'og:description', !social.og.image && 'og:image', !social.og.url && 'og:url'].filter(Boolean); issues.push({ id: 'incomplete-og', severity: 'medium', category: 'Social', issue: `Missing Open Graph tags: ${missing.join(', ')}`, location: '<meta property="og:*">', fix: 'Add all required OG tags', details: `${SEVERITY_PHRASES.medium} Missing: ${missing.join(', ')}. Open Graph tags control how the page appears when shared on Facebook and other social networks.` }); }
+  if (!social.twitter.card) issues.push({ id: 'no-twitter-card', severity: 'low', category: 'Social', issue: 'Missing Twitter Card meta tags', location: '<meta name="twitter:card">', fix: 'Add Twitter Card tags', details: `${SEVERITY_PHRASES.low} Twitter Card tags control how the page appears when shared on Twitter/X.` });
+
+  // Accessibility & ARIA
+  if (accessibility.buttonsWithoutLabel > 0) issues.push({ id: 'btn-no-label', severity: 'medium', category: 'Accessibility', issue: `${accessibility.buttonsWithoutLabel} button(s) without accessible label`, location: '<button></button>', fix: 'Add text content or aria-label', details: `${SEVERITY_PHRASES.medium} Buttons need accessible text for screen readers.` });
+  if (accessibility.inputsWithoutLabel > 0) issues.push({ id: 'input-no-label', severity: 'medium', category: 'Accessibility', issue: `${accessibility.inputsWithoutLabel} input(s) without label`, location: '<input>', fix: 'Add <label> element or aria-label', details: `${SEVERITY_PHRASES.medium} Form fields need <label> for accessibility.` });
+  if (accessibility.linksWithoutText > 0) issues.push({ id: 'link-no-text', severity: 'medium', category: 'Accessibility', issue: `${accessibility.linksWithoutText} link(s) without text content`, location: '<a href="..."></a>', fix: 'Add link text or aria-label', details: `${SEVERITY_PHRASES.medium} Links need text content so screen readers can read them.` });
+  if (accessibility.aria.missingLandmarks.length > 0) issues.push({ id: 'missing-landmarks', severity: 'low', category: 'Accessibility', issue: `Missing ARIA landmarks: ${accessibility.aria.missingLandmarks.join(', ')}`, location: '<main>, <nav>', fix: 'Add semantic landmark elements', details: `${SEVERITY_PHRASES.low} Missing: ${accessibility.aria.missingLandmarks.join(', ')}. ARIA landmarks (<main>, <nav>, <header>) help screen readers with navigation.` });
+
+  // DOM
+  if (dom.maxDepth > 32) issues.push({ id: 'deep-dom', severity: 'medium', category: 'Performance', issue: `DOM nesting too deep (${dom.maxDepth} levels)`, location: 'DOM Structure', fix: 'Flatten nested HTML structure', details: `${SEVERITY_PHRASES.medium} Deep DOM structure slows rendering. Recommended max: 32 levels.` });
+  if (dom.totalElements > 1500) issues.push({ id: 'large-dom', severity: 'medium', category: 'Performance', issue: `Large DOM size (${dom.totalElements} elements)`, location: 'DOM Structure', fix: 'Reduce DOM elements, use virtualization', details: `${SEVERITY_PHRASES.medium} Large DOM slows JavaScript execution and rendering. Recommended: <1500 elements.` });
+  if (dom.duplicateIds.length > 0) issues.push({ id: 'duplicate-ids', severity: 'low', category: 'Accessibility', issue: `Duplicate element IDs found: ${dom.duplicateIds.slice(0, 3).join(', ')}`, location: dom.duplicateIds.slice(0, 2).map((dupId: string) => `id="${dupId}"`).join(', '), fix: 'Make all IDs unique', details: `${SEVERITY_PHRASES.low} Duplicate IDs: ${dom.duplicateIds.slice(0, 5).join(', ')}. IDs must be unique in HTML.` });
+  if (dom.deprecatedElements.length > 0) issues.push({ id: 'deprecated', severity: 'low', category: 'Technical', issue: `Deprecated HTML elements found: ${dom.deprecatedElements.join(', ')}`, location: dom.deprecatedElements.slice(0, 3).map((el: string) => `<${el}>`).join(', '), fix: 'Replace with modern semantic tags', details: `${SEVERITY_PHRASES.low} Found deprecated elements: ${dom.deprecatedElements.join(', ')}. Use CSS and modern HTML instead.` });
+
+  // Performance
+  if (performance.renderBlockingScripts > 3) issues.push({ id: 'render-blocking', severity: 'medium', category: 'Performance', issue: `${performance.renderBlockingScripts} render-blocking scripts in <head>`, location: '<head><script src="..."></script>', fix: 'Add async or defer attribute to scripts', details: `${SEVERITY_PHRASES.medium} Render-blocking scripts slow page load. Use async/defer or move to before </body>.` });
+  if (performance.preloadsWithoutAs > 0) issues.push({ id: 'preload-no-as', severity: 'medium', category: 'Performance', issue: `${performance.preloadsWithoutAs} preload link(s) missing "as" attribute`, location: '<link rel="preload" href="...">', fix: 'Add as="script|style|font|image"', details: `${SEVERITY_PHRASES.medium} preload needs "as" attribute for correct prioritization.` });
+
+  // Security
+  if (security.mixedContentCount > 0) issues.push({ id: 'mixed-content', severity: 'high', category: 'Security', issue: `${security.mixedContentCount} HTTP resource(s) on HTTPS page`, location: security.mixedContentUrls.slice(0, 2).map((url: string) => `src="${url}"`).join(', '), fix: 'Change all resources to HTTPS', details: `${SEVERITY_PHRASES.high} Browsers block or upgrade insecure resources on HTTPS pages, which can break scripts, styles or images. Problematic URLs: ${security.mixedContentUrls.slice(0, 3).join(', ')}` });
+
+  // Platform
+  if (platform.isCSR) issues.push({ id: 'csr', severity: 'high', category: 'Technical', issue: 'Page content is rendered by JavaScript (almost no text in the HTML)', location: '<body>', fix: 'Consider Server-Side Rendering (SSR) for SEO', details: `${SEVERITY_PHRASES.high} CSR pages are harder for Google to index. Use SSR or SSG with Next.js/Nuxt.js.` });
+
+  // Favicon
+  if (!technical.favicon) issues.push({ id: 'no-favicon', severity: 'low', category: 'Technical', issue: 'No favicon found', location: '<head>', fix: 'Add <link rel="icon" href="/favicon.ico">', details: `${SEVERITY_PHRASES.low} Favicon appears in browser tab and bookmarks. Essential for professional image.` });
+
+  // Mobile: each concrete problem is reported once below; no extra summary issue on top.
+  if (mobile && mobile.smallTapTargets > 0) issues.push({ id: 'small-tap-targets', severity: 'medium', category: 'Mobile', issue: `${mobile.smallTapTargets} tap target(s) smaller than 24×24px`, location: mobile.tapTargetsList.map((t: { element: string; size: string }) => `<${t.element}> ${t.size}`).join(', ') || 'Links/Buttons', fix: 'Make links and buttons at least 24×24px (44×44px is better for touch)', details: `${SEVERITY_PHRASES.medium} Based on inline sizes only. WCAG 2.2 (2.5.8) asks for at least 24×24 CSS pixels.` });
+
+  if (mobile && mobile.horizontalScrollRisk) {
+    const fixedWidthExamples = mobile.fixedWidthList && mobile.fixedWidthList.length > 0
+      ? `\nProblematic elements:\n${mobile.fixedWidthList.map((item: { width: string; context: string; elementId?: string | null; snippet?: string }) => `• ${item.snippet || item.context} (${item.width})${item.elementId ? ` [id="${item.elementId}"]` : ' [id missing]'}`).join('\n')}`
+      : '';
+    issues.push({ id: 'horizontal-scroll', severity: 'high', category: 'Mobile', issue: 'Horizontal scrolling detected on mobile', location: 'Fixed-width elements', fix: 'Use max-width: 100% and responsive units', details: `${SEVERITY_PHRASES.high} Fixed-width elements cause horizontal scrolling. Use % or vw units.${fixedWidthExamples}` });
+  }
+
+  if (mobile && mobile.hasUserScalable) issues.push({ id: 'no-zoom', severity: 'medium', category: 'Accessibility', issue: 'Zooming is disabled (user-scalable=no)', location: '<meta name="viewport" content="...user-scalable=no...">', fix: 'Remove user-scalable=no from viewport', details: `${SEVERITY_PHRASES.medium} Disabling zoom hurts users with vision problems. WCAG requires zoom capability.` });
+
+  // URL Structure Issues
+  const { urlStructure } = data;
+  if (urlStructure && urlStructure.issues && urlStructure.issues.length > 0) {
+    // Check for URL length issues
+    if (urlStructure.length > 100) {
+      issues.push({ id: 'url-too-long', severity: 'high', category: 'SEO', issue: `URL too long (${urlStructure.length} characters)`, location: urlStructure.url?.substring(0, 80) + '...', fix: 'Shorten URL to under 75 characters for best SEO', details: `${SEVERITY_PHRASES.high} Long URLs are harder to share, look less trustworthy, and may be truncated in search results. Google recommends short, descriptive URLs.` });
+    } else if (urlStructure.length > 75) {
+      issues.push({ id: 'url-suboptimal-length', severity: 'medium', category: 'SEO', issue: `URL length suboptimal (${urlStructure.length} characters)`, location: urlStructure.url?.substring(0, 80), fix: 'Consider shortening URL to under 75 characters', details: `${SEVERITY_PHRASES.medium} Shorter URLs are easier to read and share. Aim for concise, descriptive URLs.` });
+    }
+    if (urlStructure.hasUppercase) {
+      issues.push({ id: 'url-uppercase', severity: 'low', category: 'SEO', issue: 'URL contains uppercase letters', location: urlStructure.url?.substring(0, 80), fix: 'Use lowercase letters only in URLs', details: `${SEVERITY_PHRASES.low} URLs are case-sensitive, so /Page and /page are different URLs. Lowercase avoids mistyped links and duplicates. Changing existing URLs needs redirects, so only worth it for new pages.` });
+    }
+    if (urlStructure.hasUnderscores) {
+      issues.push({ id: 'url-underscores', severity: 'low', category: 'SEO', issue: 'URL uses underscores instead of hyphens', location: urlStructure.url?.substring(0, 80), fix: 'Use hyphens (-) instead of underscores (_)', details: `${SEVERITY_PHRASES.low} Google treats hyphens as word separators but underscores as word joiners. Use hyphens for better SEO.` });
+    }
+    if (urlStructure.depth > 4) {
+      issues.push({ id: 'url-deep', severity: 'medium', category: 'SEO', issue: `URL too deep (${urlStructure.depth} levels)`, location: urlStructure.url?.substring(0, 80), fix: 'Flatten site structure to max 3-4 levels', details: `${SEVERITY_PHRASES.medium} Deep URLs (more than 4 levels) indicate poor site structure and receive less link equity.` });
+    }
+    if (urlStructure.isDynamic) {
+      issues.push({ id: 'url-dynamic', severity: 'medium', category: 'SEO', issue: 'URL contains a session ID', location: urlStructure.url?.substring(0, 80), fix: 'Keep session IDs in cookies, not in URLs', details: `${SEVERITY_PHRASES.medium} Session IDs give every visitor a different URL for the same page, which creates endless duplicates for crawlers.` });
+    }
+  }
+
+  return issues;
+}
