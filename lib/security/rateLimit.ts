@@ -1,11 +1,15 @@
 // lib/security/rateLimit.ts
 //
 // Small fixed-window rate limiter shared by all API routes.
-// It is in-memory, so the limits apply per server process. That is fine for a
-// single PM2/Node instance; for several instances, move the counters to Redis.
+// With Redis configured (see lib/storage/redis.ts) the counters are shared by
+// all server instances, which is what makes the limits real on Vercel, where
+// every request may land on a different instance. Without Redis, or if Redis
+// does not answer, the counters live in this process's memory: right for one
+// PM2/Node server, and only a loose per-instance limit on Vercel.
 
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
+import { redisCommand, redisConfig } from '../storage/redis';
 
 type Bucket = { count: number; resetAt: number };
 const buckets = new Map<string, Bucket>();
@@ -36,7 +40,7 @@ export function getClientIp(request: NextRequest): string {
   return 'unknown';
 }
 
-/** Returns true if the request is allowed. */
+/** In-memory counter. Returns true if the request is allowed. */
 export function hitRateLimit(key: string, limit: number, windowMs: number): boolean {
   const now = Date.now();
 
@@ -56,18 +60,51 @@ export function hitRateLimit(key: string, limit: number, windowMs: number): bool
   return true;
 }
 
+// Fixed window, counted and given its expiry in one atomic step (a pipeline of
+// separate commands is not atomic: a key that expired between them would be
+// recreated without an expiry and block its client forever). Any counter that
+// somehow has no expiry gets one on its next hit.
+const RATE_LIMIT_SCRIPT = `
+local count = redis.call('INCR', KEYS[1])
+if redis.call('PTTL', KEYS[1]) < 0 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+end
+return count`;
+
+let redisFailureLogged = 0;
+
+/**
+ * Shared counter in Redis. Returns true if the request is allowed.
+ * Falls back to the in-memory counter when Redis is missing or fails, so an
+ * outage of the store never takes the API down with it.
+ */
+export async function hitSharedRateLimit(key: string, limit: number, windowMs: number): Promise<boolean> {
+  if (!redisConfig()) return hitRateLimit(key, limit, windowMs);
+  try {
+    const count = await redisCommand(['EVAL', RATE_LIMIT_SCRIPT, 1, `rl:${key}`, windowMs], 1500);
+    return Number(count) <= limit;
+  } catch (error) {
+    const now = Date.now();
+    if (now - redisFailureLogged > 60_000) {
+      redisFailureLogged = now;
+      console.error('[rateLimit] Redis unavailable, using in-memory limits:', error);
+    }
+    return hitRateLimit(key, limit, windowMs);
+  }
+}
+
 /**
  * Apply a named limit to a request. Returns a 429 response when the limit is
  * exceeded, otherwise null.
  */
-export function rateLimit(
+export async function rateLimit(
   request: NextRequest,
   name: string,
   limit: number,
   windowMs = 60_000
-): NextResponse | null {
+): Promise<NextResponse | null> {
   const ip = getClientIp(request);
-  if (hitRateLimit(`${name}:${ip}`, limit, windowMs)) return null;
+  if (await hitSharedRateLimit(`${name}:${ip}`, limit, windowMs)) return null;
   return NextResponse.json(
     { error: 'Too many requests. Please wait a minute and try again.' },
     { status: 429, headers: { 'Retry-After': String(Math.ceil(windowMs / 1000)) } }

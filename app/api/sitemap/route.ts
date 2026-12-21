@@ -17,7 +17,7 @@ function isSafeHttpUrl(u: string): boolean {
 }
 
 export async function POST(req: NextRequest) {
-  const limited = rateLimit(req, 'sitemap', 10);
+  const limited = await rateLimit(req, 'sitemap', 10);
   if (limited) return limited;
 
   let url: string;

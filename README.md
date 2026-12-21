@@ -22,14 +22,15 @@ Node.js 20.19 or newer (Next.js 16, React 19).
 
 ## Configuration
 
-Set these environment variables in production (e.g. in the PM2 ecosystem file):
+Set these environment variables in production (in the Vercel project settings, or in the PM2 ecosystem file):
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `SHARE_SECRET` | random per process | Long random string used to sign audit results. Share links only accept results signed by this server. Without it, results audited before a restart can't be shared. Generate one with `openssl rand -hex 32`. |
+| `SHARE_SECRET` | derived from the Redis token, else random per process | Long random string used to sign audit results. Share links only accept results signed by this server, so every server instance needs the same key. Generate one with `openssl rand -hex 32`. |
+| `KV_REST_API_URL`, `KV_REST_API_TOKEN` | – | Upstash Redis REST endpoint (set automatically when you connect *Upstash for Redis* to the Vercel project; `UPSTASH_REDIS_REST_URL`/`UPSTASH_REDIS_REST_TOKEN` work too). Stores share links and rate-limit counters for all instances. **Required on Vercel**: without it share links break and rate limits only count per instance. |
 | `TRUST_PROXY_HOPS` | `1` | Number of reverse proxies (Apache/nginx) in front of the app. Used to read the real client IP for rate limiting. Set to `0` if the app is exposed directly. |
 | `PAGESPEED_API_KEY` | – | Google PageSpeed Insights API key for `/api/pagespeed`. |
-| `SHARE_STORE_DIR` | `./.shared-audits` | Where shared audits are stored. |
+| `SHARE_STORE_DIR` | `./.shared-audits` | Where shared audits are stored when no Redis is configured (single-server setups). |
 | `SEO_AUDIT_ALLOW_PRIVATE_HOSTS` | – | **Development only.** `1` allows auditing localhost/private addresses. Never set this on a public server. |
 
 ## Security
@@ -73,6 +74,17 @@ npm start
 ```
 
 ---
+
+## Hosting on Vercel
+
+Vercel runs the API as many short-lived instances that share no memory and no disk, so:
+
+1. **Connect Redis.** Project → Storage → Create Database → *Upstash for Redis* (the free plan is enough), connected to Production and Preview. This sets `KV_REST_API_URL` and `KV_REST_API_TOKEN`. Then redeploy.
+2. **Set `SHARE_SECRET`** under Project → Settings → Environment Variables (optional once Redis is connected, but then rotating the Redis token invalidates unshared results).
+3. **Check `/api/health`.** It reports `redis`, `shares`, `signing` and `rateLimit`, plus warnings for anything still per instance. It never shows secret values.
+4. **Smoke test.** `.github/workflows/smoke.yml` runs `scripts/smoke.mjs` after every successful production deployment, daily, and on demand: it waits for the new commit to be live, then checks the health endpoint, the home page, a real audit and a share link round trip. A failure makes GitHub notify you. It tests `https://cloudeai.vercel.app` by default; set the repository variable `SMOKE_BASE_URL` to change it. Run it by hand with `node scripts/smoke.mjs <url>`.
+
+Vercel's function runtime cannot `require()` ES modules, so every server dependency must load as CommonJS; CI checks this for jsdom.
 
 ## Server Installation (Example)
 
