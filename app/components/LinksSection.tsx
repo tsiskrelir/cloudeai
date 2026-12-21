@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { Icons } from './Icons';
-import { COLORS } from './constants';
+import { COLORS, safeHref } from './constants';
 import { Section } from './Section';
 import type { AuditResult } from './types';
 
@@ -42,7 +42,7 @@ export const LinksSection = ({ results, expanded, setExpanded }: LinksSectionPro
               <div className="space-y-1">
                 {results.links.internalUrls.map((link, i) => (
                   <div key={i} className="text-sm">
-                    <a href={link.href} target="_blank" rel="noopener noreferrer" className="text-green-700 hover:underline break-all">{link.href}</a>
+                    <a href={safeHref(link.href, results.url)} target="_blank" rel="noopener noreferrer" className="text-green-700 hover:underline break-all">{link.href}</a>
                     {link.text && <span className="text-gray-500 ml-2">({link.text})</span>}
                   </div>
                 ))}
@@ -63,7 +63,7 @@ export const LinksSection = ({ results, expanded, setExpanded }: LinksSectionPro
               <div className="space-y-1">
                 {results.links.externalUrls.map((link, i) => (
                   <div key={i} className="text-sm">
-                    <a href={link.href} target="_blank" rel="noopener noreferrer" className="hover:underline break-all" style={{ color: COLORS.primary }}>{link.href}</a>
+                    <a href={safeHref(link.href, results.url)} target="_blank" rel="noopener noreferrer" className="hover:underline break-all" style={{ color: COLORS.primary }}>{link.href}</a>
                     {link.text && <span className="text-gray-500 ml-2">({link.text})</span>}
                   </div>
                 ))}

@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { Icons } from './Icons';
-import { COLORS } from './constants';
+import { COLORS, safeHref } from './constants';
 import { Section, CheckBadge } from './Section';
 import { DonutChart } from './charts';
 import type { AuditResult } from './types';
@@ -448,7 +448,7 @@ export const LoadedFilesSection = ({ results, expanded, setExpanded }: SectionPr
             <div className="space-y-2">
               {results.externalResources.cssFiles.map((file, i) => (
                 <div key={i} className="flex items-start justify-between gap-3 text-sm">
-                  <a href={file.url} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline break-all">{file.url}</a>
+                  <a href={safeHref(file.url, results.url)} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline break-all">{file.url}</a>
                   {file.isThirdParty && <span className="text-xs px-2 py-0.5 rounded-full bg-yellow-100 text-yellow-700">3rd-party</span>}
                 </div>
               ))}
@@ -467,7 +467,7 @@ export const LoadedFilesSection = ({ results, expanded, setExpanded }: SectionPr
               {results.externalResources.jsFiles.map((file, i) => (
                 <div key={i} className="space-y-1 text-sm">
                   <div className="flex items-start justify-between gap-3">
-                    <a href={file.url} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline break-all">{file.url}</a>
+                    <a href={safeHref(file.url, results.url)} target="_blank" rel="noopener noreferrer" className="text-blue-700 hover:underline break-all">{file.url}</a>
                     {file.isThirdParty && <span className="text-xs px-2 py-0.5 rounded-full bg-yellow-100 text-yellow-700">3rd-party</span>}
                   </div>
                   <div className="text-xs text-gray-500">
@@ -663,22 +663,23 @@ export const PlatformSection = ({ results, expanded, setExpanded }: SectionProps
 
 /* ─── AI Content ─────────────────────────────────────────────────────── */
 const AI_SUPPORTED_LANGS = ['en'];
-const getAiScoreLabel = (score: number) => score >= 75 ? 'Very likely AI-generated' : score >= 50 ? 'Likely AI-generated' : score >= 30 ? 'Possibly AI-assisted' : 'Minimal AI indicators';
+// This is a phrase count, not an authorship test: the phrases are ordinary English
+// and people use them too. The wording says what was measured, nothing more.
+const getAiScoreLabel = (score: number) => score >= 50 ? 'High phrase density' : score >= 30 ? 'Moderate phrase density' : 'Low phrase density';
 const getAiScoreExplanation = (score: number, phraseCount: number) => {
-  if (score >= 75) return `This content has a very high concentration of AI-typical phrases (${phraseCount} detected). The writing style strongly resembles outputs from large language models (ChatGPT, Claude, etc.). Consider rewriting in a more natural, human voice to improve authenticity and search engine perception.`;
-  if (score >= 50) return `Multiple AI-typical phrases were detected (${phraseCount}). The text uses patterns commonly associated with AI content — overuse of transitional phrases like "moreover", "furthermore", and filler expressions like "it is important to note". Consider editing to add personal perspective, specific examples, and a more conversational tone.`;
-  if (score >= 30) return `Some AI-typical phrases were found (${phraseCount}). This could indicate AI assistance in drafting or a formal writing style that overlaps with AI patterns. The content reads mostly natural but has some telltale signs. Minor edits could make the tone more authentic.`;
-  return `Very few AI indicators found (${phraseCount}). The content appears predominantly human-written. Some common phrases were detected, but these also occur naturally in human writing.`;
+  if (score >= 50) return `The text uses many stock phrases that language models favour (${phraseCount} different ones). That is a style signal, not proof of AI authorship: people write like this too. Rewording them usually makes the text clearer anyway.`;
+  if (score >= 30) return `Some stock phrases were found (${phraseCount}). Common in formal writing; worth a quick edit if they add nothing.`;
+  return `Few stock phrases found (${phraseCount}). Nothing to act on.`;
 };
 
 export const AiContentSection = ({ results, expanded, setExpanded }: SectionProps) => {
-  const detectedLang = results.content.detectedLanguage || 'en';
+  const detectedLang = results.technical.language?.toLowerCase().split('-')[0] || results.content.detectedLanguage || 'unknown';
   const isSupported = AI_SUPPORTED_LANGS.includes(detectedLang);
   const langNames: Record<string, string> = { en: 'English', de: 'German', es: 'Spanish', ru: 'Russian', ka: 'Georgian' };
 
   // Always show section (even if score is 0) so users see the language support note
   return (
-    <Section title="AI Content Analysis" icon={Icons.Brain} id="ai" expanded={expanded} setExpanded={setExpanded}
+    <Section title="AI-Typical Phrases" icon={Icons.Brain} id="ai" expanded={expanded} setExpanded={setExpanded}
       badge={isSupported ? (
         <span className={`px-2 py-0.5 rounded-full text-sm ${results.content.aiScore >= 50 ? 'bg-red-100 text-red-700' : results.content.aiScore >= 30 ? 'bg-yellow-100 text-yellow-700' : 'bg-green-100 text-green-700'}`}>{results.content.aiScore}%</span>
       ) : undefined}
@@ -712,20 +713,20 @@ export const AiContentSection = ({ results, expanded, setExpanded }: SectionProp
                 <div className={`text-lg font-medium ${results.content.aiScore >= 50 ? 'text-red-700' : results.content.aiScore >= 30 ? 'text-yellow-700' : 'text-green-700'}`}>
                   {getAiScoreLabel(results.content.aiScore)}
                 </div>
-                <div className="text-sm text-gray-500 mt-1">{results.content.aiPhrases.length} AI-typical phrase{results.content.aiPhrases.length !== 1 ? 's' : ''} detected</div>
+                <div className="text-sm text-gray-500 mt-1">{results.content.aiPhrases.length} stock phrase{results.content.aiPhrases.length !== 1 ? 's' : ''} found (per 1,000 words, informational, not scored)</div>
               </div>
             </div>
 
             {/* Explanation */}
             <div className={`mt-4 p-4 rounded-lg border ${results.content.aiScore >= 50 ? 'bg-red-50 border-red-200' : results.content.aiScore >= 30 ? 'bg-yellow-50 border-yellow-200' : 'bg-green-50 border-green-200'}`}>
-              <div className="text-sm font-medium mb-1" style={{ color: results.content.aiScore >= 50 ? '#b91c1c' : results.content.aiScore >= 30 ? '#92400e' : '#15803d' }}>Why does the text look {results.content.aiScore >= 50 ? 'AI-generated' : results.content.aiScore >= 30 ? 'AI-assisted' : 'human-written'}?</div>
+              <div className="text-sm font-medium mb-1" style={{ color: results.content.aiScore >= 50 ? '#b91c1c' : results.content.aiScore >= 30 ? '#92400e' : '#15803d' }}>What does this mean?</div>
               <div className="text-sm text-gray-700">{getAiScoreExplanation(results.content.aiScore, results.content.aiPhrases.length)}</div>
             </div>
 
             {/* Detected Phrases */}
             {results.content.aiPhrases.length > 0 && (
               <div className="mt-4">
-                <div className="text-sm font-medium text-gray-700 mb-2">Detected AI-typical phrases:</div>
+                <div className="text-sm font-medium text-gray-700 mb-2">Stock phrases found:</div>
                 <div className="flex flex-wrap gap-2">
                   {results.content.aiPhrases.map((phrase, i) => (
                     <span key={i} className="px-3 py-1.5 bg-gray-100 border border-gray-200 rounded-full text-sm text-gray-700">{phrase}</span>

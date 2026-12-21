@@ -1,174 +1,52 @@
 import { URL } from 'url';
 import tls from 'tls';
-import type { FetchResult } from '../audit/types';
+import net from 'net';
+import type { IncomingHttpHeaders } from 'http';
+import type { FetchResult, SiteTreeData, SiteTreeNode } from '../audit/types';
 import { requestUrl } from './request';
+import { assertSafeUrl, isPublicIp, privateHostsAllowed, safeLookup } from '../security/netguard';
 
 // --------------------
 // Core Fetch
 // --------------------
 
-export async function fetchHtml(
-  url: string,
-  timeout = 15000
-): Promise<FetchResult> {
-  const result = await requestUrl({
-    url,
-    timeout,
-    method: 'GET',
-    readBody: true,
-  });
-
+export async function fetchHtml(url: string, timeout = 15000): Promise<FetchResult> {
+  const result = await requestUrl({ url, timeout, method: 'GET', readBody: true });
   return {
     html: result.body || '',
     status: result.status,
     finalUrl: result.finalUrl,
+    headers: result.headers,
   };
 }
 
-// --------------------
-// URL Validation
-// --------------------
-
-export function validateUrl(
-  url: string
-): { valid: boolean; error?: string } {
+export function validateUrl(url: string): { valid: boolean; error?: string } {
   try {
-    const p = new URL(url);
-    if (!['http:', 'https:'].includes(p.protocol)) {
-      return { valid: false, error: 'URL must be http or https' };
-    }
-    if (isPrivateOrReservedHost(p.hostname)) {
-      return { valid: false, error: 'Local/private URLs are blocked' };
-    }
+    assertSafeUrl(url);
     return { valid: true };
-  } catch {
-    return { valid: false, error: 'Invalid URL format' };
+  } catch (e) {
+    return { valid: false, error: e instanceof Error ? e.message : 'Invalid URL' };
   }
 }
 
-function isPrivateOrReservedHost(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
-
-  if (host === 'localhost' || host === '::1' || host === '0.0.0.0') return true;
-
-  // IPv4 private/reserved ranges
-  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (ipv4Match) {
-    const [, a, b] = ipv4Match.map(Number);
-    if (a === 127) return true;                          // 127.0.0.0/8 loopback
-    if (a === 10) return true;                           // 10.0.0.0/8 private
-    if (a === 172 && b >= 16 && b <= 31) return true;    // 172.16.0.0/12 private
-    if (a === 192 && b === 168) return true;             // 192.168.0.0/16 private
-    if (a === 169 && b === 254) return true;             // 169.254.0.0/16 link-local/cloud metadata
-    if (a === 0) return true;                            // 0.0.0.0/8
-  }
-
-  // IPv4-mapped IPv6 (::ffff:127.0.0.1, ::ffff:10.0.0.1, etc.)
-  const mappedMatch = host.match(/^::ffff:(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
-  if (mappedMatch) {
-    return isPrivateOrReservedHost(mappedMatch[1]);
-  }
-
-  return false;
-}
-
 // --------------------
-// Robots / Sitemap
+// robots.txt
 // --------------------
 
-export async function fetchRobotsTxt(
-  baseUrl: string
-): Promise<string | null> {
+/** robots.txt body, or null when there is none (4xx) or it could not be read. */
+export async function fetchRobotsTxt(baseUrl: string): Promise<string | null> {
   try {
-    const url = new URL('/robots.txt', baseUrl).href;
-    const res = await requestUrl({
-      url,
-      timeout: 5000,
-    });
-
-    const ct = res.headers['content-type'] || '';
-    if (
-      res.status === 200 &&
-      !ct.toString().includes('html')
-    ) {
-      return res.body || null;
-    }
+    const res = await requestUrl({ url: new URL('/robots.txt', baseUrl).href, timeout: 8000 });
+    const ct = String(res.headers['content-type'] || '');
+    if (res.status === 200 && !ct.includes('html')) return res.body ?? '';
     return null;
   } catch {
     return null;
   }
 }
 
-export async function checkSitemap(
-  baseUrl: string
-): Promise<{ found: boolean; url: string | null; urlCount?: number }> {
-  // Try multiple sitemap locations
-  const sitemapUrls = [
-    new URL('/sitemap.xml', baseUrl).href,
-    new URL('/sitemap_index.xml', baseUrl).href,
-    new URL('/sitemap/', baseUrl).href,
-    new URL('/sitemaps/sitemap.xml', baseUrl).href,
-  ];
-
-  for (const url of sitemapUrls) {
-    try {
-      const res = await requestUrl({ url, timeout: 8000, readBody: true });
-
-      const found = Boolean(
-        res.status === 200 &&
-        res.body &&
-        (res.body.includes('<urlset') ||
-          res.body.includes('<sitemapindex') ||
-          (res.body.includes('<?xml') && (res.body.includes('<url>') || res.body.includes('<sitemap>'))))
-      );
-
-      if (found && res.body) {
-        // Count URLs in sitemap
-        const urlMatches = res.body.match(/<loc>/g);
-        const urlCount = urlMatches ? urlMatches.length : 0;
-        return { found: true, url, urlCount };
-      }
-    } catch {
-      // Continue to next URL
-    }
-  }
-
-  return { found: false, url: null };
-}
-
 // --------------------
-// Redirect Check
-// --------------------
-
-export async function checkRedirect(
-  url: string,
-  timeout = 3000
-): Promise<{
-  isRedirect: boolean;
-  status: number;
-  location: string | null;
-}> {
-  try {
-    const res = await requestUrl({
-      url,
-      method: 'HEAD',
-      timeout,
-      followRedirects: false,
-      readBody: false,
-    });
-
-    return {
-      isRedirect: res.status >= 300 && res.status < 400,
-      status: res.status,
-      location: res.headers.location || null,
-    };
-  } catch {
-    return { isRedirect: false, status: 0, location: null };
-  }
-}
-
-// --------------------
-// LLMs.txt Check
+// llms.txt
 // --------------------
 
 export async function checkLlmsTxt(
@@ -209,245 +87,99 @@ export async function checkLlmsTxt(
 }
 
 // --------------------
-// URL in Sitemap Check
+// Link checks (one pass per link)
 // --------------------
 
-export async function checkUrlInSitemap(
-  baseUrl: string,
-  targetUrl: string
-): Promise<{ found: boolean; inSitemap: boolean; sitemapUrl?: string }> {
-  const sitemapUrls = [
-    new URL('/sitemap.xml', baseUrl).href,
-    new URL('/sitemap_index.xml', baseUrl).href,
-    new URL('/sitemap/', baseUrl).href,
-  ];
-  let foundAny = false;
-  let lastSitemapUrl: string | undefined;
+export interface LinkCheck {
+  href: string;
+  text: string;
+  /** HTTP status of the first response (0 = no response). */
+  status: number;
+  /** Redirect target when status is 3xx. */
+  location?: string;
+  /** 'ok' | 'redirect' | 'broken' | 'unverified' (blocked, rate-limited, timeout, ...). */
+  state: 'ok' | 'redirect' | 'broken' | 'unverified';
+  error?: string;
+}
 
-  for (const sitemapUrl of sitemapUrls) {
+/**
+ * Check links once each: HEAD without following redirects, GET when HEAD is
+ * not supported. 404/410/5xx (except 503) and DNS failures count as broken;
+ * 401/403/429/503, anti-bot codes and timeouts count as unverified.
+ */
+export async function checkLinks(links: { href: string; text: string }[], concurrency = 5): Promise<LinkCheck[]> {
+  const results: LinkCheck[] = [];
+  const checkOne = async (link: { href: string; text: string }): Promise<LinkCheck> => {
+    const base = { href: link.href, text: link.text };
     try {
-      const res = await requestUrl({ url: sitemapUrl, timeout: 10000, readBody: true });
-
-      if (res.status !== 200 || !res.body) {
-        continue;
+      let res = await requestUrl({ url: link.href, method: 'HEAD', timeout: 8000, followRedirects: false, readBody: false });
+      // Many servers and SPAs answer HEAD wrongly (404/405/403...), so confirm failures with GET.
+      if (res.status >= 400) {
+        res = await requestUrl({ url: link.href, method: 'GET', timeout: 10000, followRedirects: false, readBody: false });
       }
-
-      // Check if it's a valid sitemap
-      if (!res.body.includes('<urlset') && !res.body.includes('<sitemapindex')) {
-        continue;
-      }
-
-      foundAny = true;
-      lastSitemapUrl = sitemapUrl;
-
-      const normalizedTarget = targetUrl.toLowerCase().replace(/\/$/, '');
-      const inSitemap = res.body.toLowerCase().includes(normalizedTarget);
-
-      if (inSitemap) {
-        return { found: true, inSitemap: true, sitemapUrl };
-      }
-
-      // If it's a sitemap index, check child sitemaps
-      if (res.body.includes('<sitemapindex')) {
-        const locMatches = res.body.match(/<loc>([^<]+)<\/loc>/g);
-        if (locMatches) {
-          for (const locMatch of locMatches.slice(0, 5)) { // Check first 5 child sitemaps
-            const childUrl = locMatch.replace(/<\/?loc>/g, '');
-            try {
-              const childRes = await requestUrl({ url: childUrl, timeout: 8000, readBody: true });
-              if (childRes.status === 200 && childRes.body?.toLowerCase().includes(normalizedTarget)) {
-                return { found: true, inSitemap: true, sitemapUrl: childUrl };
-              }
-            } catch {
-              // Continue to next child
-            }
-          }
-        }
-      }
-    } catch {
-      continue;
-    }
-  }
-
-  return { found: foundAny, inSitemap: false, sitemapUrl: lastSitemapUrl };
-}
-
-// --------------------
-// Redirect Checking for Multiple Links
-// --------------------
-
-export async function checkLinksForRedirects(
-  links: { href: string; text: string }[],
-  concurrency = 5
-): Promise<{ href: string; text: string; status: number; location: string }[]> {
-  const results: { href: string; text: string; status: number; location: string }[] = [];
-
-  for (let i = 0; i < links.length; i += concurrency) {
-    const batch = links.slice(i, i + concurrency);
-    const batchResults = await Promise.all(
-      batch.map(async (link) => {
+      const s = res.status;
+      if (s >= 300 && s < 400) {
+        const loc = res.headers.location || '';
+        let location = loc;
         try {
-          const res = await requestUrl({
-            url: link.href,
-            method: 'HEAD',
-            timeout: 5000,
-            followRedirects: false,
-            readBody: false,
-          });
-
-          if (res.status >= 300 && res.status < 400) {
-            return {
-              href: link.href,
-              text: link.text,
-              status: res.status,
-              location: res.headers.location || '',
-            };
-          }
-          return null;
+          location = new URL(loc, link.href).href;
         } catch {
-          return null;
+          /* keep raw */
         }
-      })
-    );
-
-    results.push(...batchResults.filter((r): r is NonNullable<typeof r> => r !== null));
-  }
-
-  return results;
-}
-
-// --------------------
-// External Link Status Check
-// --------------------
-
-export async function checkExternalLinks(
-  links: { href: string; text: string }[],
-  concurrency = 3
-): Promise<{ href: string; text: string; status: number; error?: string }[]> {
-  const results: { href: string; text: string; status: number; error?: string }[] = [];
-
+        return { ...base, status: s, location, state: 'redirect' };
+      }
+      if (s === 404 || s === 410 || (s >= 500 && s !== 503)) return { ...base, status: s, state: 'broken' };
+      if (s >= 200 && s < 300) return { ...base, status: s, state: 'ok' };
+      return { ...base, status: s, state: 'unverified', error: `HTTP ${s}` };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Connection error';
+      // DNS name gone or nothing listening: broken. Timeouts and resets: could be a slow or protective server.
+      const broken = /ENOTFOUND|ECONNREFUSED/.test(msg);
+      if (/Blocked/i.test(msg)) return { ...base, status: 0, state: 'unverified', error: msg };
+      return { ...base, status: 0, state: broken ? 'broken' : 'unverified', error: msg };
+    }
+  };
   for (let i = 0; i < links.length; i += concurrency) {
-    const batch = links.slice(i, i + concurrency);
-    const batchResults = await Promise.all(
-      batch.map(async (link) => {
-        try {
-          // First try HEAD request
-          let res = await requestUrl({
-            url: link.href,
-            method: 'HEAD',
-            timeout: 8000,
-            readBody: false,
-            followRedirects: true,
-          });
-
-          // If HEAD returns 405 (Method Not Allowed), 403, or fails, try GET
-          if (res.status === 405 || res.status === 403 || res.status === 400) {
-            res = await requestUrl({
-              url: link.href,
-              method: 'GET',
-              timeout: 10000,
-              readBody: false,
-              followRedirects: true,
-            });
-          }
-
-          // Only report actual 404, 410, 500+ errors
-          // Handle 999 status (LinkedIn blocking) separately - not a broken link
-          if (res.status === 999) {
-            return {
-              href: link.href,
-              text: link.text,
-              status: res.status,
-              error: 'Blocked by site (anti-bot protection)',
-            };
-          }
-          if (res.status === 404 || res.status === 410 || res.status >= 500) {
-            return {
-              href: link.href,
-              text: link.text,
-              status: res.status,
-            };
-          }
-          return null;
-        } catch (e) {
-          // Only report connection errors, not timeouts (which may just be slow sites)
-          const errorMsg = e instanceof Error ? e.message : 'Connection error';
-          if (errorMsg.includes('ENOTFOUND') || errorMsg.includes('ECONNREFUSED')) {
-            return {
-              href: link.href,
-              text: link.text,
-              status: 0,
-              error: errorMsg,
-            };
-          }
-          return null; // Ignore timeouts and other errors
-        }
-      })
-    );
-
-    results.push(...batchResults.filter((r): r is NonNullable<typeof r> => r !== null));
+    results.push(...(await Promise.all(links.slice(i, i + concurrency).map(checkOne))));
   }
-
   return results;
 }
 
 // --------------------
-// Security Headers Check
+// Security headers (from the page's own response)
 // --------------------
 
-export async function checkSecurityHeaders(
-  url: string
-): Promise<{
+const SECURITY_HEADERS: Record<string, string> = {
+  'content-security-policy': 'Content-Security-Policy',
+  'strict-transport-security': 'Strict-Transport-Security',
+  'x-content-type-options': 'X-Content-Type-Options',
+  'x-frame-options': 'X-Frame-Options',
+  'referrer-policy': 'Referrer-Policy',
+  'permissions-policy': 'Permissions-Policy',
+};
+
+export function securityHeadersFrom(headers: IncomingHttpHeaders, isHttps: boolean): {
   headers: Record<string, string | null>;
   score: number;
   issues: string[];
-}> {
-  // Security headers to check (lowercase for comparison)
-  const securityHeadersMap: Record<string, string> = {
-    'content-security-policy': 'Content-Security-Policy',
-    'x-frame-options': 'X-Frame-Options',
-    'x-content-type-options': 'X-Content-Type-Options',
-    'strict-transport-security': 'Strict-Transport-Security',
-    'referrer-policy': 'Referrer-Policy',
-    'permissions-policy': 'Permissions-Policy',
-    'x-xss-protection': 'X-XSS-Protection',
-  };
-
-  try {
-    // Use GET request - some servers don't return all headers on HEAD
-    const res = await requestUrl({
-      url,
-      method: 'GET',
-      timeout: 10000,
-      readBody: false,
-      followRedirects: true,
-    });
-
-    const foundHeaders: Record<string, string | null> = {};
-    const issues: string[] = [];
-    let score = 100;
-
-    // Node.js lowercases all header names in IncomingHttpHeaders
-    for (const [headerLower, headerDisplay] of Object.entries(securityHeadersMap)) {
-      const rawValue = res.headers[headerLower];
-      const value = Array.isArray(rawValue) ? rawValue[0] : (rawValue as string) || null;
-      foundHeaders[headerDisplay] = value;
-
-      if (!value) {
-        issues.push(`Missing ${headerDisplay}`);
-        score -= 14;
-      }
-    }
-
-    return { headers: foundHeaders, score: Math.max(0, score), issues };
-  } catch (e) {
-    return { headers: {}, score: 0, issues: [`Could not check security headers: ${e instanceof Error ? e.message : 'Error'}`] };
+} {
+  const found: Record<string, string | null> = {};
+  const issues: string[] = [];
+  const csp = String(headers['content-security-policy'] || '');
+  for (const [lower, display] of Object.entries(SECURITY_HEADERS)) {
+    const raw = headers[lower];
+    const value = Array.isArray(raw) ? raw.join(', ') : raw || null;
+    found[display] = value;
+    if (value) continue;
+    if (lower === 'strict-transport-security' && !isHttps) continue;
+    // CSP frame-ancestors replaces X-Frame-Options.
+    if (lower === 'x-frame-options' && /frame-ancestors/i.test(csp)) continue;
+    issues.push(`Missing ${display}`);
   }
+  const applicable = Object.keys(SECURITY_HEADERS).length - (isHttps ? 0 : 1);
+  const score = Math.round(((applicable - issues.length) / applicable) * 100);
+  return { headers: found, score, issues };
 }
-
-// --------------------
-// Image Size Check
-// --------------------
 
 export async function checkImageSize(
   images: { src: string; alt: string }[],
@@ -528,6 +260,8 @@ export async function checkSSLCertificate(
   validTo?: string;
   daysUntilExpiry?: number;
   error?: string;
+  /** True when the check itself could not run (timeout, network): not evidence of a bad certificate. */
+  inconclusive?: boolean;
 }> {
   try {
     const parsed = new URL(url);
@@ -537,12 +271,20 @@ export async function checkSSLCertificate(
       return { valid: false, error: 'Not HTTPS' };
     }
 
+    // Same SSRF rules as every other outbound request
+    assertSafeUrl(parsed);
+    const host = parsed.hostname.replace(/^\[|\]$/g, '');
+    if (net.isIP(host) && !privateHostsAllowed() && !isPublicIp(host)) {
+      return { valid: false, error: 'Blocked: private or reserved address' };
+    }
+
     return new Promise((resolve) => {
       const socket = tls.connect(
         {
-          host: parsed.hostname,
+          host,
           port: parseInt(parsed.port) || 443,
-          servername: parsed.hostname,
+          servername: net.isIP(host) ? undefined : host,
+          lookup: safeLookup as unknown as typeof import('dns').lookup,
           rejectUnauthorized: false, // We want to check even invalid certs
         },
         () => {
@@ -569,7 +311,7 @@ export async function checkSSLCertificate(
 
             resolve({
               valid: isValid,
-              issuer: cert.issuer?.O || cert.issuer?.CN || 'Unknown',
+              issuer: [cert.issuer?.O, cert.issuer?.CN].flat().find(Boolean) || 'Unknown',
               validFrom: validFrom.toISOString().split('T')[0],
               validTo: validTo.toISOString().split('T')[0],
               daysUntilExpiry,
@@ -584,7 +326,7 @@ export async function checkSSLCertificate(
 
       socket.setTimeout(8000, () => {
         socket.destroy();
-        resolve({ valid: false, error: 'Connection timeout' });
+        resolve({ valid: false, inconclusive: true, error: 'Connection timeout' });
       });
 
       socket.on('error', (err) => {
@@ -593,7 +335,7 @@ export async function checkSSLCertificate(
         if (err.message.includes('certificate')) {
           resolve({ valid: false, error: err.message });
         } else {
-          resolve({ valid: false, error: `Connection error: ${err.message}` });
+          resolve({ valid: false, inconclusive: true, error: `Connection error: ${err.message}` });
         }
       });
     });
@@ -606,82 +348,17 @@ export async function checkSSLCertificate(
 }
 
 // --------------------
-// Server Response Check
+// Host / protocol canonicalisation
 // --------------------
 
-export async function checkServerResponse(url: string): Promise<{
-  httpVersion?: string;
-  isHttp2: boolean;
-  isHttp3: boolean;
-  ttfb?: number;
-  hasCompression: boolean;
-  compressionType?: 'gzip' | 'br' | 'deflate' | 'none';
-  contentLength?: number;
-  hasCacheControl: boolean;
-  cacheControlValue?: string;
-  hasETag: boolean;
-  maxAge?: number;
-  serverHeader?: string;
-  poweredBy?: string;
-}> {
+const redirectTarget = (from: string, location: string | undefined): URL | null => {
+  if (!location) return null;
   try {
-    const startTime = Date.now();
-    const res = await requestUrl({
-      url,
-      timeout: 10000,
-      method: 'HEAD',
-      readBody: false,
-    });
-    const ttfb = Date.now() - startTime;
-
-    const headers = res.headers;
-    const contentEncoding = headers['content-encoding'] || '';
-    const cacheControl = headers['cache-control'] || '';
-    const contentLength = headers['content-length'] ? parseInt(headers['content-length']) : undefined;
-
-    let compressionType: 'gzip' | 'br' | 'deflate' | 'none' = 'none';
-    if (contentEncoding.includes('br')) compressionType = 'br';
-    else if (contentEncoding.includes('gzip')) compressionType = 'gzip';
-    else if (contentEncoding.includes('deflate')) compressionType = 'deflate';
-
-    let maxAge: number | undefined;
-    const maxAgeMatch = cacheControl.match(/max-age=(\d+)/);
-    if (maxAgeMatch) maxAge = parseInt(maxAgeMatch[1]);
-
-    // HTTP/2 detection from headers (alt-svc, or server push hints)
-    const altSvc = headers['alt-svc'] || '';
-    const isHttp2 = altSvc.includes('h2') || altSvc.includes('h2c');
-    const isHttp3 = altSvc.includes('h3');
-
-    return {
-      httpVersion: isHttp3 ? '3' : isHttp2 ? '2' : '1.1',
-      isHttp2,
-      isHttp3,
-      ttfb,
-      hasCompression: compressionType !== 'none',
-      compressionType,
-      contentLength,
-      hasCacheControl: !!cacheControl,
-      cacheControlValue: cacheControl || undefined,
-      hasETag: !!headers['etag'],
-      maxAge,
-      serverHeader: Array.isArray(headers['server']) ? headers['server'][0] : headers['server'] || undefined,
-      poweredBy: Array.isArray(headers['x-powered-by']) ? headers['x-powered-by'][0] : headers['x-powered-by'] || undefined,
-    };
+    return new URL(location, from);
   } catch {
-    return {
-      isHttp2: false,
-      isHttp3: false,
-      hasCompression: false,
-      hasCacheControl: false,
-      hasETag: false,
-    };
+    return null;
   }
-}
-
-// --------------------
-// WWW vs Non-WWW Redirect Check
-// --------------------
+};
 
 export async function checkWwwRedirect(baseUrl: string): Promise<{
   wwwRedirectsToNonWww: boolean;
@@ -690,65 +367,41 @@ export async function checkWwwRedirect(baseUrl: string): Promise<{
   preferredVersion: 'www' | 'non-www' | 'unknown';
   issue?: string;
 }> {
+  const unknown = { wwwRedirectsToNonWww: false, nonWwwRedirectsToWww: false, bothAccessible: false, preferredVersion: 'unknown' as const };
   try {
     const parsed = new URL(baseUrl);
     const host = parsed.hostname;
-    const protocol = parsed.protocol;
+    // Only meaningful for a registrable domain plus optional www (not app.example.com).
+    if (net.isIP(host.replace(/^\[|\]$/g, '')) || host.split('.').length > (host.startsWith('www.') ? 4 : 3)) return unknown;
+    const wwwHost = host.startsWith('www.') ? host : `www.${host}`;
+    const bareHost = host.startsWith('www.') ? host.slice(4) : host;
+    const wwwUrl = `${parsed.protocol}//${wwwHost}/`;
+    const bareUrl = `${parsed.protocol}//${bareHost}/`;
 
-    // Determine www and non-www versions
-    const hasWww = host.startsWith('www.');
-    const wwwHost = hasWww ? host : `www.${host}`;
-    const nonWwwHost = hasWww ? host.substring(4) : host;
+    const head = (url: string) => requestUrl({ url, method: 'HEAD', timeout: 8000, followRedirects: false, readBody: false }).catch(() => null);
+    const [www, bare] = await Promise.all([head(wwwUrl), head(bareUrl)]);
 
-    const wwwUrl = `${protocol}//${wwwHost}/`;
-    const nonWwwUrl = `${protocol}//${nonWwwHost}/`;
+    const wwwTarget = www && www.status >= 300 && www.status < 400 ? redirectTarget(wwwUrl, www.headers.location) : null;
+    const bareTarget = bare && bare.status >= 300 && bare.status < 400 ? redirectTarget(bareUrl, bare.headers.location) : null;
+    const wwwRedirectsToNonWww = wwwTarget?.hostname === bareHost;
+    const nonWwwRedirectsToWww = bareTarget?.hostname === wwwHost;
+    const wwwServes = !!www && www.status >= 200 && www.status < 300;
+    const bareServes = !!bare && bare.status >= 200 && bare.status < 300;
 
-    // Check both versions in parallel
-    const [wwwResult, nonWwwResult] = await Promise.all([
-      requestUrl({ url: wwwUrl, method: 'HEAD', timeout: 8000, followRedirects: false, readBody: false }).catch(() => null),
-      requestUrl({ url: nonWwwUrl, method: 'HEAD', timeout: 8000, followRedirects: false, readBody: false }).catch(() => null)
-    ]);
-
-    const wwwRedirects = wwwResult && wwwResult.status >= 300 && wwwResult.status < 400;
-    const nonWwwRedirects = nonWwwResult && nonWwwResult.status >= 300 && nonWwwResult.status < 400;
-    const wwwAccessible = wwwResult && wwwResult.status >= 200 && wwwResult.status < 400;
-    const nonWwwAccessible = nonWwwResult && nonWwwResult.status >= 200 && nonWwwResult.status < 400;
-
-    // Check redirect destinations (explicit grouping to avoid precedence ambiguity)
-    const wwwRedirectsToNonWww = Boolean(wwwRedirects && wwwResult?.headers.location?.includes(nonWwwHost));
-    const nonWwwRedirectsToWww = Boolean(nonWwwRedirects && nonWwwResult?.headers.location?.includes(wwwHost));
-
-    let preferredVersion: 'www' | 'non-www' | 'unknown' = 'unknown';
-    let issue: string | undefined;
-
-    if (wwwRedirectsToNonWww && !nonWwwRedirects) {
-      preferredVersion = 'non-www';
-    } else if (nonWwwRedirectsToWww && !wwwRedirects) {
-      preferredVersion = 'www';
-    } else if (wwwAccessible && nonWwwAccessible && !wwwRedirects && !nonWwwRedirects) {
-      issue = 'Both www and non-www versions are accessible without redirect. Set up 301 redirect to preferred version.';
-    }
-
+    // Both serve content without redirecting: duplicate hosts. Unless one declares the other as canonical,
+    // which we can't see from a HEAD request, so this stays a recommendation.
+    const bothAccessible = wwwServes && bareServes;
     return {
       wwwRedirectsToNonWww,
       nonWwwRedirectsToWww,
-      bothAccessible: Boolean(wwwAccessible && nonWwwAccessible && !wwwRedirects && !nonWwwRedirects),
-      preferredVersion,
-      issue
+      bothAccessible,
+      preferredVersion: wwwRedirectsToNonWww ? 'non-www' : nonWwwRedirectsToWww ? 'www' : 'unknown',
+      issue: bothAccessible ? `Both ${wwwHost} and ${bareHost} return 200 without redirecting to one another.` : undefined,
     };
   } catch {
-    return {
-      wwwRedirectsToNonWww: false,
-      nonWwwRedirectsToWww: false,
-      bothAccessible: false,
-      preferredVersion: 'unknown'
-    };
+    return unknown;
   }
 }
-
-// --------------------
-// HTTP vs HTTPS Check
-// --------------------
 
 export async function checkHttpsRedirect(baseUrl: string): Promise<{
   httpRedirectsToHttps: boolean;
@@ -757,349 +410,88 @@ export async function checkHttpsRedirect(baseUrl: string): Promise<{
   issue?: string;
 }> {
   try {
-    const parsed = new URL(baseUrl);
-    const host = parsed.hostname;
-
+    const host = new URL(baseUrl).host;
     const httpUrl = `http://${host}/`;
-    const httpsUrl = `https://${host}/`;
-
-    const [httpResult, httpsResult] = await Promise.all([
-      requestUrl({ url: httpUrl, method: 'HEAD', timeout: 8000, followRedirects: false, readBody: false }).catch(() => null),
-      requestUrl({ url: httpsUrl, method: 'HEAD', timeout: 8000, followRedirects: false, readBody: false }).catch(() => null)
-    ]);
-
-    const httpRedirects = httpResult && httpResult.status >= 300 && httpResult.status < 400;
-    const httpRedirectsToHttps = Boolean(httpRedirects && httpResult?.headers.location?.startsWith('https://'));
-    const httpsAccessible = httpsResult && httpsResult.status >= 200 && httpsResult.status < 400;
-    const httpAccessible = httpResult && httpResult.status >= 200 && httpResult.status < 400;
-
-    let issue: string | undefined;
-    if (httpAccessible && !httpRedirectsToHttps) {
-      issue = 'HTTP version is accessible without redirect to HTTPS. Set up 301 redirect from HTTP to HTTPS.';
-    }
-
+    const res = await requestUrl({ url: httpUrl, method: 'HEAD', timeout: 8000, followRedirects: false, readBody: false }).catch(() => null);
+    if (!res) return { httpRedirectsToHttps: false, httpsAccessible: true, httpAccessible: false };
+    const target = res.status >= 300 && res.status < 400 ? redirectTarget(httpUrl, res.headers.location) : null;
+    const httpRedirectsToHttps = target?.protocol === 'https:';
+    const httpAccessible = res.status >= 200 && res.status < 300;
     return {
       httpRedirectsToHttps,
-      httpsAccessible: Boolean(httpsAccessible),
-      httpAccessible: Boolean(httpAccessible && !httpRedirects),
-      issue
+      httpsAccessible: true,
+      httpAccessible,
+      issue: httpAccessible ? 'The HTTP version returns content instead of redirecting to HTTPS.' : undefined,
     };
   } catch {
-    return {
-      httpRedirectsToHttps: false,
-      httpsAccessible: false,
-      httpAccessible: false
-    };
+    return { httpRedirectsToHttps: false, httpsAccessible: false, httpAccessible: false };
   }
 }
 
 // --------------------
-// Sitemap URL Validation (301s, 404s)
+// Site tree (from sitemap URLs already loaded)
 // --------------------
 
-export async function validateSitemapUrls(
-  baseUrl: string,
-  maxUrls = 20
-): Promise<{
-  checked: number;
-  redirects: { url: string; status: number; location: string }[];
-  notFound: { url: string; status: number }[];
-  errors: { url: string; error: string }[];
-}> {
-  const redirects: { url: string; status: number; location: string }[] = [];
-  const notFound: { url: string; status: number }[] = [];
-  const errors: { url: string; error: string }[] = [];
-
-  try {
-    // First, find and fetch the sitemap
-    const sitemapUrls = [
-      new URL('/sitemap.xml', baseUrl).href,
-      new URL('/sitemap_index.xml', baseUrl).href,
-    ];
-
-    let sitemapContent: string | null = null;
-
-    for (const sitemapUrl of sitemapUrls) {
-      try {
-        const res = await requestUrl({ url: sitemapUrl, timeout: 10000, readBody: true });
-        if (res.status === 200 && res.body && (res.body.includes('<urlset') || res.body.includes('<sitemapindex'))) {
-          sitemapContent = res.body;
-          break;
-        }
-      } catch {
-        continue;
-      }
-    }
-
-    if (!sitemapContent) {
-      return { checked: 0, redirects, notFound, errors };
-    }
-
-    // Extract URLs from sitemap
-    const locMatches = sitemapContent.match(/<loc>([^<]+)<\/loc>/g) || [];
-    const urls = locMatches.map(m => m.replace(/<\/?loc>/g, '')).slice(0, maxUrls);
-
-    // Check each URL
-    for (let i = 0; i < urls.length; i += 5) {
-      const batch = urls.slice(i, i + 5);
-      await Promise.all(batch.map(async (url) => {
-        try {
-          const res = await requestUrl({
-            url,
-            method: 'HEAD',
-            timeout: 8000,
-            followRedirects: false,
-            readBody: false
-          });
-
-          if (res.status >= 300 && res.status < 400) {
-            redirects.push({ url, status: res.status, location: res.headers.location || '' });
-          } else if (res.status === 404 || res.status === 410) {
-            notFound.push({ url, status: res.status });
-          } else if (res.status >= 500) {
-            errors.push({ url, error: `Server error: ${res.status}` });
-          }
-        } catch (e) {
-          errors.push({ url, error: e instanceof Error ? e.message : 'Connection error' });
-        }
-      }));
-    }
-
-    return { checked: urls.length, redirects, notFound, errors };
-  } catch {
-    return { checked: 0, redirects, notFound, errors };
-  }
-}
-
-// --------------------
-// Full Sitemap Scan & Site Tree
-// --------------------
-
-export interface SiteTreeNode {
-  path: string;
-  fullUrl: string;
-  children: SiteTreeNode[];
-  isCurrentPage?: boolean;
-  status?: number;
-  inSitemap?: boolean;
-}
-
-export async function buildSiteTree(
-  baseUrl: string,
+export function buildSiteTree(
+  sitemapUrls: string[],
   currentPageUrl: string,
+  isCurrentPage: (url: string) => boolean,
   maxUrls = 1000
-): Promise<{
-  tree: SiteTreeNode;
-  totalUrls: number;
-  displayedUrls: number;
-  sitemapUrls: string[];
-  currentPagePath: string[];
-  issues: { url: string; issue: string; status?: number }[];
-}> {
-  const issues: { url: string; issue: string; status?: number }[] = [];
-  const sitemapUrls: string[] = [];
+): SiteTreeData {
+  const current = new URL(currentPageUrl);
+  const host = current.hostname.replace(/^www\./, '');
+  const root: SiteTreeNode = { path: '/', fullUrl: `${current.protocol}//${current.host}/`, children: [], inSitemap: false };
+  const shown = sitemapUrls.slice(0, maxUrls);
 
-  try {
-    const parsed = new URL(baseUrl);
-    const rootPath = parsed.hostname;
-
-    // Create root node
-    const root: SiteTreeNode = {
-      path: '/',
-      fullUrl: `${parsed.protocol}//${parsed.host}/`,
-      children: [],
-      inSitemap: false
-    };
-
-    // Fetch sitemap
-    const sitemapLocations = [
-      new URL('/sitemap.xml', baseUrl).href,
-      new URL('/sitemap_index.xml', baseUrl).href,
-    ];
-
-    let allUrls: string[] = [];
-    let totalUrlsInSitemap = 0;
-
-    for (const sitemapUrl of sitemapLocations) {
-      try {
-        const res = await requestUrl({ url: sitemapUrl, timeout: 15000, readBody: true });
-        if (res.status === 200 && res.body) {
-          // Check if it's a sitemap index
-          if (res.body.includes('<sitemapindex')) {
-            const childSitemapMatches = res.body.match(/<loc>([^<]+)<\/loc>/g) || [];
-            const childSitemaps = childSitemapMatches.map(m => m.replace(/<\/?loc>/g, '')).slice(0, 20);
-
-            for (const childUrl of childSitemaps) {
-              try {
-                const childRes = await requestUrl({ url: childUrl, timeout: 10000, readBody: true });
-                if (childRes.status === 200 && childRes.body) {
-                  const urlMatches = childRes.body.match(/<loc>([^<]+)<\/loc>/g) || [];
-                  const urls = urlMatches.map(m => m.replace(/<\/?loc>/g, ''));
-                  allUrls.push(...urls);
-                }
-              } catch {
-                continue;
-              }
-            }
-          } else if (res.body.includes('<urlset')) {
-            const urlMatches = res.body.match(/<loc>([^<]+)<\/loc>/g) || [];
-            allUrls = urlMatches.map(m => m.replace(/<\/?loc>/g, ''));
-          }
-
-          if (allUrls.length > 0) break;
-        }
-      } catch {
-        continue;
-      }
+  for (const url of shown) {
+    let u: URL;
+    try {
+      u = new URL(url);
+    } catch {
+      continue;
     }
-
-    // Store total count before limiting
-    const uniqueUrls = [...new Set(allUrls)];
-    totalUrlsInSitemap = uniqueUrls.length;
-
-    // Limit URLs for display but keep count
-    const displayUrls = uniqueUrls.slice(0, maxUrls);
-    sitemapUrls.push(...displayUrls);
-
-    // Build tree structure from URLs
-    // Normalize current page URL - handle both with and without trailing slash
-    const currentParsed = new URL(currentPageUrl);
-    const currentPathNormalized = currentParsed.pathname === '/' ? '/' : currentParsed.pathname.replace(/\/$/, '');
-    const normalizedCurrentPage = `${currentParsed.protocol}//${currentParsed.hostname}${currentPathNormalized}`.toLowerCase();
-
-    // Check if homepage
-    const isHomepage = currentPathNormalized === '/' || currentPathNormalized === '';
-
-    for (const url of displayUrls) {
-      try {
-        const urlParsed = new URL(url);
-        if (urlParsed.hostname !== parsed.hostname) continue;
-
-        const urlPath = urlParsed.pathname;
-
-        // Check if this URL is the homepage (root)
-        if (urlPath === '/' || urlPath === '') {
-          root.inSitemap = true;
-          if (isHomepage) {
-            root.isCurrentPage = true;
-          }
-          continue;
-        }
-
-        const pathParts = urlPath.split('/').filter(p => p);
-        let currentNode = root;
-
-        for (let i = 0; i < pathParts.length; i++) {
-          const part = pathParts[i];
-          let childNode = currentNode.children.find(c => c.path === part);
-
-          if (!childNode) {
-            const fullPath = '/' + pathParts.slice(0, i + 1).join('/');
-            childNode = {
-              path: part,
-              fullUrl: `${parsed.protocol}//${parsed.hostname}${fullPath}`,
-              children: [],
-              inSitemap: true
-            };
-            currentNode.children.push(childNode);
-          }
-
-          // Mark if this is the current page
-          if (childNode.fullUrl.toLowerCase().replace(/\/$/, '') === normalizedCurrentPage) {
-            childNode.isCurrentPage = true;
-          }
-
-          currentNode = childNode;
-        }
-      } catch {
-        continue;
-      }
+    if (u.hostname.replace(/^www\./, '') !== host) continue;
+    let node = root;
+    let parts: string[];
+    try {
+      parts = decodeURIComponent(u.pathname).split('/').filter(Boolean);
+    } catch {
+      parts = u.pathname.split('/').filter(Boolean);
     }
-
-    // Sort children alphabetically at each level
-    const sortTree = (node: SiteTreeNode) => {
-      node.children.sort((a, b) => a.path.localeCompare(b.path));
-      node.children.forEach(sortTree);
-    };
-    sortTree(root);
-
-    // Find path to current page
-    const currentPagePath: string[] = [];
-    const findCurrentPagePath = (node: SiteTreeNode, path: string[]): boolean => {
-      if (node.isCurrentPage) {
-        currentPagePath.push(...path, node.path);
-        return true;
+    if (parts.length === 0) root.inSitemap = true;
+    parts.forEach((part, i) => {
+      let child = node.children.find((c) => c.path === part);
+      if (!child) {
+        child = { path: part, fullUrl: `${u.protocol}//${u.host}/${parts.slice(0, i + 1).join('/')}`, children: [], inSitemap: false };
+        node.children.push(child);
       }
-      for (const child of node.children) {
-        if (findCurrentPagePath(child, [...path, node.path])) return true;
-      }
-      return false;
-    };
-    findCurrentPagePath(root, []);
-
-    // Check if current page is in sitemap
-    // Normalize URLs for comparison - handle trailing slashes and www
-    const normalizeForComparison = (u: string) => {
-      try {
-        const p = new URL(u);
-        const path = p.pathname === '/' ? '/' : p.pathname.replace(/\/$/, '');
-        return `${p.protocol}//${p.hostname.replace(/^www\./, '')}${path}`.toLowerCase();
-      } catch {
-        return u.toLowerCase().replace(/\/$/, '');
-      }
-    };
-
-    const normalizedCurrentForCheck = normalizeForComparison(currentPageUrl);
-    const currentPageInSitemap = uniqueUrls.some(u => normalizeForComparison(u) === normalizedCurrentForCheck);
-
-    // Mark root if current page is homepage
-    if (isHomepage && root.inSitemap) {
-      root.isCurrentPage = true;
-    }
-
-    if (!currentPageInSitemap) {
-      // Check if it's the homepage - homepage URLs can be tricky
-      const homepageVariants = [
-        `${parsed.protocol}//${parsed.hostname}`,
-        `${parsed.protocol}//${parsed.hostname}/`,
-        `${parsed.protocol}//www.${parsed.hostname}`,
-        `${parsed.protocol}//www.${parsed.hostname}/`
-      ];
-
-      const isHomepageInSitemap = isHomepage && uniqueUrls.some(u => {
-        const normalized = normalizeForComparison(u);
-        return homepageVariants.some(h => normalizeForComparison(h) === normalized) ||
-               normalized.endsWith('/' + parsed.hostname) ||
-               normalized.endsWith('/' + parsed.hostname + '/');
-      });
-
-      if (!isHomepageInSitemap) {
-        issues.push({ url: currentPageUrl, issue: 'Current page not found in sitemap' });
-      }
-    }
-
-    return {
-      tree: root,
-      totalUrls: totalUrlsInSitemap,
-      displayedUrls: displayUrls.length,
-      sitemapUrls,
-      currentPagePath,
-      issues
-    };
-  } catch {
-    return {
-      tree: { path: '/', fullUrl: baseUrl, children: [] },
-      totalUrls: 0,
-      displayedUrls: 0,
-      sitemapUrls: [],
-      currentPagePath: [],
-      issues
-    };
+      node = child;
+    });
+    node.inSitemap = true;
+    if (isCurrentPage(url)) node.isCurrentPage = true;
   }
+
+  const sortTree = (n: SiteTreeNode) => {
+    n.children.sort((a, b) => a.path.localeCompare(b.path));
+    n.children.forEach(sortTree);
+  };
+  sortTree(root);
+
+  const currentPagePath: string[] = [];
+  const find = (n: SiteTreeNode, trail: string[]): boolean => {
+    if (n.isCurrentPage) {
+      currentPagePath.push(...trail, n.path);
+      return true;
+    }
+    return n.children.some((c) => find(c, [...trail, n.path]));
+  };
+  find(root, []);
+
+  return { tree: root, totalUrls: sitemapUrls.length, displayedUrls: shown.length, sitemapUrls: shown, currentPagePath, issues: [] };
 }
 
 // --------------------
-// URL SEO Friendliness Check
+// URL friendliness
 // --------------------
 
 export function analyzeUrlSeoFriendliness(url: string): {
@@ -1122,14 +514,21 @@ export function analyzeUrlSeoFriendliness(url: string): {
 
   try {
     const parsed = new URL(url);
-    const path = parsed.pathname;
+    // Judge the readable path ("über-uns"), not its percent-encoding ("%C3%BCber-uns").
+    let path = parsed.pathname;
+    try {
+      path = decodeURIComponent(parsed.pathname);
+    } catch {
+      /* keep raw */
+    }
     const pathWithoutSlash = path.replace(/^\/|\/$/g, '');
 
     const details = {
       length: path.length,
       hasUnderscores: path.includes('_'),
-      hasUppercase: /[A-Z]/.test(path),
-      hasSpecialChars: /[^a-zA-Z0-9\-\/_.]/.test(path),
+      hasUppercase: /\p{Lu}/u.test(path),
+      // Letters of any alphabet are fine (Google shows them decoded); flag spaces, quotes, brackets etc.
+      hasSpecialChars: /[^\p{L}\p{N}\-\/_.~]/u.test(path),
       hasNumbers: /\d/.test(path),
       depth: pathWithoutSlash ? pathWithoutSlash.split('/').length : 0,
       hasFileExtension: /\.(html|htm|php|asp|aspx|jsp)$/i.test(path),
@@ -1234,154 +633,3 @@ export function analyzeUrlSeoFriendliness(url: string): {
   }
 }
 
-// --------------------
-// Redirect Chain Check
-// --------------------
-
-export async function checkRedirectChain(url: string, maxRedirects = 10): Promise<{
-  chain: { url: string; status: number }[];
-  hasLoop: boolean;
-  finalUrl: string;
-}> {
-  const chain: { url: string; status: number }[] = [];
-  const visited = new Set<string>();
-  let currentUrl = url;
-  let hasLoop = false;
-
-  for (let i = 0; i < maxRedirects; i++) {
-    if (visited.has(currentUrl)) {
-      hasLoop = true;
-      break;
-    }
-    visited.add(currentUrl);
-
-    try {
-      const res = await requestUrl({
-        url: currentUrl,
-        timeout: 5000,
-        method: 'HEAD',
-        followRedirects: false,
-        readBody: false,
-      });
-
-      chain.push({ url: currentUrl, status: res.status });
-
-      if (res.status >= 300 && res.status < 400 && res.headers.location) {
-        const location = res.headers.location;
-        currentUrl = location.startsWith('http') ? location : new URL(location, currentUrl).href;
-      } else {
-        break;
-      }
-    } catch {
-      break;
-    }
-  }
-
-  return {
-    chain,
-    hasLoop,
-    finalUrl: currentUrl,
-  };
-}
-
-// --------------------
-// Search Engine Index Check (Google & Bing)
-// --------------------
-
-export async function checkSearchIndexStatus(
-  url: string
-): Promise<{
-  google: { indexed: boolean; checkedAt: string; error?: string };
-  bing: { indexed: boolean; checkedAt: string; error?: string };
-}> {
-  const checkedAt = new Date().toISOString();
-  const encodedUrl = encodeURIComponent(url);
-
-  const checkGoogle = async (): Promise<{ indexed: boolean; error?: string }> => {
-    try {
-      // Google search for site:url - if results exist, page is indexed
-      const searchUrl = `https://www.google.com/search?q=site:${encodedUrl}&num=1`;
-      const res = await requestUrl({
-        url: searchUrl,
-        timeout: 10000,
-        method: 'GET',
-        readBody: true,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          'Accept': 'text/html,application/xhtml+xml',
-          'Accept-Language': 'en-US,en;q=0.9',
-        },
-      });
-
-      if (res.status === 429 || res.status === 503) {
-        return { indexed: false, error: 'Rate limited by Google — try again later' };
-      }
-
-      if (res.status === 200 && res.body) {
-        const body = res.body.toLowerCase();
-        // Google shows "did not match any documents" when nothing is indexed
-        const noResults =
-          body.includes('did not match any documents') ||
-          body.includes('no results found') ||
-          body.includes('your search -') && body.includes('- did not match');
-
-        if (noResults) return { indexed: false };
-
-        // If the page URL appears in the result body, it's indexed
-        const urlHost = new URL(url).hostname.replace(/^www\./, '');
-        const hasResults = body.includes(urlHost) && !noResults;
-        return { indexed: hasResults };
-      }
-
-      return { indexed: false, error: `Unexpected status: ${res.status}` };
-    } catch (e) {
-      return { indexed: false, error: e instanceof Error ? e.message : 'Request failed' };
-    }
-  };
-
-  const checkBing = async (): Promise<{ indexed: boolean; error?: string }> => {
-    try {
-      const searchUrl = `https://www.bing.com/search?q=site:${encodedUrl}`;
-      const res = await requestUrl({
-        url: searchUrl,
-        timeout: 10000,
-        method: 'GET',
-        readBody: true,
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-          'Accept': 'text/html,application/xhtml+xml',
-          'Accept-Language': 'en-US,en;q=0.9',
-        },
-      });
-
-      if (res.status === 429 || res.status === 503) {
-        return { indexed: false, error: 'Rate limited by Bing — try again later' };
-      }
-
-      if (res.status === 200 && res.body) {
-        const body = res.body.toLowerCase();
-        const noResults =
-          body.includes('no results found') ||
-          body.includes('there are no results for') ||
-          body.includes('no results found for');
-
-        if (noResults) return { indexed: false };
-
-        const urlHost = new URL(url).hostname.replace(/^www\./, '');
-        const hasResults = body.includes(urlHost) && !noResults;
-        return { indexed: hasResults };
-      }
-
-      return { indexed: false, error: `Unexpected status: ${res.status}` };
-    } catch (e) {
-      return { indexed: false, error: e instanceof Error ? e.message : 'Request failed' };
-    }
-  };
-
-  const [google, bing] = await Promise.all([checkGoogle(), checkBing()]);
-
-  return {
-    google: { ...google, checkedAt },
-    bing: { ...bing, checkedAt },
-  };
-}

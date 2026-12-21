@@ -16,6 +16,33 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 
 ---
 
+## Requirements
+
+Node.js 20.19 or newer (Next.js 16, React 19).
+
+## Configuration
+
+Set these environment variables in production (e.g. in the PM2 ecosystem file):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `SHARE_SECRET` | random per process | Long random string used to sign audit results. Share links only accept results signed by this server. Without it, results audited before a restart can't be shared. Generate one with `openssl rand -hex 32`. |
+| `TRUST_PROXY_HOPS` | `1` | Number of reverse proxies (Apache/nginx) in front of the app. Used to read the real client IP for rate limiting. Set to `0` if the app is exposed directly. |
+| `PAGESPEED_API_KEY` | – | Google PageSpeed Insights API key for `/api/pagespeed`. |
+| `SHARE_STORE_DIR` | `./.shared-audits` | Where shared audits are stored. |
+| `SEO_AUDIT_ALLOW_PRIVATE_HOSTS` | – | **Development only.** `1` allows auditing localhost/private addresses. Never set this on a public server. |
+
+## Security
+
+The tool fetches URLs chosen by its users, so every outbound request goes through `lib/fetch/request.ts`, which:
+
+- allows only `http`/`https`, ports 80, 443 and 1024+, and no credentials in URLs;
+- checks the **resolved** IP address at connect time and refuses private, loopback, link-local, cloud-metadata and other reserved ranges (IPv4 and IPv6);
+- re-checks every redirect hop;
+- enforces an overall deadline and a body size limit.
+
+All API routes are rate limited per client IP (in memory, per process).
+
 ## Local Development
 
 ```bash
@@ -26,6 +53,17 @@ npm run dev
 Open [http://localhost:3000](http://localhost:3000) to use the UI.
 
 ---
+
+## Tests
+
+```bash
+npm test
+```
+
+`tests/fixtures/` holds well-built pages (German, French, English with only external CSS) that must
+produce no issues except the ones listed as true, plus a deliberately broken page whose problems
+must all be found. When a check reports something wrong about a real site, add a fixture that
+reproduces it before changing the check.
 
 ## Production Build
 
@@ -106,30 +144,40 @@ sudo certbot --apache -d seo.yourdomain.com
 ## Project Structure
 
 ```
-/var/www/seo-audit/
-├── app/
-│   ├── layout.tsx
-│   ├── page.tsx
-│   ├── globals.css
-│   ├── seochecker/
-│   │   └── page.tsx          # Main UI
-│   └── api/
-│       └── audit/
-│           └── route.ts      # API endpoint
-├── lib/
-│   ├── audit/
-│   │   ├── runAudit.ts       # Audit logic
-│   │   └── types.ts          # TypeScript types
-│   ├── checks/
-│   │   └── patterns.ts       # CMS/Framework patterns
-│   └── fetch/
-│       └── fetchHtml.ts      # HTML fetch + helpers
-├── package.json
-├── tsconfig.json
-├── next.config.js
-├── tailwind.config.js
-└── postcss.config.js
+app/
+├── page.tsx                  # The whole UI (client component)
+├── layout.tsx, globals.css
+├── components/               # Report sections, PDF report, history, comparison
+│   ├── types.ts              # Re-exports the result types from lib/audit/types.ts
+│   ├── utils.ts              # CSV export, URL list parsing
+│   └── historyStore.ts       # Audit history in IndexedDB
+└── api/
+    ├── audit/route.ts        # POST: audit one URL or pasted HTML (used by the UI)
+    ├── sitemap/route.ts      # POST: list the URLs of a sitemap (used by the UI)
+    ├── share/route.ts        # POST/GET: signed share links
+    ├── crawl/route.ts        # POST: crawl up to 50 pages of a site (API only)
+    └── pagespeed/route.ts    # POST: Lighthouse lab data + real-user Core Web Vitals (API only)
+lib/
+├── audit/
+│   ├── runAudit.ts           # Entry point: parses the HTML and runs the analyzers
+│   ├── analyzers/            # One file per area: technical, content, links, images, ...
+│   ├── issues.ts             # Turns analyzer output into issues with severity and fix
+│   ├── passed.ts             # Checks that passed
+│   ├── score.ts              # Score from issues and passed checks
+│   ├── shared.ts             # Helpers shared by the analyzers
+│   └── types.ts              # Result types, used by the API and the UI
+├── checks/                   # robots.txt parser, language detection, readability, CMS patterns
+├── fetch/                    # Safe HTTP client, sitemap loader, link/SSL/redirect checks, crawler
+└── security/                 # SSRF guard, rate limit, body limits, result signatures
+tests/                        # Vitest: fixture pages and unit tests
 ```
+
+### Adding a check
+
+1. Collect the data in the matching file in `lib/audit/analyzers/` and add the field to its type in `lib/audit/types.ts`.
+2. Raise the issue in `lib/audit/issues.ts`. Give it a fixed `id`: the ignore list stores it.
+3. Add a "passed" line in `lib/audit/passed.ts` if the check can pass.
+4. Add a test page or case under `tests/`.
 
 ---
 
@@ -166,7 +214,7 @@ pm2 stop seo-audit
 
 ### "Cannot find module 'jsdom'"
 ```bash
-npm install jsdom @types/jsdom
+npm ci
 ```
 
 ### Port 3000 is in use

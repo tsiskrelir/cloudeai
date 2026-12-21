@@ -26,6 +26,11 @@ export const ScoreOverview = ({ results, expanded, setExpanded, exportData, expo
 
   return (
     <Section title="Overview" icon={Icons.Chart} id="overview" expanded={expanded} setExpanded={setExpanded}>
+      {results.fetchMethod === 'html' && (
+        <div className="mt-4 p-3 rounded-lg border border-yellow-300 bg-yellow-50 text-sm text-yellow-800">
+          This report was made from pasted HTML, not fetched from the live site. The URL shown is taken from the HTML itself and was not verified.
+        </div>
+      )}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-4">
         {/* Score Donut */}
         <div className="flex flex-col items-center justify-center p-6 bg-gradient-to-br from-gray-50 to-gray-100 rounded-xl">

@@ -1,71 +1,50 @@
+// app/api/sitemap/route.ts
+
 import { NextRequest, NextResponse } from 'next/server';
+import { loadSitemaps } from '@/lib/fetch/sitemap';
+import { assertPublicDestination, assertSafeUrl } from '@/lib/security/netguard';
+import { rateLimit } from '@/lib/security/rateLimit';
+import { readJsonBody, BodyError } from '@/lib/security/body';
 
 const MAX_URLS = 100;
-const MAX_CHILD_SITEMAPS = 3;
-
-function extractLocs(xml: string): string[] {
-  return [...xml.matchAll(/<loc[^>]*>([\s\S]*?)<\/loc>/g)].map(m => m[1].trim());
-}
-
-async function fetchXml(url: string): Promise<string | null> {
+function isSafeHttpUrl(u: string): boolean {
   try {
-    const res = await fetch(url, {
-      headers: { 'User-Agent': 'SEO-Audit-Tool/1.0 (sitemap-crawler)' },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!res.ok) return null;
-    return await res.text();
+    assertSafeUrl(u);
+    return true;
   } catch {
-    return null;
+    return false;
   }
 }
 
 export async function POST(req: NextRequest) {
+  const limited = rateLimit(req, 'sitemap', 10);
+  if (limited) return limited;
+
   let url: string;
   try {
-    ({ url } = await req.json());
-  } catch {
+    const body = await readJsonBody<{ url?: unknown }>(req, 16 * 1024);
+    url = typeof body?.url === 'string' ? body.url.trim() : '';
+  } catch (e) {
+    if (e instanceof BodyError) return NextResponse.json({ error: e.message }, { status: e.status });
     return NextResponse.json({ error: 'Invalid request body' }, { status: 400 });
   }
 
   if (!url) return NextResponse.json({ error: 'url is required' }, { status: 400 });
 
-  let parsed: URL;
   try {
-    parsed = new URL(url);
-  } catch {
-    return NextResponse.json({ error: 'Invalid URL' }, { status: 400 });
+    await assertPublicDestination(url);
+  } catch (e) {
+    return NextResponse.json({ error: e instanceof Error ? e.message : 'Invalid URL' }, { status: 400 });
   }
 
-  if (!['http:', 'https:'].includes(parsed.protocol)) {
-    return NextResponse.json({ error: 'URL must use http or https' }, { status: 400 });
+  const info = await loadSitemaps(new URL(url).origin, [url], { fallback: false, maxFiles: 10, maxUrls: 5000 });
+  if (!info.found) {
+    return NextResponse.json({ error: `Could not read a sitemap from ${url}` }, { status: 400 });
   }
+  const urls = info.urls;
 
-  const xml = await fetchXml(url);
-  if (!xml) {
-    return NextResponse.json({ error: `Could not fetch sitemap from ${url}` }, { status: 400 });
-  }
-
-  let urls: string[];
-
-  if (xml.includes('<sitemapindex')) {
-    // Sitemap index — fetch child sitemaps
-    const childSitemapUrls = extractLocs(xml);
-    const chunks = await Promise.all(
-      childSitemapUrls.slice(0, MAX_CHILD_SITEMAPS).map(async (childUrl) => {
-        const childXml = await fetchXml(childUrl);
-        return childXml ? extractLocs(childXml) : [];
-      })
-    );
-    urls = chunks.flat();
-  } else {
-    urls = extractLocs(xml);
-  }
-
-  // Keep only valid http(s) URLs and deduplicate
-  const validUrls = [...new Set(
-    urls.filter(u => { try { const p = new URL(u); return ['http:', 'https:'].includes(p.protocol); } catch { return false; } })
-  )];
+  // Keep only valid, auditable http(s) URLs and deduplicate
+  const validUrls = [...new Set(urls.filter(isSafeHttpUrl))];
 
   return NextResponse.json({
     urls: validUrls.slice(0, MAX_URLS),
