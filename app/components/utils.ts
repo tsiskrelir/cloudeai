@@ -48,8 +48,10 @@ export async function readJson(res: Response): Promise<Record<string, unknown> |
   }
 }
 
-/** The error text an API route sent, if any. */
+/** The error an API route sent: its message plus details and hint, when present. */
 export function apiError(data: Record<string, unknown> | null): string {
-  const msg = data?.error ?? data?.details ?? data?.message;
-  return typeof msg === 'string' && msg ? msg : 'No error details from API';
+  const parts = [data?.error ?? data?.message, data?.details, data?.hint].filter(
+    (p, i, all): p is string => typeof p === 'string' && p.trim() !== '' && all.indexOf(p) === i
+  );
+  return parts.length ? parts.join(' — ') : 'The server sent no details (it may have crashed: check the server logs).';
 }

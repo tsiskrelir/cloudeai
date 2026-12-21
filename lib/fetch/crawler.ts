@@ -2,7 +2,6 @@
 // Multi-page crawler, PageSpeed API, and Robots.txt Validator
 
 import { requestUrl } from './request';
-import { JSDOM } from 'jsdom';
 import { parseRobotsTxt, isAllowed, blocksEverything } from '../checks/robots';
 import { loadSitemaps, normalizeForMatch } from './sitemap';
 
@@ -275,6 +274,7 @@ export async function crawlSite(startUrl: string, options: CrawlOptions = {}): P
   const linkedPages = new Set<string>();
   const errors: string[] = [];
   const robots = robotsTxt ? parseRobotsTxt(robotsTxt) : null;
+  const { JSDOM } = await import('jsdom');
 
   const empty = (error: string): CrawlResult => ({
     pages: [], totalPages: 0, totalInternalLinks: 0, totalExternalLinks: 0, brokenLinks: [], redirects: [],

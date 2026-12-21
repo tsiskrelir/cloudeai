@@ -1,5 +1,4 @@
 // lib/audit/runAudit.ts
-import { JSDOM } from 'jsdom';
 import type { AuditResult } from './types';
 import type { AuditOptions, PageAnalysis } from './shared';
 import { analyzeDom } from './analyzers/dom';
@@ -35,6 +34,9 @@ export async function runAudit(html: string, sourceUrl: string, options?: AuditO
   }
   // No scripts run and no resources load: JSDOM's defaults. The URL only makes
   // relative links resolve against the page.
+  // Loaded on first use: if the parser cannot load, the route catches the error
+  // and reports it, instead of the whole module failing with a bare 500.
+  const { JSDOM } = await import('jsdom');
   const dom = new JSDOM(html, domUrl ? { url: domUrl } : undefined);
   try {
     return analyzeDocument(dom.window.document, html, sourceUrl, options);

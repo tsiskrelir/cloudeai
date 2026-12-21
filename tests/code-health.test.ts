@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFileSync, readdirSync } from 'fs';
 import path from 'path';
 import { runAudit } from '../lib/audit/runAudit';
-import { toCsv, parseUrlList, hostOf } from '../app/components/utils';
+import { toCsv, parseUrlList, hostOf, apiError } from '../app/components/utils';
 import { mergeHistory } from '../app/components/historyStore';
 import { getPageSpeedInsights } from '../lib/fetch/crawler';
 import type { AuditResult } from '../lib/audit/types';
@@ -33,6 +33,17 @@ describe('URL list input', () => {
   it('host ignores www and survives pasted HTML without a URL', () => {
     expect(hostOf('https://www.Example.com/x')).toBe('example.com');
     expect(hostOf('')).toBe('');
+  });
+});
+
+describe('API error text', () => {
+  it('shows the details and hint, not just the headline', () => {
+    expect(apiError({ error: 'Audit failed to complete', details: 'Timeout after 15s', hint: 'Check the URL.' })).toBe(
+      'Audit failed to complete — Timeout after 15s — Check the URL.'
+    );
+  });
+  it('says so when the server sent nothing readable', () => {
+    expect(apiError(null)).toMatch(/no details/);
   });
 });
 

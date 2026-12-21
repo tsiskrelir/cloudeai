@@ -11,8 +11,28 @@ export const PATTERNS = {
     'about:blank',
   ],
 
-  // Generic anchor texts (English + Georgian)
+  // Link texts that say nothing about the target. Compared in lower case,
+  // with surrounding punctuation and arrows removed.
   GENERIC_ANCHORS: [
+    // German
+    'hier', 'hier klicken', 'klicken sie hier', 'mehr', 'weiter', 'weiterlesen', 'mehr lesen',
+    'mehr erfahren', 'mehr infos', 'mehr informationen', 'zum artikel', 'details ansehen',
+    // Spanish
+    'aquí', 'aqui', 'clic aquí', 'haz clic aquí', 'pulsa aquí', 'leer más', 'más', 'ver más',
+    'más información', 'saber más', 'seguir leyendo', 'enlace',
+    // Portuguese
+    'clique aqui', 'leia mais', 'ler mais', 'saiba mais', 'ver mais', 'mais', 'mais informações',
+    'continuar lendo', 'continue lendo', 'veja mais',
+    // Russian
+    'здесь', 'тут', 'нажмите здесь', 'подробнее', 'читать далее', 'читать дальше', 'далее',
+    'ещё', 'еще', 'узнать больше', 'больше', 'ссылка', 'перейти', 'смотреть все',
+    // Ukrainian
+    'натисніть тут', 'детальніше', 'докладніше', 'читати далі', 'далі', 'більше',
+    'дізнатися більше', 'посилання', 'дивитися всі',
+    // Georgian
+    'აქ', 'დააჭირეთ აქ', 'მეტი', 'ვრცლად', 'სრულად', 'მეტის ნახვა', 'წაიკითხეთ მეტი',
+    'დეტალურად', 'ბმული', 'გაიგეთ მეტი', 'ყველას ნახვა',
+    // English
     'click here',
     'read more',
     'here',
@@ -474,7 +494,7 @@ export const PATTERNS = {
     'za', 'zh', 'zu',
   ],
 
-  // Common stop words for keyword density (English, German, Russian, Georgian, Spanish)
+  // Common stop words for keyword density (English, German, Russian, Ukrainian, Georgian, Spanish, Portuguese)
   STOP_WORDS: new Set([
     // English
     'a', 'an', 'the', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of',
@@ -529,12 +549,49 @@ export const PATTERNS = {
     'nunca', 'todavía', 'aún', 'solo', 'sólo', 'cada', 'otro', 'otra', 'otros',
     'otras', 'alguno', 'alguna', 'algunos', 'algunas', 'ninguno', 'ninguna',
     'mucho', 'mucha', 'muchos', 'muchas', 'poco', 'poca', 'pocos', 'pocas',
+    // Portuguese
+    'o', 'os', 'um', 'uma', 'uns', 'umas', 'do', 'da', 'dos', 'das', 'em', 'no', 'na',
+    'nos', 'nas', 'pelo', 'pela', 'pelos', 'pelas', 'com', 'sem', 'e', 'ou', 'mas', 'não',
+    'mais', 'muito', 'muita', 'quando', 'onde', 'é', 'são', 'foi', 'está', 'estão', 'ter',
+    'tem', 'têm', 'há', 'seu', 'sua', 'seus', 'suas', 'isto', 'esse', 'essa', 'isso',
+    'aquele', 'aquela', 'aquilo', 'eu', 'você', 'vocês', 'ele', 'eles', 'nós', 'já',
+    'também', 'só', 'ao', 'aos', 'à', 'às', 'até', 'depois', 'qual', 'quais', 'pode',
+    // Ukrainian
+    'і', 'й', 'та', 'у', 'з', 'із', 'зі', 'до', 'від', 'для', 'про', 'що', 'як', 'це',
+    'але', 'або', 'вона', 'воно', 'вони', 'ми', 'ви', 'її', 'їх', 'цей', 'ця', 'ці',
+    'той', 'ті', 'який', 'яка', 'яке', 'які', 'де', 'коли', 'також', 'лише', 'тільки',
+    'вже', 'ще', 'бути', 'є', 'має', 'мають', 'між', 'під', 'над', 'через', 'після',
+    'перед', 'свій', 'своє', 'наш', 'ваш', 'усі', 'всі', 'його', 'він', 'ні', 'так',
   ]),
 
   // Trust signals patterns
   TRUST_PATTERNS: {
-    terms: ['/terms', '/tos', '/terms-of-service', '/terms-and-conditions', '/პირობები'],
-    cookie: ['/cookie', '/cookies', '/cookie-policy', '/ქუქი'],
+    terms: [
+      '/terms', '/tos', '/agb', 'nutzungsbedingungen', 'terminos', 'términos', 'condiciones',
+      'termos', 'condições', 'condicoes', 'условия', 'соглашение', 'умови', 'угода', 'პირობები',
+    ],
+    cookie: ['/cookie', 'куки', 'ქუქი'],
+    // Page types matched in link URLs (decoded) and link texts.
+    about: [
+      'about', 'über-uns', 'ueber-uns', 'uber-uns', 'über uns', 'unternehmen', 'impressum',
+      'sobre-nosotros', 'quienes-somos', 'quiénes somos', 'nosotros', 'sobre-nos', 'sobre-nós',
+      'quem-somos', 'quem somos', 'sobre nós', 'о-нас', 'о нас', 'o-nas', 'о-компании', 'о компании',
+      'про-нас', 'про нас', 'pro-nas', 'про компанію', 'შესახებ', 'chven-shesakheb',
+      'a-propos', 'qui-sommes-nous', 'chi-siamo',
+    ],
+    contact: [
+      'contact', 'kontakt', 'contacto', 'contáctenos', 'contato', 'fale-conosco', 'fale conosco',
+      'контакт', 'связаться', 'обратная связь', "зв'язок", 'звʼязок', "зв'язатися", 'კონტაქტ',
+      'დაგვიკავშირდით', 'contatto',
+    ],
+    privacy: [
+      'privacy', 'datenschutz', 'privacidad', 'privacidade', 'конфиденциальн', 'конфіденційн',
+      'персональных данных', 'персональних даних', 'კონფიდენციალ', 'confidentialite', 'riservatezza',
+    ],
+    authorPhrases: [
+      'written by', 'author:', 'geschrieben von', 'verfasst von', 'autor:', 'autora:', 'escrito por',
+      'автор:', 'автор статьи', 'автор статті', 'ავტორი:', 'ავტორი ',
+    ],
     ssl: ['ssl', 'secure', 'https', 'encrypted', 'protected'],
     payment: ['visa', 'mastercard', 'paypal', 'stripe', 'amex', 'apple pay', 'google pay'],
     review: ['trustpilot', 'reviews', 'testimonials', 'rating', 'stars', 'გამოხმაურება'],

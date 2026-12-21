@@ -22,7 +22,7 @@ export const ContentSection = ({ results, expanded, setExpanded }: ContentSectio
           <div className="relative">
             <DonutChart value={results.content.readability?.fleschScore || 0} size={100} strokeWidth={10} color={results.content.readability?.fleschScore >= 60 ? '#10b981' : results.content.readability?.fleschScore >= 30 ? '#f59e0b' : '#ef4444'} />
             <div className="absolute inset-0 flex items-center justify-center">
-              <span className="text-2xl font-bold">{(results.content.readability?.fleschScore || 0).toFixed(1)}</span>
+              <span className="text-2xl font-bold">{results.content.readability?.fleschScore ? results.content.readability.fleschScore.toFixed(1) : '—'}</span>
             </div>
           </div>
           <div>

@@ -2,6 +2,8 @@
 import type { LinkData } from '../types';
 import { PATTERNS } from '../../checks/patterns';
 
+const GENERIC_ANCHORS = new Set(PATTERNS.GENERIC_ANCHORS);
+
 export function analyzeLinks(doc: Document, sourceUrl: string): LinkData {
   const links = Array.from(doc.querySelectorAll('a[href]'));
   let sourceHost = '';
@@ -101,7 +103,7 @@ export function analyzeLinks(doc: Document, sourceUrl: string): LinkData {
       }
     }
 
-    if (PATTERNS.GENERIC_ANCHORS.includes(textLower)) { genericAnchors++; genericAnchorsList.push({ text: textLower, href: href.substring(0, 50) }); }
+    if (GENERIC_ANCHORS.has(textLower.replace(/\s+/g, ' ').replace(/^[\s\p{P}\p{S}]+|[\s\p{P}\p{S}]+$/gu, ''))) { genericAnchors++; genericAnchorsList.push({ text: textLower, href: href.substring(0, 50) }); }
     if (rel.includes('nofollow')) nofollow++;
     if (rel.includes('sponsored')) sponsored++;
     if (rel.includes('ugc')) ugc++;
