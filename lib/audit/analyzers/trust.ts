@@ -4,25 +4,30 @@ import { PATTERNS } from '../../checks/patterns';
 
 export function analyzeTrustSignals(doc: Document, schema: SchemaData): TrustSignalsData {
   const allLinks = Array.from(doc.querySelectorAll('a[href]'));
-  const hrefs = allLinks.map((a) => (a.getAttribute('href') || '').toLowerCase());
-  const texts = allLinks.map((a) => (a.textContent || '').toLowerCase());
+  // Decoded, so "/%D0%BE-%D0%BD%D0%B0%D1%81" matches "о-нас".
+  const hrefs = allLinks.map((a) => {
+    const raw = (a.getAttribute('href') || '').toLowerCase();
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  });
+  const texts = allLinks.map((a) => (a.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase());
   const bodyText = doc.body?.textContent?.toLowerCase() || '';
   const htmlLower = doc.documentElement?.outerHTML?.toLowerCase() || '';
+  const T = PATTERNS.TRUST_PATTERNS;
+  const linksTo = (patterns: string[]) =>
+    hrefs.some((h) => patterns.some((p) => h.includes(p))) || texts.some((t) => patterns.some((p) => t.includes(p)));
 
-  // About page detection - check multiple languages
-  const aboutPatterns = ['about', 'über-uns', 'ueber-uns', 'uber-uns', '%c3%bcber-uns', 'unternehmen', 'impressum', 'a-propos', 'qui-sommes-nous', 'შესახებ', 'о-нас', 'chi-siamo', 'qui-sommes-nous', 'quienes-somos'];
-  const hasAboutPage = hrefs.some((h) => aboutPatterns.some((p) => h.includes(p))) || texts.some((t) => aboutPatterns.some((p) => t.includes(p)));
-  // Contact page detection
-  const contactPatterns = ['contact', 'kontakt', 'კონტაქტ', 'contatto', 'contacto', 'связаться'];
-  const hasContactPage = hrefs.some((h) => contactPatterns.some((p) => h.includes(p))) || texts.some((t) => contactPatterns.some((p) => t.includes(p)));
-  // Privacy page detection
-  const privacyPatterns = ['privacy', 'datenschutz', 'კონფიდენციალ', 'privacidad', 'confidentialite', 'riservatezza'];
-  const hasPrivacyPage = hrefs.some((h) => privacyPatterns.some((p) => h.includes(p))) || texts.some((t) => privacyPatterns.some((p) => t.includes(p)));
-  const hasTermsPage = hrefs.some((h) => PATTERNS.TRUST_PATTERNS.terms.some((p) => h.includes(p)));
-  const hasCookiePolicy = hrefs.some((h) => PATTERNS.TRUST_PATTERNS.cookie.some((p) => h.includes(p)));
+  const hasAboutPage = linksTo(T.about);
+  const hasContactPage = linksTo(T.contact);
+  const hasPrivacyPage = linksTo(T.privacy);
+  const hasTermsPage = linksTo(T.terms);
+  const hasCookiePolicy = hrefs.some((h) => T.cookie.some((p) => h.includes(p)));
   // Author detection - check multiple selectors and patterns
   const authorSelectors = ['[rel="author"]', '.author', '[itemprop="author"]', 'meta[name="author"]', '.post-author', '.entry-author', '.article-author', '[class*="author"]', '.verfasser', '.autor', '.by-author', '.byline'];
-  const hasAuthor = authorSelectors.some((sel) => !!doc.querySelector(sel)) || bodyText.includes('geschrieben von') || bodyText.includes('author:') || bodyText.includes('written by');
+  const hasAuthor = authorSelectors.some((sel) => !!doc.querySelector(sel)) || T.authorPhrases.some((p) => bodyText.includes(p)) || /"author"\s*:/.test(htmlLower);
   const hasPublishDate = !!(doc.querySelector('time[datetime]') || doc.querySelector('[itemprop="datePublished"]') || doc.querySelector('meta[property="article:published_time"]'));
   const hasModifiedDate = !!(doc.querySelector('[itemprop="dateModified"]') || doc.querySelector('meta[property="article:modified_time"]'));
   const hasCopyright = bodyText.includes('©') || bodyText.includes('copyright');

@@ -89,7 +89,7 @@ export const PdfReport = ({ result }: { result: AuditResult }) => {
     ['Canonical URL', result.technical?.canonical?.href || 'Not set'],
     ['Meta Robots', result.technical?.robots?.meta || 'Not set'],
     ['Word Count', String(result.content?.wordCount ?? 0)],
-    ['Flesch Score', result.content?.readability?.fleschScore != null ? String(result.content.readability.fleschScore.toFixed(1)) : '—'],
+    ['Flesch Score', result.content?.readability?.fleschScore ? result.content.readability.fleschScore.toFixed(1) : '—'],
     ['Total Images', String(result.images?.total ?? 0)],
     ['Images without Alt', String(result.images?.withoutAlt ?? 0)],
     ['Internal Links', String(result.links?.internal ?? 0)],
