@@ -54,6 +54,17 @@ Open [http://localhost:3000](http://localhost:3000) to use the UI.
 
 ---
 
+## Tests
+
+```bash
+npm test
+```
+
+`tests/fixtures/` holds well-built pages (German, French, English with only external CSS) that must
+produce no issues except the ones listed as true, plus a deliberately broken page whose problems
+must all be found. When a check reports something wrong about a real site, add a fixture that
+reproduces it before changing the check.
+
 ## Production Build
 
 ```bash

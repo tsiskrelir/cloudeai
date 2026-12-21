@@ -12,6 +12,7 @@ export interface FetchResult {
   html: string;
   status: number;
   finalUrl: string;
+  headers: import('http').IncomingHttpHeaders;
 }
 
 export type RenderMethod = 'ssr' | 'csr' | 'static' | 'unknown';
@@ -78,7 +79,10 @@ export interface TechnicalData {
     found: boolean;
     content: string | null;
     blocksAll: boolean;
+    /** robots.txt disallows this page for Googlebot. */
+    blocksPage?: boolean;
     hasSitemap: boolean;
+    sitemaps?: string[];
   };
 
   sitemap: {
@@ -86,7 +90,8 @@ export interface TechnicalData {
     url: string | null;
     urlCount?: number;
     pageInSitemap?: boolean;
-    sitemapCount?: number; // Number of sub-sitemaps in sitemap_index.xml
+    sitemapCount?: number; // Number of sitemap files read
+    truncated?: boolean;
   };
 
   siteTree?: {
@@ -172,6 +177,8 @@ export interface ReadabilityData {
   avgSentenceLength: number;
   avgSyllablesPerWord: number;
   complexWordPercentage: number;
+  /** Language whose formula was used (absent when no score could be computed). */
+  language?: string;
 }
 
 export interface KeywordDensityItem {
@@ -197,9 +204,14 @@ export interface ContentData {
   keywordDensity: KeywordDensityItem[];
   longTailKeywords: { phrase: string; count: number }[];
 
-  detectedLanguage: 'ka' | 'ru' | 'de' | 'en' | 'es';
-  titleLanguage: 'ka' | 'ru' | 'de' | 'en' | 'es' | null;
-  titleContentLangMismatch: boolean | null;
+  /** ISO 639-1 code (639-3 where none exists), or null if it could not be told. */
+  detectedLanguage: string | null;
+  /** True when there was enough text for a reliable guess. */
+  languageConfident: boolean;
+  /** Language the readability score is based on (declared lang first). */
+  readabilityLanguage: string | null;
+  titleLanguage: string | null;
+  titleContentLangMismatch: boolean;
 }
 
 /* ============================================================================
@@ -574,6 +586,8 @@ export interface MobileData {
   // Responsive Design
   hasMediaQueries: boolean;
   mediaQueryCount: number;
+  /** CSS is in external stylesheets the audit does not load, so responsiveness can't be judged. */
+  responsiveUnknown?: boolean;
   hasFlexbox: boolean;
   hasGrid: boolean;
 
@@ -873,17 +887,8 @@ export interface AuditResult {
   eeat: EEATData;
   serverResponse: ServerResponseData;
 
-  searchIndex?: SearchIndexData;
 
   issues: AuditIssue[];
   passed: string[];
 }
 
-/* ============================================================================
- * SEARCH ENGINE INDEX CHECK
- * ========================================================================== */
-
-export interface SearchIndexData {
-  google: { indexed: boolean; checkedAt: string; error?: string };
-  bing: { indexed: boolean; checkedAt: string; error?: string };
-}

@@ -3,6 +3,8 @@
 
 import { requestUrl } from './request';
 import { JSDOM } from 'jsdom';
+import { parseRobotsTxt, isAllowed, blocksEverything } from '../checks/robots';
+import { loadSitemaps } from './sitemap';
 
 // ============================================
 // ROBOTS.TXT VALIDATOR
@@ -26,171 +28,32 @@ export interface RobotsValidation {
   allowsPath: (path: string, userAgent?: string) => boolean;
 }
 
+/** Report view of robots.txt, built on the shared RFC 9309 parser. */
 export function validateRobotsTxt(content: string): RobotsValidation {
-  const errors: string[] = [];
-  const warnings: string[] = [];
-  const rules: RobotsRule[] = [];
-  const sitemaps: string[] = [];
-  let isValid = true;
-
   if (!content || content.trim().length === 0) {
-    return {
-      isValid: false,
-      rules: [],
-      errors: ['robots.txt is empty'],
-      warnings: [],
-      sitemaps: [],
-      blocksGooglebot: false,
-      blocksAll: false,
-      allowsPath: () => true
-    };
+    // An empty robots.txt is valid and allows everything.
+    return { isValid: true, rules: [], errors: [], warnings: ['robots.txt is empty (everything is allowed)'], sitemaps: [], blocksGooglebot: false, blocksAll: false, allowsPath: () => true };
   }
-
-  const lines = content.split('\n').map(l => l.trim());
-  let currentUserAgent: string | null = null;
-  let currentRules: { type: 'allow' | 'disallow'; path: string }[] = [];
-  let currentCrawlDelay: number | undefined;
-  let lineNumber = 0;
-
-  for (const line of lines) {
-    lineNumber++;
-
-    // Skip empty lines and comments
-    if (!line || line.startsWith('#')) continue;
-
-    const colonIndex = line.indexOf(':');
-    if (colonIndex === -1) {
-      errors.push(`Line ${lineNumber}: Invalid syntax - missing colon`);
-      isValid = false;
-      continue;
-    }
-
-    const directive = line.substring(0, colonIndex).trim().toLowerCase();
-    const value = line.substring(colonIndex + 1).trim();
-
-    switch (directive) {
-      case 'user-agent':
-        // Save previous user-agent rules
-        if (currentUserAgent) {
-          rules.push({
-            userAgent: currentUserAgent,
-            rules: [...currentRules],
-            crawlDelay: currentCrawlDelay,
-            sitemaps: []
-          });
-        }
-        currentUserAgent = value || '*';
-        currentRules = [];
-        currentCrawlDelay = undefined;
-
-        if (!value) {
-          warnings.push(`Line ${lineNumber}: Empty User-agent value, treating as *`);
-        }
-        break;
-
-      case 'disallow':
-        if (!currentUserAgent) {
-          errors.push(`Line ${lineNumber}: Disallow without User-agent`);
-          isValid = false;
-        } else {
-          currentRules.push({ type: 'disallow', path: value });
-        }
-        break;
-
-      case 'allow':
-        if (!currentUserAgent) {
-          errors.push(`Line ${lineNumber}: Allow without User-agent`);
-          isValid = false;
-        } else {
-          currentRules.push({ type: 'allow', path: value });
-        }
-        break;
-
-      case 'crawl-delay':
-        const delay = parseFloat(value);
-        if (isNaN(delay) || delay < 0) {
-          warnings.push(`Line ${lineNumber}: Invalid Crawl-delay value: ${value}`);
-        } else {
-          currentCrawlDelay = delay;
-          if (delay > 10) {
-            warnings.push(`Line ${lineNumber}: Crawl-delay of ${delay}s may slow down indexing significantly`);
-          }
-        }
-        break;
-
-      case 'sitemap':
-        if (!value.startsWith('http')) {
-          errors.push(`Line ${lineNumber}: Sitemap must be absolute URL`);
-        } else {
-          sitemaps.push(value);
-        }
-        break;
-
-      case 'host':
-        warnings.push(`Line ${lineNumber}: Host directive is deprecated and not supported by most crawlers`);
-        break;
-
-      default:
-        warnings.push(`Line ${lineNumber}: Unknown directive "${directive}"`);
-    }
+  const robots = parseRobotsTxt(content);
+  const warnings = [...robots.warnings];
+  const blocksGooglebot = blocksEverything(robots, 'Googlebot');
+  const blocksAll = blocksEverything(robots, 'SomeOtherBot');
+  if (robots.groups.length > 0 && !robots.groups.some((g) => g.userAgents.includes('*'))) {
+    warnings.push('No group for User-agent: * (crawlers without their own group are unrestricted)');
   }
-
-  // Save last user-agent rules
-  if (currentUserAgent) {
-    rules.push({
-      userAgent: currentUserAgent,
-      rules: [...currentRules],
-      crawlDelay: currentCrawlDelay,
-      sitemaps: []
-    });
-  }
-
-  // Check for common issues
-  const hasWildcard = rules.some(r => r.userAgent === '*');
-  if (!hasWildcard && rules.length > 0) {
-    warnings.push('No rules for User-agent: * - other bots may have unrestricted access');
-  }
-
-  // Check if Googlebot is blocked
-  const googlebotRules = rules.find(r => r.userAgent.toLowerCase().includes('googlebot'));
-  const wildcardRules = rules.find(r => r.userAgent === '*');
-
-  const blocksGooglebot = googlebotRules?.rules.some(r => r.type === 'disallow' && r.path === '/') ||
-    (!googlebotRules && wildcardRules?.rules.some(r => r.type === 'disallow' && r.path === '/')) || false;
-
-  const blocksAll = wildcardRules?.rules.some(r => r.type === 'disallow' && r.path === '/') || false;
-
-  if (blocksAll) {
-    warnings.push('robots.txt blocks all crawlers from the entire site (Disallow: /)');
-  }
-
-  // Function to check if a path is allowed
-  const allowsPath = (path: string, userAgent: string = 'Googlebot'): boolean => {
-    const applicableRules = rules.find(r =>
-      r.userAgent.toLowerCase() === userAgent.toLowerCase() ||
-      r.userAgent === '*'
-    );
-
-    if (!applicableRules) return true;
-
-    // Check rules in order - more specific paths take precedence
-    const matchingRules = applicableRules.rules
-      .filter(r => path.startsWith(r.path) || r.path === '' || (r.path.endsWith('*') && path.startsWith(r.path.slice(0, -1))))
-      .sort((a, b) => b.path.length - a.path.length);
-
-    if (matchingRules.length === 0) return true;
-    return matchingRules[0].type === 'allow';
-  };
-
+  if (blocksAll) warnings.push('robots.txt blocks all crawlers from the entire site');
+  robots.groups.forEach((g) => {
+    if (g.crawlDelay !== undefined && g.crawlDelay > 10) warnings.push(`Crawl-delay of ${g.crawlDelay}s for ${g.userAgents.join(', ')} (Google ignores Crawl-delay; other crawlers may slow down a lot)`);
+  });
   return {
-    isValid: isValid && errors.length === 0,
-    rules,
-    errors,
+    isValid: robots.errors.length === 0,
+    rules: robots.groups.map((g) => ({ userAgent: g.userAgents.join(', '), rules: g.rules, crawlDelay: g.crawlDelay, sitemaps: [] })),
+    errors: robots.errors,
     warnings,
-    sitemaps,
+    sitemaps: robots.sitemaps,
     blocksGooglebot,
     blocksAll,
-    allowsPath
+    allowsPath: (path: string, userAgent = 'Googlebot') => isAllowed(robots, path, userAgent),
   };
 }
 
@@ -363,15 +226,15 @@ export async function crawlSite(
     const baseHost = parsedStart.host;
     const baseProtocol = parsedStart.protocol;
 
-    // Normalize URL
+    // Normalize URL: only the fragment is dropped. Paths are case-sensitive,
+    // and the query string and trailing slash can select different pages.
     const normalizeUrl = (url: string): string => {
       try {
         const parsed = new URL(url);
-        // Remove trailing slash, hash, and common tracking params
-        let normalized = `${parsed.protocol}//${parsed.host}${parsed.pathname}`.replace(/\/$/, '') || `${parsed.protocol}//${parsed.host}`;
-        return normalized.toLowerCase();
+        parsed.hash = '';
+        return parsed.href;
       } catch {
-        return url.toLowerCase();
+        return url;
       }
     };
 
@@ -584,80 +447,12 @@ export interface SitemapData {
   errors: string[];
 }
 
-export async function parseSitemap(baseUrl: string, maxUrls: number = 1000): Promise<SitemapData> {
-  const urls: SitemapUrl[] = [];
-  const sitemapIndexUrls: string[] = [];
-  const errors: string[] = [];
-
-  const sitemapLocations = [
-    `${baseUrl}/sitemap.xml`,
-    `${baseUrl}/sitemap_index.xml`,
-    `${baseUrl}/sitemap/`,
-    `${baseUrl}/sitemaps/sitemap.xml`
-  ];
-
-  for (const sitemapUrl of sitemapLocations) {
-    try {
-      const res = await requestUrl({ url: sitemapUrl, timeout: 15000, readBody: true });
-
-      if (res.status !== 200 || !res.body) continue;
-
-      const content = res.body;
-
-      // Check if it's a sitemap index
-      if (content.includes('<sitemapindex')) {
-        const sitemapMatches = content.match(/<loc>([^<]+)<\/loc>/g) || [];
-        for (const match of sitemapMatches.slice(0, 10)) {
-          const childUrl = match.replace(/<\/?loc>/g, '');
-          sitemapIndexUrls.push(childUrl);
-
-          // Fetch child sitemap
-          try {
-            const childRes = await requestUrl({ url: childUrl, timeout: 10000, readBody: true });
-            if (childRes.status === 200 && childRes.body) {
-              parseUrlset(childRes.body, urls, maxUrls);
-            }
-          } catch (e) {
-            errors.push(`Failed to fetch child sitemap: ${childUrl}`);
-          }
-
-          if (urls.length >= maxUrls) break;
-        }
-      } else if (content.includes('<urlset')) {
-        parseUrlset(content, urls, maxUrls);
-      }
-
-      if (urls.length > 0) break;
-    } catch {}
-  }
-
+export async function parseSitemap(baseUrl: string, maxUrls: number = 1000, robotsSitemaps: string[] = []): Promise<SitemapData> {
+  const info = await loadSitemaps(baseUrl, robotsSitemaps, { maxUrls });
   return {
-    urls: urls.slice(0, maxUrls),
-    sitemapIndexUrls,
-    totalUrls: urls.length,
-    errors
+    urls: info.urls.slice(0, maxUrls).map((loc) => ({ loc })),
+    sitemapIndexUrls: info.files.slice(1),
+    totalUrls: info.urls.length,
+    errors: info.errors,
   };
-}
-
-function parseUrlset(content: string, urls: SitemapUrl[], maxUrls: number): void {
-  // Simple XML parsing for sitemap
-  const urlMatches = content.match(/<url>[\s\S]*?<\/url>/g) || [];
-
-  for (const urlBlock of urlMatches) {
-    if (urls.length >= maxUrls) break;
-
-    const locMatch = urlBlock.match(/<loc>([^<]+)<\/loc>/);
-    const lastmodMatch = urlBlock.match(/<lastmod>([^<]+)<\/lastmod>/);
-    const changefreqMatch = urlBlock.match(/<changefreq>([^<]+)<\/changefreq>/);
-    const priorityMatch = urlBlock.match(/<priority>([^<]+)<\/priority>/);
-
-    if (locMatch) {
-      urls.push({
-        loc: locMatch[1].trim(),
-        lastmod: lastmodMatch?.[1]?.trim(),
-        changefreq: changefreqMatch?.[1]?.trim(),
-        priority: priorityMatch ? parseFloat(priorityMatch[1]) : undefined
-      });
-    }
-  }
 }

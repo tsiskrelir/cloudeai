@@ -1,12 +1,14 @@
 // lib/audit/runAudit.ts
 import { JSDOM } from 'jsdom';
 import { PATTERNS } from '../checks/patterns';
+import { parseRobotsTxt, blocksEverything, isAllowed } from '../checks/robots';
+import { detectLanguage, contradictsDeclared, baseLang, langName, dominantScript, expectedScript, scriptCounts, type LanguageGuess } from '../checks/language';
+import { calculateReadability, readabilitySupported } from '../checks/readability';
 import type {
   AuditResult,
   AuditIssue,
   SchemaItem,
   HreflangTag,
-  ReadabilityData,
   AriaData,
   DOMData,
   RenderMethod,
@@ -18,18 +20,44 @@ import type {
 // MAIN EXPORT FUNCTION
 // ============================================
 
-export async function runAudit(
-  html: string,
-  sourceUrl: string,
-  options?: { robotsTxt?: string | null; sitemapFound?: boolean; llmsTxtFound?: boolean }
-): Promise<AuditResult> {
-  const dom = new JSDOM(html);
-  const doc = dom.window.document;
+export interface AuditOptions {
+  robotsTxt?: string | null;
+  sitemapFound?: boolean;
+  llmsTxtFound?: boolean;
+  /** Response headers of the page (lower-case names), when it was fetched. */
+  headers?: Record<string, string | string[] | undefined>;
+}
+
+const headerValue = (headers: AuditOptions['headers'], name: string): string | null => {
+  const v = headers?.[name];
+  if (v === undefined) return null;
+  return Array.isArray(v) ? v.join(', ') : v;
+};
+
+export async function runAudit(html: string, sourceUrl: string, options?: AuditOptions): Promise<AuditResult> {
+  let domUrl: string | undefined;
+  try {
+    const u = new URL(sourceUrl);
+    if (u.protocol === 'http:' || u.protocol === 'https:') domUrl = u.href;
+  } catch {
+    /* pasted HTML without a usable URL */
+  }
+  // No scripts run and no resources load: JSDOM's defaults. The URL only makes
+  // relative links resolve against the page.
+  const dom = new JSDOM(html, domUrl ? { url: domUrl } : undefined);
+  try {
+    return analyzeDocument(dom.window.document, html, sourceUrl, options);
+  } finally {
+    dom.window.close();
+  }
+}
+
+function analyzeDocument(doc: Document, html: string, sourceUrl: string, options?: AuditOptions): AuditResult {
   const htmlLower = html.toLowerCase();
 
   const technical = analyzeTechnical(doc, sourceUrl, htmlLower, options);
   const content = analyzeContent(doc, htmlLower, technical.title.value, technical.language);
-  const international = analyzeInternational(doc, sourceUrl, technical.canonical.href, technical.language, content.detectedLanguage);
+  const international = analyzeInternational(doc, sourceUrl, technical.canonical.href, technical.language, content.languageGuess);
   const links = analyzeLinks(doc, sourceUrl);
   const images = analyzeImages(doc);
   const schema = analyzeSchema(doc);
@@ -38,7 +66,7 @@ export async function runAudit(
   const domData = analyzeDom(doc, html);
   const performance = analyzePerformance(doc, html, htmlLower);
   const security = analyzeSecurity(doc, sourceUrl, htmlLower);
-  const platform = analyzePlatform(htmlLower);
+  const platform = analyzePlatform(doc, htmlLower, content.wordCount);
   const trustSignals = analyzeTrustSignals(doc, schema);
   const mobile = analyzeMobile(doc, html, sourceUrl);
   const externalResources = analyzeExternalResources(doc, sourceUrl);
@@ -55,10 +83,9 @@ export async function runAudit(
   const passed = collectPassed({ technical, international, content, links, images, schema, social, accessibility, dom: domData, performance, security, platform, trustSignals, mobile, coreWebVitals, urlStructure, crawl, contentQuality, eeat, serverResponse });
   const score = calculateScore(issues, passed);
 
-  // Calculate actual checks performed (issues found + passed + base neutral checks)
-  // Base checks: items that are checked but may not appear in issues or passed (like optional hreflang)
-  const baseChecks = 25; // robots.txt, sitemap, performance metrics, security headers, CWV, etc.
-  const totalChecks = issues.length + passed.length + baseChecks;
+  const totalChecks = issues.length + passed.length;
+  // Internal helper data, not part of the result.
+  const { languageGuess: _languageGuess, ...contentData } = content;
 
   return {
     url: sourceUrl,
@@ -73,14 +100,14 @@ export async function runAudit(
       totalChecks,
       passedChecks: passed.length,
     },
-    technical, international, content, links, images, schema, social, accessibility, dom: domData, performance, security, platform, trustSignals, mobile, externalResources,
+    technical, international, content: contentData, links, images, schema, social, accessibility, dom: domData, performance, security, platform, trustSignals, mobile, externalResources,
     coreWebVitals, urlStructure, crawl, contentQuality, eeat, serverResponse,
     issues, passed,
   };
 }
 
 // ============================================
-// FLESCH READING SCORE (Multi-language support)
+// HELPERS
 // ============================================
 
 function getCanonicalLinks(doc: Document): HTMLLinkElement[] {
@@ -92,291 +119,6 @@ function getCanonicalLinks(doc: Document): HTMLLinkElement[] {
       .split(/\s+/)
       .some((token) => token.toLowerCase() === 'canonical');
   });
-}
-
-// Common English loanwords used internationally - should NOT trigger English detection
-const INTERNATIONAL_LOANWORDS = new Set([
-  'online', 'offline', 'website', 'internet', 'email', 'software', 'hardware', 'computer',
-  'smartphone', 'tablet', 'app', 'blog', 'podcast', 'streaming', 'download', 'upload',
-  'login', 'logout', 'password', 'username', 'account', 'profile', 'settings', 'dashboard',
-  'marketing', 'management', 'business', 'service', 'services', 'consulting', 'solutions',
-  'design', 'designer', 'developer', 'development', 'agency', 'studio', 'partner', 'partners',
-  'team', 'news', 'media', 'social', 'digital', 'content', 'brand', 'branding',
-  'shop', 'shopping', 'store', 'sale', 'deal', 'discount', 'price', 'product', 'products',
-  'contact', 'support', 'help', 'faq', 'about', 'home', 'welcome', 'newsletter',
-  'event', 'events', 'ticket', 'tickets', 'booking', 'hotel', 'resort', 'spa',
-  'fitness', 'wellness', 'yoga', 'coaching', 'training', 'workshop', 'seminar',
-  'video', 'audio', 'music', 'photo', 'gallery', 'portfolio', 'project', 'projects',
-  'style', 'fashion', 'trend', 'trends', 'beauty', 'lifestyle', 'food', 'restaurant',
-  'bar', 'cafe', 'coffee', 'cocktail', 'lounge', 'club', 'party',
-  'startup', 'innovation', 'technology', 'tech', 'cloud', 'data', 'analytics',
-  'seo', 'sem', 'ppc', 'crm', 'erp', 'api', 'pdf', 'html', 'css', 'javascript',
-  'mobile', 'responsive', 'layout', 'template', 'theme', 'plugin', 'widget',
-  'premium', 'professional', 'expert', 'quality', 'best', 'top', 'new', 'free',
-  'plus', 'pro', 'max', 'ultra', 'super', 'mega', 'mini', 'lite', 'basic', 'standard',
-  'click', 'link', 'page', 'site', 'web', 'net', 'info', 'mail', 'post',
-  'job', 'jobs', 'career', 'careers', 'hiring', 'recruitment', 'hr',
-  'legal', 'law', 'lawyer', 'attorney', 'consulting', 'consultant', 'advisor',
-  'real', 'estate', 'property', 'investment', 'finance', 'financial', 'bank', 'banking',
-  'insurance', 'trading', 'crypto', 'bitcoin', 'blockchain',
-  'health', 'medical', 'clinic', 'doctor', 'dental', 'therapy', 'treatment',
-  'education', 'school', 'university', 'college', 'academy', 'institute', 'course', 'courses',
-  'international', 'global', 'world', 'europe', 'european', 'usa', 'america', 'american'
-]);
-
-// ISO 639-1 language code mapping
-const ISO_LANG_MAP: Record<string, 'ka' | 'ru' | 'de' | 'en' | 'es' | 'fr' | 'it' | 'pt' | 'nl' | 'pl' | 'tr'> = {
-  'ka': 'ka', 'ge': 'ka', // Georgian
-  'ru': 'ru', 'uk': 'ru', 'be': 'ru', // Russian, Ukrainian, Belarusian
-  'de': 'de', 'de-de': 'de', 'de-at': 'de', 'de-ch': 'de', // German variants
-  'en': 'en', 'en-us': 'en', 'en-gb': 'en', 'en-au': 'en', // English variants
-  'es': 'es', 'es-es': 'es', 'es-mx': 'es', 'es-ar': 'es', // Spanish variants
-  'fr': 'fr', 'fr-fr': 'fr', 'fr-ca': 'fr', // French variants
-  'it': 'it', 'it-it': 'it', // Italian
-  'pt': 'pt', 'pt-br': 'pt', 'pt-pt': 'pt', // Portuguese
-  'nl': 'nl', 'nl-nl': 'nl', 'nl-be': 'nl', // Dutch
-  'pl': 'pl', 'pl-pl': 'pl', // Polish
-  'tr': 'tr', 'tr-tr': 'tr', // Turkish
-};
-
-// Get language from ISO code
-function getLanguageFromISO(langCode: string | null): 'ka' | 'ru' | 'de' | 'en' | 'es' | null {
-  if (!langCode) return null;
-  const normalized = langCode.toLowerCase().trim();
-  const mapped = ISO_LANG_MAP[normalized] || ISO_LANG_MAP[normalized.split('-')[0]];
-  // Return only the languages we support for readability scoring
-  if (mapped === 'ka' || mapped === 'ru' || mapped === 'de' || mapped === 'en' || mapped === 'es') {
-    return mapped;
-  }
-  return null;
-}
-
-// Detect primary language of text
-function detectLanguage(text: string, htmlLang?: string | null): 'ka' | 'ru' | 'de' | 'en' | 'es' {
-  // First try ISO language code from HTML lang attribute
-  const isoLang = getLanguageFromISO(htmlLang || null);
-  if (isoLang) return isoLang;
-
-  const sample = text.substring(0, 2000);
-  const sampleLower = sample.toLowerCase();
-
-  // Count Georgian characters (უნიკოდი: U+10A0 - U+10FF)
-  const georgianChars = (sample.match(/[\u10A0-\u10FF]/g) || []).length;
-
-  // Count Cyrillic characters (Russian: U+0400 - U+04FF)
-  const cyrillicChars = (sample.match(/[\u0400-\u04FF]/g) || []).length;
-
-  // Count German-specific characters and common German words
-  const germanUmlauts = (sample.match(/[äöüÄÖÜß]/g) || []).length;
-  // Expanded German word list including common words, legal/administrative terms
-  const germanWords = (sampleLower.match(/\b(und|der|die|das|ist|sind|haben|werden|nicht|auch|für|mit|auf|dem|des|ein|eine|einer|einem|einen|zu|von|bei|nach|über|vor|durch|unter|gegen|ohne|seit|während|wegen|zur|zum|im|am|vom|beim|ans|ins|aufs|fürs|ums|wird|wurde|wurden|kann|können|muss|müssen|soll|sollte|darf|wenn|dass|weil|oder|aber|doch|noch|schon|nur|sehr|mehr|viel|alle|dieser|diese|dieses|welche|welcher|jetzt|heute|hier|dort|immer|wieder|sowie|jedoch|damit|dabei|dadurch|dafür|dagegen|daher|darum|schneller|neuer|berlin|köln|münchen|hamburg|frankfurt|verpflichtet|rechtsanwalt|rechtsanwälte|anwalt|anwälte|kanzlei|gericht|urteil|bescheid|antrag|verfahren|humanitäre|aufnahme|visum|visa|recht|rechte|gesetz|paragraph|beratung|vertretung|mandant|mandanten|termin|termine|leistungen|impressum|datenschutz|agb|kontakt|startseite|willkommen|aus|dem|ausland|einstellen|pflege|pflegekräfte|arbeit|arbeiten|arbeitgeber|arbeitnehmer|stelle|stellen|bewerbung|bewerben|unternehmen|firma|firmen|mitarbeiter|angestellte|fachkräfte|fachkraft|mangel|personal|suchen|suche|finden|vermittlung|agentur|jetzt|sofort|direkt|schnell|einfach|kostenlos|gratis|erfahrung|erfahren|jahre|jahr|deutschland|deutsch|deutsche|deutschen|deutscher|wir|uns|unser|unsere|unserem|unseren|ihr|ihre|ihrem|ihren|sie|ihnen|mehr|weitere|anderen|andere|anderer|allem|aller|alles|machen|macht|gemacht|gibt|geben|gegeben|lassen|gelassen|sehen|gesehen|kommen|gekommen|gehen|gegangen|stehen|gestanden|nehmen|genommen|halten|gehalten|bringen|gebracht|wissen|gewusst|denken|gedacht|glauben|geglaubt|zeigen|gezeigt|führen|geführt|sprechen|gesprochen|bleiben|geblieben|liegen|gelegen|heißen|genannt|scheinen|geschienen|beginnen|begonnen|leben|gelebt|fahren|gefahren|meinen|gemeint|fragen|gefragt|kennen|gekannt|gelten|gegolten|stellen|gestellt|spielen|gespielt|arbeiten|gearbeitet|brauchen|gebraucht|folgen|gefolgt|lernen|gelernt|bestehen|bestanden|verstehen|verstanden|setzen|gesetzt|bekommen|erhalten|erreichen|erreicht|tragen|getragen|schaffen|geschaffen|lesen|gelesen|verlieren|verloren|darstellen|dargestellt|erkennen|erkannt|entwickeln|entwickelt|ziehen|gezogen|scheinen|erschienen|fallen|gefallen|gehören|bilden|gebildet|entstehen|entstanden|erhalten|entsprechen|entsprochen|erfolgen|erfolgt|dienen|gedient|erscheinen|genannt|treffen|getroffen|wirken|gewirkt|achten|geachtet|aufnehmen|aufgenommen|betreffen|betroffen|schreiben|geschrieben|bieten|geboten|heraus|dabei|dazu|davon|daran|darauf|darin|damit|danach|daneben|dafür|dagegen|darum|daher|darüber|darunter|dadurch|dahinter|dessen|deren|diesem|dieser|diesen|diese|dieses|jener|jene|jenen|jenem|jenes|welcher|welche|welches|welchen|welchem|mancher|manche|manches|manchen|manchem|solcher|solche|solches|solchen|solchem|einiger|einige|einiges|einigen|einigem)\b/g) || []).length;
-
-  // Detect German compound words (long words 8+ chars with German patterns)
-  const allWords = sampleLower.match(/\b[a-zäöüß]+\b/g) || [];
-  const germanCompoundWords = allWords.filter(word => {
-    if (word.length < 8) return false;
-    // German compound word suffixes and patterns
-    return /(?:ung|heit|keit|schaft|tum|nis|lich|bar|sam|haft|los|voll|reich|mäßig|recht|gesetz|erklärung|bescheid|gericht|anwalt|anwälte|kanzlei|verfahren|entscheidung|regelung|bestimmung|genehmigung|zulassung|aufnahme|einreise|aufenthalts?|beratung|vertretung|leistung|dienstleistung)$/i.test(word) ||
-           /^(rechts|gerichts|amts|staats|bundes|landes|verwaltungs)/i.test(word);
-  }).length;
-
-  // Count Spanish-specific characters and common Spanish words
-  const spanishChars = (sample.match(/[ñÑ¿¡áéíóúÁÉÍÓÚü]/g) || []).length;
-  const spanishWords = (sampleLower.match(/\b(el|la|los|las|de|que|en|es|por|con|para|como|más|pero|sus|le|ya|del|al|un|una|este|esta|son|se|no|hay|fue|todo|esta|ser|sobre|también|cuando|muy|sin|hasta|desde|donde|quien|entre|después|antes|durante|hacia|contra|según)\b/g) || []).length;
-
-  // Count Latin characters (excluding international loanwords)
-  const latinWords = allWords.filter(w => w.length > 2 && /^[a-z]+$/.test(w));
-  const nonLoanwordLatinWords = latinWords.filter(w => !INTERNATIONAL_LOANWORDS.has(w));
-  const latinChars = (sample.match(/[a-zA-Z]/g) || []).length;
-
-  const total = georgianChars + cyrillicChars + latinChars;
-
-  // Georgian takes priority if significant presence
-  if (georgianChars > total * 0.3) return 'ka';
-
-  // Russian/Cyrillic
-  if (cyrillicChars > total * 0.3) return 'ru';
-
-  // German detection: improved for short texts (titles) and compound words
-  // For short texts (<200 chars like titles): lower thresholds
-  const isShortText = sample.length < 200;
-  const germanUmlautThreshold = isShortText ? 1 : 3;
-  const germanWordThreshold = isShortText ? 1 : 4;  // Lowered: even 1 German word in title = German
-
-  // If we have German indicators (umlauts, German words, compound words), it's German
-  if (germanUmlauts >= germanUmlautThreshold || germanWords >= germanWordThreshold || germanCompoundWords >= 1) return 'de';
-
-  // Spanish detection: Spanish chars OR common Spanish words
-  if (spanishChars > 3 || spanishWords > 8) return 'es';
-
-  if (total < 50) return 'en'; // Default to English if not enough text
-
-  // If most Latin words are just international loanwords, don't assume English
-  // Only return English if there are actual English-only words
-  if (nonLoanwordLatinWords.length < latinWords.length * 0.5 && latinWords.length > 3) {
-    // More than half are loanwords - could be any language, default to detected or 'en'
-    return 'en';
-  }
-
-  return 'en';
-}
-
-// Count syllables based on detected language
-function countSyllables(word: string, lang: 'ka' | 'ru' | 'de' | 'en' | 'es'): number {
-  word = word.toLowerCase();
-
-  if (lang === 'ka') {
-    // Georgian vowels: ა, ე, ი, ო, უ
-    // Filter to only Georgian letters first
-    const georgianWord = word.replace(/[^\u10A0-\u10FF]/g, '');
-    if (!georgianWord) return 1;
-    const vowels = georgianWord.match(/[აეიოუ]/g);
-    // Georgian words tend to have more syllables per word
-    return vowels ? Math.max(1, vowels.length) : 1;
-  }
-
-  if (lang === 'ru') {
-    // Russian vowels: а, е, ё, и, о, у, ы, э, ю, я
-    // Filter to only Cyrillic letters
-    const cyrillicWord = word.replace(/[^\u0400-\u04FF]/g, '');
-    if (!cyrillicWord) return 1;
-    const vowels = cyrillicWord.match(/[аеёиоуыэюя]/g);
-    return vowels ? Math.max(1, vowels.length) : 1;
-  }
-
-  if (lang === 'de') {
-    // German vowels including umlauts
-    const cleanWord = word.replace(/[^a-zäöüß]/g, '');
-    if (!cleanWord) return 1;
-    // German diphthongs count as 1 syllable: ei, ie, eu, äu, au, oi, ey, ay
-    // Also handle: tion, sion (2 syllables each)
-    let processed = cleanWord
-      .replace(/tion|sion/g, 'XX')  // These are 2 syllables
-      .replace(/ei|ie|eu|äu|au|oi|ey|ay|ee|oo/g, 'V');  // Single syllable diphthongs
-    const vowels = processed.match(/[aeiouäöüVX]/g);
-    return vowels ? Math.max(1, vowels.length) : 1;
-  }
-
-  if (lang === 'es') {
-    // Spanish vowels: a, e, i, o, u (with accents: á, é, í, ó, ú)
-    const cleanWord = word.replace(/[^a-záéíóúüñ]/g, '');
-    if (!cleanWord) return 1;
-    // Spanish diphthongs count as 1 syllable: ai, au, ei, eu, oi, ou, ia, ie, io, iu, ua, ue, ui, uo
-    // Hiatus (two separate syllables): combinations with accented vowels
-    let processed = cleanWord
-      .replace(/[áéíóú]/g, 'V') // Accented vowels often form hiatus
-      .replace(/ai|au|ei|eu|oi|ou|ia|ie|io|iu|ua|ue|ui|uo/g, 'D'); // Diphthongs = 1 syllable
-    const vowels = processed.match(/[aeiouVD]/g);
-    return vowels ? Math.max(1, vowels.length) : 1;
-  }
-
-  // English syllable counting - improved algorithm
-  const englishWord = word.replace(/[^a-z]/g, '');
-  if (!englishWord) return 1;
-  if (englishWord.length <= 3) return 1;
-
-  // Handle common word endings that don't add syllables
-  let w = englishWord
-    .replace(/(?:[^laeiouy]es|[^laeiouy]ed)$/, '') // -es, -ed after consonant
-    .replace(/(?:le)$/, 'le')  // Keep -le as syllable
-    .replace(/(?:[^aeiou]e)$/, ''); // Silent e after consonant
-
-  if (w.startsWith('y')) w = w.substring(1);
-
-  // Count vowel groups
-  const matches = w.match(/[aeiouy]+/g);
-  const count = matches ? matches.length : 1;
-
-  // Common patterns that reduce syllables
-  // Words like "create" have 2 syllables not 3
-  return Math.max(1, count);
-}
-
-function calculateReadability(text: string): ReadabilityData {
-  // Clean the text - remove extra whitespace and non-content
-  const cleanText = text.replace(/\s+/g, ' ').trim();
-
-  // Detect language first
-  const lang = detectLanguage(cleanText);
-
-  // Split sentences - handle various punctuation
-  const sentences = cleanText.split(/[.!?։।;]+/).filter((s) => s.trim().length > 10);
-  const totalSentences = Math.max(sentences.length, 1);
-
-  // Get words - filter out very short tokens (supports Georgian, Cyrillic, Latin, German, Spanish)
-  const words = cleanText.split(/\s+/).filter((w) => {
-    const lettersOnly = w.replace(/[^\u10A0-\u10FF\u0400-\u04FFa-zA-ZäöüÄÖÜßáéíóúÁÉÍÓÚñÑü]/g, '');
-    return lettersOnly.length >= 2;
-  });
-  const totalWords = words.length;
-
-  if (totalWords < 10) {
-    return {
-      fleschScore: 0,
-      fleschGrade: 'Insufficient content',
-      avgSentenceLength: 0,
-      avgSyllablesPerWord: 0,
-      complexWordPercentage: 0
-    };
-  }
-
-  let totalSyllables = 0, complexWords = 0;
-  words.forEach((word) => {
-    const syllables = countSyllables(word, lang);
-    totalSyllables += syllables;
-    if (syllables >= 3) complexWords++;
-  });
-
-  const avgSentenceLength = totalWords / totalSentences;
-  const avgSyllablesPerWord = totalWords > 0 ? totalSyllables / totalWords : 0;
-  const complexWordPercentage = totalWords > 0 ? (complexWords / totalWords) * 100 : 0;
-
-  // Language-specific Flesch formulas
-  let fleschScore: number;
-  if (lang === 'de') {
-    // German Flesch formula (Amstad) - adjusted for longer German words
-    // German words average ~2.5 syllables vs English ~1.5
-    // Standard Amstad: 180 - ASL - (58.5 * ASW)
-    fleschScore = 180 - avgSentenceLength - (48 * avgSyllablesPerWord);
-  } else if (lang === 'ka') {
-    // Georgian adapted formula
-    // Georgian is agglutinative with many suffixes, average ~3 syllables per word
-    fleschScore = 206.835 - (0.8 * avgSentenceLength) - (35 * avgSyllablesPerWord);
-  } else if (lang === 'ru') {
-    // Russian adapted formula
-    // Russian averages ~2.5 syllables per word
-    fleschScore = 206.835 - (1.0 * avgSentenceLength) - (45 * avgSyllablesPerWord);
-  } else if (lang === 'es') {
-    // Spanish Fernández Huerta formula (adapted from Flesch)
-    // Spanish averages ~2.0 syllables per word
-    fleschScore = 206.84 - (1.0 * avgSentenceLength) - (55 * avgSyllablesPerWord);
-  } else {
-    // English Flesch-Kincaid formula - adjusted for web content
-    // Standard formula can be too aggressive for technical/professional content
-    // Original: 206.835 - (1.015 * ASL) - (84.6 * ASW)
-    // Adjusted to be less punishing for longer sentences common in web content
-    fleschScore = 206.835 - (0.9 * avgSentenceLength) - (70 * avgSyllablesPerWord);
-  }
-
-  // Clamp to 0-100 range
-  fleschScore = Math.max(0, Math.min(100, fleschScore));
-
-  let fleschGrade: string;
-  if (fleschScore >= 90) fleschGrade = 'Very Easy (5th grade)';
-  else if (fleschScore >= 80) fleschGrade = 'Easy (6th grade)';
-  else if (fleschScore >= 70) fleschGrade = 'Fairly Easy (7th grade)';
-  else if (fleschScore >= 60) fleschGrade = 'Standard (8th-9th grade)';
-  else if (fleschScore >= 50) fleschGrade = 'Fairly Difficult (10th-12th grade)';
-  else if (fleschScore >= 30) fleschGrade = 'Difficult (College)';
-  else fleschGrade = 'Very Difficult (University)';
-
-  return {
-    fleschScore: Math.round(fleschScore * 10) / 10,
-    fleschGrade,
-    avgSentenceLength: Math.round(avgSentenceLength * 10) / 10,
-    avgSyllablesPerWord: Math.round(avgSyllablesPerWord * 100) / 100,
-    complexWordPercentage: Math.round(complexWordPercentage * 10) / 10
-  };
 }
 
 // ============================================
@@ -454,7 +196,7 @@ function analyzeAria(doc: Document): AriaData {
 // TECHNICAL ANALYSIS
 // ============================================
 
-function analyzeTechnical(doc: Document, sourceUrl: string, htmlLower: string, options?: { robotsTxt?: string | null; sitemapFound?: boolean; llmsTxtFound?: boolean }) {
+function analyzeTechnical(doc: Document, sourceUrl: string, htmlLower: string, options?: AuditOptions) {
   const title = doc.querySelector('title')?.textContent?.trim() || '';
   const h1Element = doc.querySelector('h1');
   const visibleTitle = h1Element?.textContent?.trim() || title; // H1 is the visible title, fallback to <title>
@@ -468,59 +210,60 @@ function analyzeTechnical(doc: Document, sourceUrl: string, htmlLower: string, o
     } catch {}
   }
 
-  const robotsMeta = doc.querySelector('meta[name="robots"]')?.getAttribute('content')?.toLowerCase() || null;
-  const googlebotMeta = doc.querySelector('meta[name="googlebot"]')?.getAttribute('content')?.toLowerCase() || '';
-  const viewport = doc.querySelector('meta[name="viewport"]')?.getAttribute('content') || null;
-  const charset = doc.querySelector('meta[charset]')?.getAttribute('charset') || doc.querySelector('meta[http-equiv="Content-Type"]')?.getAttribute('content') || null;
-  const language = doc.documentElement?.getAttribute('lang') || null;
+  const robotsMeta = doc.querySelector('meta[name="robots" i]')?.getAttribute('content')?.toLowerCase() || null;
+  const googlebotMeta = doc.querySelector('meta[name="googlebot" i]')?.getAttribute('content')?.toLowerCase() || '';
+  const viewport = doc.querySelector('meta[name="viewport" i]')?.getAttribute('content') || null;
+  const headerCharset = headerValue(options?.headers, 'content-type')?.match(/charset=["']?([\w-]+)/i)?.[1] || null;
+  const charset = doc.querySelector('meta[charset]')?.getAttribute('charset')
+    || doc.querySelector('meta[http-equiv="content-type" i]')?.getAttribute('content')?.match(/charset=([\w-]+)/i)?.[1]
+    || headerCharset;
+  const language = doc.documentElement?.getAttribute('lang')?.trim() || null;
   const robotsTxt = options?.robotsTxt;
 
-  // Helper to check if robots.txt blocks all crawlers
-  const checkRobotsBlocksAll = (content: string): boolean => {
-    // Only blocks all if there's "User-agent: *" with "Disallow: /" and no "Allow: /"
-    const lines = content.split('\n').map(l => l.trim().toLowerCase());
-    let inWildcardSection = false;
-    let hasDisallowRoot = false;
-    let hasAllowRoot = false;
-
-    for (const line of lines) {
-      if (line.startsWith('user-agent:')) {
-        const agent = line.replace('user-agent:', '').trim();
-        inWildcardSection = agent === '*';
-      } else if (inWildcardSection) {
-        if (line.startsWith('disallow:')) {
-          const path = line.replace('disallow:', '').trim();
-          if (path === '/' || path === '') {
-            // Empty disallow means allow all, "/" means disallow all
-            if (path === '/') hasDisallowRoot = true;
-          }
-        } else if (line.startsWith('allow:')) {
-          const path = line.replace('allow:', '').trim();
-          if (path === '/' || path === '/*') hasAllowRoot = true;
-        }
+  // X-Robots-Tag: "noindex" or "googlebot: noindex" applies to Google; "otherbot: noindex" does not.
+  const xRobotsTag = headerValue(options?.headers, 'x-robots-tag');
+  let xRobotsNoindex = false;
+  if (xRobotsTag) {
+    let agent: string | null = null;
+    for (const token of xRobotsTag.toLowerCase().split(/\s*,\s*/)) {
+      const m = token.match(/^([a-z0-9_-]+)\s*:\s*(.*)$/);
+      let directive = token;
+      if (m && !/^(unavailable_after|max-snippet|max-image-preview|max-video-preview)$/.test(m[1])) {
+        agent = m[1];
+        directive = m[2];
       }
+      if ((agent === null || agent === 'googlebot') && /^(noindex|none)$/.test(directive.trim())) xRobotsNoindex = true;
     }
+  }
+  const metaNoindex = /\b(noindex|none)\b/.test(robotsMeta || '') || /\b(noindex|none)\b/.test(googlebotMeta);
 
-    // Only blocks all if disallow root AND no allow root
-    return hasDisallowRoot && !hasAllowRoot;
-  };
+  const robots = robotsTxt ? parseRobotsTxt(robotsTxt) : null;
+  let pagePath = '/';
+  try {
+    const u = new URL(sourceUrl);
+    pagePath = u.pathname + u.search;
+  } catch {
+    /* pasted HTML */
+  }
 
   return {
     title: { value: title, visibleTitle, length: title.length, isOptimal: title.length >= 30 && title.length <= 60 },
     metaDesc: { value: metaDesc, length: metaDesc.length, isOptimal: metaDesc.length >= 120 && metaDesc.length <= 160 },
     canonical: { href: canonicalHref, count: canonicals.length, isCrossDomain },
-    robots: { meta: robotsMeta, hasNoindex: (robotsMeta?.includes('noindex') || googlebotMeta.includes('noindex')) ?? false, hasNofollow: robotsMeta?.includes('nofollow') ?? false, xRobotsTag: null },
+    robots: { meta: robotsMeta, hasNoindex: metaNoindex || xRobotsNoindex, hasNofollow: /\b(nofollow|none)\b/.test(robotsMeta || ''), xRobotsTag },
     robotsTxt: {
-      found: !!robotsTxt,
-      content: robotsTxt?.substring(0, 2000) || null,
-      blocksAll: robotsTxt ? checkRobotsBlocksAll(robotsTxt) : false,
-      hasSitemap: robotsTxt ? /sitemap:/i.test(robotsTxt) : false
+      found: robotsTxt != null,
+      content: robotsTxt?.substring(0, 5000) ?? null,
+      blocksAll: robots ? blocksEverything(robots) : false,
+      blocksPage: robots ? !isAllowed(robots, pagePath) : false,
+      hasSitemap: !!robots && robots.sitemaps.length > 0,
+      sitemaps: robots?.sitemaps ?? [],
     },
     sitemap: { found: options?.sitemapFound ?? false, url: null },
     llmsTxt: { found: options?.llmsTxtFound ?? false, mentioned: htmlLower.includes('llms.txt') || htmlLower.includes('llms-txt') },
     language, charset,
     viewport: { content: viewport, isMobileOptimized: viewport?.includes('width=device-width') ?? false },
-    favicon: !!doc.querySelector('link[rel*="icon"]'),
+    favicon: !!doc.querySelector('link[rel~="icon" i], link[rel="shortcut icon" i], link[rel~="apple-touch-icon" i]'),
     appleTouchIcon: !!doc.querySelector('link[rel="apple-touch-icon"]'),
     manifestJson: !!doc.querySelector('link[rel="manifest"]'),
     themeColor: doc.querySelector('meta[name="theme-color"]')?.getAttribute('content') || null,
@@ -554,9 +297,9 @@ function normalizeUrlForComparison(url: string | null | undefined): string {
   }
 }
 
-function analyzeInternational(doc: Document, sourceUrl: string, canonicalHref: string | null, htmlLang: string | null, detectedContentLang?: 'ka' | 'ru' | 'de' | 'en' | 'es') {
-  const hreflangs: HreflangTag[] = Array.from(doc.querySelectorAll('link[rel="alternate"][hreflang]')).map((link) => ({ hreflang: link.getAttribute('hreflang') || '', href: link.getAttribute('href') || '' }));
-  const hasXDefault = hreflangs.some((h) => h.hreflang === 'x-default');
+function analyzeInternational(doc: Document, sourceUrl: string, canonicalHref: string | null, htmlLang: string | null, languageGuess: LanguageGuess) {
+  const hreflangs: HreflangTag[] = Array.from(doc.querySelectorAll('link[rel~="alternate" i][hreflang]')).map((link) => ({ hreflang: (link.getAttribute('hreflang') || '').trim(), href: (link.getAttribute('href') || '').trim() }));
+  const hasXDefault = hreflangs.some((h) => h.hreflang.toLowerCase() === 'x-default');
   const sourceUrlNormalized = normalizeUrlForComparison(sourceUrl);
   const hasSelfReference = hreflangs.some((h) => normalizeUrlForComparison(h.href) === sourceUrlNormalized);
   const canonicalNormalized = normalizeUrlForComparison(canonicalHref);
@@ -565,93 +308,55 @@ function analyzeInternational(doc: Document, sourceUrl: string, canonicalHref: s
   let langMatchesHreflang = true;
   if (htmlLang && hreflangs.length > 0) {
     const langCode = htmlLang.toLowerCase().split('-')[0];
-    langMatchesHreflang = hreflangs.some((h) => h.hreflang?.toLowerCase().split('-')[0] === langCode || h.hreflang === 'x-default');
+    langMatchesHreflang = hreflangs.some((h) => h.hreflang?.toLowerCase().split('-')[0] === langCode || h.hreflang.toLowerCase() === 'x-default');
   }
 
-  // Check if content language matches the self-referencing hreflang
-  // Trust HTML lang attribute if it matches hreflang - don't rely solely on content detection
+  // Does the content clearly contradict the language this page's own hreflang declares?
   let contentMatchesHreflang = true;
   let selfHreflangLang: string | null = null;
-  if (hreflangs.length > 0) {
-    // Find the hreflang that points to this page (self-reference)
-    const selfHreflang = hreflangs.find((h) => normalizeUrlForComparison(h.href) === sourceUrlNormalized);
-    if (selfHreflang && selfHreflang.hreflang && selfHreflang.hreflang !== 'x-default') {
-      selfHreflangLang = selfHreflang.hreflang.toLowerCase().split('-')[0];
-
-      // If HTML lang attribute matches hreflang, consider it valid (trust the declaration)
-      if (htmlLang) {
-        const htmlLangCode = htmlLang.toLowerCase().split('-')[0];
-        if (htmlLangCode === selfHreflangLang) {
-          contentMatchesHreflang = true; // HTML declaration matches hreflang - valid
-        } else if (detectedContentLang) {
-          // HTML lang doesn't match hreflang - check content detection as backup
-          contentMatchesHreflang = selfHreflangLang === detectedContentLang;
-        }
-      } else if (detectedContentLang) {
-        // No HTML lang declared - use content detection
-        contentMatchesHreflang = selfHreflangLang === detectedContentLang;
-      }
-    }
+  const selfHreflang = hreflangs.find((h) => h.hreflang.toLowerCase() !== 'x-default' && normalizeUrlForComparison(h.href) === sourceUrlNormalized);
+  if (selfHreflang) {
+    selfHreflangLang = baseLang(selfHreflang.hreflang);
+    contentMatchesHreflang = !contradictsDeclared(selfHreflangLang, languageGuess);
   }
 
   const issues: string[] = [];
 
-  // Check for duplicate hreflang language codes (normalize to base language)
-  // de-DE and de should be considered same language pointing to same URL = duplicate
+  // A conflict is the same hreflang code pointing to two different URLs.
+  // "de" plus "de-AT" is a normal setup (generic German + Austria), not a duplicate.
   const duplicateHreflangs: string[] = [];
-  const seenLangs = new Map<string, { variants: string[]; urls: string[] }>();
-
+  const urlsByCode = new Map<string, Set<string>>();
   hreflangs.forEach((h) => {
-    if (h.hreflang === 'x-default') return;
-
-    // Normalize to base language (de-DE -> de, en-US -> en)
-    const baseLang = h.hreflang.toLowerCase().split('-')[0];
-    const normalizedUrl = normalizeUrlForComparison(h.href);
-    const existing = seenLangs.get(baseLang);
-
-    if (existing) {
-      if (!existing.variants.includes(h.hreflang)) existing.variants.push(h.hreflang);
-      existing.urls.push(normalizedUrl);
-    } else {
-      seenLangs.set(baseLang, { variants: [h.hreflang], urls: [normalizedUrl] });
-    }
+    const code = h.hreflang.toLowerCase();
+    if (!code) return;
+    const set = urlsByCode.get(code) || new Set<string>();
+    set.add(normalizeUrlForComparison(h.href));
+    urlsByCode.set(code, set);
+  });
+  urlsByCode.forEach((urls, code) => {
+    if (urls.size > 1) duplicateHreflangs.push(`${code} → ${urls.size} different URLs`);
   });
 
-  // Find problematic duplicates
-  seenLangs.forEach((data, baseLang) => {
-    const uniqueUrls = [...new Set(data.urls)];
-    // If same URL appears multiple times with same base language = duplicate
-    if (data.urls.length > uniqueUrls.length) {
-      duplicateHreflangs.push(`${baseLang}: ${data.variants.join(' & ')} → pointing to same URL`);
-    }
-    // If both "de" and "de-DE" exist - potentially confusing
-    else if (data.variants.length > 1 && data.variants.some(v => !v.includes('-')) && data.variants.some(v => v.includes('-'))) {
-      duplicateHreflangs.push(`${baseLang}: ${data.variants.join(' & ')} → clarify (use either ${baseLang} or ${baseLang}-XX)`);
-    }
-  });
-
-  // Check for hreflangs pointing to non-canonical URLs (URLs with query params, fragments, or inconsistent trailing slashes)
+  // Hreflang targets with query strings or fragments are often not the canonical URL.
   const nonCanonicalHreflangs: string[] = [];
-  hreflangs.forEach((h, i) => {
-    if (h.href) {
+  const relative: string[] = [];
+  const invalidCodes: string[] = [];
+  hreflangs.forEach((h) => {
+    if (!/^https?:\/\//i.test(h.href)) relative.push(h.href || '(empty)');
+    else {
       try {
         const url = new URL(h.href);
-        // Check for query parameters (might indicate non-canonical)
-        if (url.search && url.search.length > 1) {
-          nonCanonicalHreflangs.push(`${h.hreflang}: has query params (${url.search})`);
-        }
-        // Check for fragments
-        if (url.hash && url.hash.length > 1) {
-          nonCanonicalHreflangs.push(`${h.hreflang}: has fragment (${url.hash})`);
-        }
-      } catch {}
+        if (url.search.length > 1) nonCanonicalHreflangs.push(`${h.hreflang}: has query params (${url.search})`);
+        if (url.hash.length > 1) nonCanonicalHreflangs.push(`${h.hreflang}: has fragment (${url.hash})`);
+      } catch {
+        relative.push(h.href);
+      }
     }
-    if (h.href && !h.href.startsWith('http')) issues.push(`Hreflang #${i + 1}: Relative URL`);
-    if (h.hreflang && h.hreflang !== 'x-default' && h.hreflang.includes('-')) {
-      const parts = h.hreflang.split('-');
-      if (parts.length === 2 && parts[1] !== parts[1].toUpperCase()) issues.push(`Hreflang #${i + 1}: Region should be uppercase`);
-    }
+    // Language (ISO 639-1), optional script, optional region (ISO 3166-1 alpha-2 or UN M.49). Case does not matter.
+    if (h.hreflang.toLowerCase() !== 'x-default' && !/^[a-z]{2,3}(-[a-z]{4})?(-([a-z]{2}|\d{3}))?$/i.test(h.hreflang)) invalidCodes.push(h.hreflang || '(empty)');
   });
+  if (relative.length > 0) issues.push(`Hreflang must use absolute URLs: ${relative.slice(0, 3).join(', ')}`);
+  if (invalidCodes.length > 0) issues.push(`Invalid hreflang code(s): ${invalidCodes.slice(0, 5).join(', ')}`);
 
   return { hreflangs, hasXDefault, hasSelfReference, canonicalInHreflang, langMatchesHreflang, contentMatchesHreflang, selfHreflangLang, issues, duplicateHreflangs, nonCanonicalHreflangs };
 }
@@ -683,6 +388,7 @@ function getReadableText(doc: Document): string {
 }
 
 function analyzeContent(doc: Document, htmlLower: string, title: string, htmlLang: string | null) {
+  const languageGuess = detectLanguage(getReadableText(doc));
   const headings = {
     h1: Array.from(doc.querySelectorAll('h1')).map((h) => h.textContent?.trim() || ''),
     h2: Array.from(doc.querySelectorAll('h2')).map((h) => h.textContent?.trim() || ''),
@@ -705,89 +411,50 @@ function analyzeContent(doc: Document, htmlLower: string, title: string, htmlLan
   const paragraphTexts = Array.from(paragraphs).map((p) => p.textContent?.trim() || '').filter((t) => t.length > 50);
   const duplicateParagraphs = paragraphTexts.filter((t, i, arr) => arr.indexOf(t) !== i).length;
 
-  const bodyTextLower = bodyText.toLowerCase();
+  // Language: the declared lang is what readers and search engines are told;
+  // detection only overrides it for readability when nothing usable is declared.
+  const declaredLanguage = baseLang(htmlLang);
+  const detectedLanguage = languageGuess.lang;
+  const declaredIsWrong = contradictsDeclared(declaredLanguage, languageGuess);
+  const readabilityLanguage = readabilitySupported(declaredLanguage) && !declaredIsWrong
+    ? declaredLanguage
+    : readabilitySupported(detectedLanguage) ? detectedLanguage : null;
+  // Readability is measured on running text only: menus, buttons and footers have no
+  // sentence punctuation and would read as one endless "sentence".
+  const prose = Array.from(doc.querySelectorAll('p, li, blockquote, dd'))
+    .filter((el) => !el.closest('nav, header, footer, aside, [role="navigation"], form') && !el.querySelector('p, li'))
+    .map((el) => (el.textContent || '').replace(/\s+/g, ' ').trim())
+    .filter((t) => t.split(' ').length >= 8)
+    .map((t) => (/[.!?…:;]$/.test(t) ? t : `${t}.`))
+    .join(' ');
+  const readability = calculateReadability(prose, readabilityLanguage);
+
+  // "AI phrase" density: informational only, and only for English where the list applies.
   let aiScore = 0;
   const aiPhrases: string[] = [];
-  PATTERNS.AI_PHRASES.forEach((phrase) => {
-    const regex = new RegExp(phrase, 'gi');
-    const matches = bodyTextLower.match(regex);
-    if (matches) { aiScore += matches.length * 5; aiPhrases.push(`"${phrase}" (${matches.length}x)`); }
-  });
-  aiScore = Math.min(aiScore, 100);
-
-  const readability = calculateReadability(bodyText);
-
-  // Detect actual content language - prioritize HTML lang attribute via ISO code
-  // detectLanguage now checks ISO lang first, then falls back to content analysis
-  const contentLanguage = detectLanguage(bodyText, htmlLang);
-
-  // Get declared language from HTML lang attribute
-  const declaredLanguage = getLanguageFromISO(htmlLang);
-
-  // For detectedLanguage, use the ISO-aware detection
-  const detectedLanguage = contentLanguage;
-
-  // Detect H1/visible title language
-  const visibleTitleText = headings.h1[0] || title;
-  const titleLanguage = visibleTitleText.length > 10 ? detectLanguage(visibleTitleText, null) : null;
-
-  // Check if title language matches content language
-  // Allow brand names in English: titles often have English brand names even on non-English sites
-  // This shouldn't be flagged as an error if the rest of the title matches the content language
-  let titleContentLangMismatch = titleLanguage && detectedLanguage && titleLanguage !== detectedLanguage;
-
-  if (titleContentLangMismatch) {
-    const titleWords = visibleTitleText.split(/[\s\-–—|:,»«„"]+/).filter(w => w.length > 0);
-
-    // Universal terms that appear in many languages - business, tech, and common borrowed English words
-    const universalTerms = new Set([
-      // Business entities
-      'gmbh', 'ag', 'ltd', 'inc', 'corp', 'llc', 'co', 'kg', 'ohg', 'ug', 'se', 'sa', 'srl', 'bv', 'nv',
-      // Common business terms used internationally
-      'group', 'team', 'pro', 'plus', 'online', 'digital', 'media', 'tech', 'web', 'app', 'cloud', 'smart',
-      'service', 'services', 'partner', 'partners', 'consulting', 'solutions', 'academy', 'studio', 'design',
-      'shop', 'store', 'blog', 'news', 'home', 'page', 'site', 'center', 'centre', 'hub', 'lab', 'labs',
-      // Marketing/SEO terms
-      'seo', 'marketing', 'agency', 'brand', 'branding', 'creative', 'content', 'strategy', 'growth',
-      // Tech terms borrowed into German/other languages
-      'software', 'hardware', 'system', 'systems', 'network', 'data', 'server', 'hosting', 'domain',
-      'email', 'mail', 'support', 'help', 'info', 'contact', 'about', 'login', 'portal', 'dashboard',
-      // Common borrowed words in German
-      'job', 'jobs', 'career', 'manager', 'management', 'business', 'company', 'office', 'express',
-      'global', 'international', 'world', 'expert', 'experts', 'premium', 'special', 'best', 'top', 'first'
-    ]);
-
-    // Filter out brand-like words to see if remaining text matches content language
-    const nonBrandWords = titleWords.filter(word => {
-      const cleanWord = word.replace(/[^\p{L}]/gu, '').toLowerCase();
-      if (!cleanWord || cleanWord.length <= 2) return false;
-      // Skip universal business/tech terms
-      if (universalTerms.has(cleanWord)) return false;
-      // Skip very short words (often brands: Nike, Zara, BMW, SAP)
-      if (cleanWord.length <= 4 && /^[A-Z]/.test(word)) return false;
-      // Skip all-caps words (IBM, NASA, ACME)
-      if (word === word.toUpperCase() && word.length <= 8) return false;
-      // Skip CamelCase (iPhone, PayPal, YouTube)
-      if (/^[A-Z][a-z]+[A-Z]/.test(word)) return false;
-      // Skip words starting with capital in a context where that's unusual
-      if (/^[A-Z][a-z]*$/.test(word) && word.length <= 8) return false;
-      return true;
-    });
-
-    // Check remaining text
-    const remainingText = nonBrandWords.join(' ');
-    if (remainingText.length < 15 || nonBrandWords.length <= 2) {
-      // Title is mostly brand names/universal terms, allow it
-      titleContentLangMismatch = false;
-    } else if (declaredLanguage || detectedLanguage) {
-      // Check if remaining text matches declared/detected content language
-      const remainingLang = detectLanguage(remainingText, null);
-      const expectedLang = declaredLanguage || detectedLanguage;
-      if (remainingLang === expectedLang) {
-        titleContentLangMismatch = false;
+  const contentLang = declaredLanguage || (languageGuess.confident ? detectedLanguage : null);
+  if (contentLang === 'en' && wordCount > 0) {
+    let hits = 0;
+    PATTERNS.AI_PHRASES.forEach((phrase) => {
+      const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/'/g, "['’]");
+      const matches = bodyText.match(new RegExp(`\\b${escaped}\\b`, 'gi'));
+      if (matches) {
+        hits += matches.length;
+        aiPhrases.push(`"${phrase}" (${matches.length}x)`);
       }
-    }
+    });
+    // Phrases per 1,000 words; 10 or more per 1,000 words reads as 100.
+    aiScore = Math.min(100, Math.round((hits / wordCount) * 1000 * 10));
   }
+
+  // Title language: only flag a different writing system (Latin title on a
+  // Cyrillic page, etc.). Brand names and loanwords make word-level checks unreliable.
+  const visibleTitleText = headings.h1[0] || title;
+  const contentScript = languageGuess.confident ? languageGuess.script : expectedScript(declaredLanguage);
+  const titleScript = dominantScript(visibleTitleText, 8);
+  const titleHasContentScript = contentScript ? scriptCounts(visibleTitleText)[contentScript] > 0 : true;
+  const titleContentLangMismatch = !!(contentScript && titleScript && titleScript !== contentScript && !titleHasContentScript);
+  const titleLanguage = titleContentLangMismatch ? detectLanguage(visibleTitleText).lang : null;
 
   // Keyword extraction - include Georgian, Cyrillic, German umlauts, Spanish
   // Focus on longer words (4+ chars) which are more likely to be nouns/verbs
@@ -839,7 +506,7 @@ function analyzeContent(doc: Document, htmlLower: string, title: string, htmlLan
     .slice(0, 10)
     .map(([phrase, count]) => ({ phrase, count }));
 
-  return { headings, wordCount, characterCount, sentenceCount: sentences.length, paragraphCount: paragraphs.length, readingTime, titleH1Duplicate, duplicateParagraphs, aiScore, aiPhrases, readability, keywordDensity, longTailKeywords, detectedLanguage, titleLanguage, titleContentLangMismatch };
+  return { headings, wordCount, characterCount, sentenceCount: sentences.length, paragraphCount: paragraphs.length, readingTime, titleH1Duplicate, duplicateParagraphs, aiScore, aiPhrases, readability, keywordDensity, longTailKeywords, detectedLanguage, languageConfident: languageGuess.confident, readabilityLanguage, titleLanguage, titleContentLangMismatch, languageGuess };
 }
 
 // ============================================
@@ -1232,22 +899,24 @@ function analyzeSchema(doc: Document) {
 // ============================================
 
 function analyzeSocial(doc: Document) {
+  // Facebook reads og:* from property= and name=, Twitter/X reads twitter:* from name= and property=.
+  const meta = (key: string) => doc.querySelector(`meta[property="${key}" i], meta[name="${key}" i]`)?.getAttribute('content')?.trim() || null;
   const og = {
-    title: doc.querySelector('meta[property="og:title"]')?.getAttribute('content') || null,
-    description: doc.querySelector('meta[property="og:description"]')?.getAttribute('content') || null,
-    image: doc.querySelector('meta[property="og:image"]')?.getAttribute('content') || null,
-    url: doc.querySelector('meta[property="og:url"]')?.getAttribute('content') || null,
-    type: doc.querySelector('meta[property="og:type"]')?.getAttribute('content') || null,
-    siteName: doc.querySelector('meta[property="og:site_name"]')?.getAttribute('content') || null,
-    locale: doc.querySelector('meta[property="og:locale"]')?.getAttribute('content') || null,
+    title: meta('og:title'),
+    description: meta('og:description'),
+    image: meta('og:image'),
+    url: meta('og:url'),
+    type: meta('og:type'),
+    siteName: meta('og:site_name'),
+    locale: meta('og:locale'),
   };
   const twitter = {
-    card: doc.querySelector('meta[name="twitter:card"]')?.getAttribute('content') || null,
-    site: doc.querySelector('meta[name="twitter:site"]')?.getAttribute('content') || null,
-    creator: doc.querySelector('meta[name="twitter:creator"]')?.getAttribute('content') || null,
-    title: doc.querySelector('meta[name="twitter:title"]')?.getAttribute('content') || null,
-    description: doc.querySelector('meta[name="twitter:description"]')?.getAttribute('content') || null,
-    image: doc.querySelector('meta[name="twitter:image"]')?.getAttribute('content') || null,
+    card: meta('twitter:card'),
+    site: meta('twitter:site'),
+    creator: meta('twitter:creator'),
+    title: meta('twitter:title'),
+    description: meta('twitter:description'),
+    image: meta('twitter:image'),
   };
   return { og, twitter, isComplete: !!(og.title && og.description && og.image && og.url), hasArticleTags: !!(doc.querySelector('meta[property="article:published_time"]') || doc.querySelector('meta[property="article:author"]')) };
 }
@@ -1260,9 +929,12 @@ function analyzeSocial(doc: Document) {
 function parseColor(color: string): { r: number; g: number; b: number } | null {
   if (!color || color === 'transparent' || color === 'inherit' || color === 'initial') return null;
 
-  // Handle rgb/rgba
-  const rgbMatch = color.match(/rgba?\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  color = color.trim();
+  // Handle rgb/rgba (semi-transparent colours depend on what is behind them: skip)
+  const rgbMatch = color.match(/rgba?\s*\(\s*(\d+)\s*,?\s*(\d+)\s*,?\s*(\d+)\s*(?:[,/]\s*([\d.]+%?))?/i);
   if (rgbMatch) {
+    const alpha = rgbMatch[4];
+    if (alpha !== undefined && (alpha.endsWith('%') ? parseFloat(alpha) < 100 : parseFloat(alpha) < 1)) return null;
     return { r: parseInt(rgbMatch[1]), g: parseInt(rgbMatch[2]), b: parseInt(rgbMatch[3]) };
   }
 
@@ -1311,11 +983,48 @@ function getContrastRatio(color1: { r: number; g: number; b: number }, color2: {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
+/** Parse an inline style attribute into lower-case property → value (last one wins, !important dropped). */
+function parseInlineStyle(style: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const part of style.split(';')) {
+    const idx = part.indexOf(':');
+    if (idx < 0) continue;
+    const prop = part.slice(0, idx).trim().toLowerCase();
+    const value = part.slice(idx + 1).replace(/!important/i, '').trim();
+    if (prop && value) out[prop] = value;
+  }
+  return out;
+}
+
+/** background-color, or a plain colour given in the background shorthand (no images or gradients). */
+function backgroundColorOf(decl: Record<string, string>): string | null {
+  if (decl['background-color']) return decl['background-color'];
+  const bg = decl.background;
+  if (!bg || /url\(|gradient\(/i.test(bg)) return null;
+  const token = bg.match(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)|\b[a-z]+\b/i)?.[0];
+  return token && parseColor(token) ? token : null;
+}
+
 function analyzeAccessibility(doc: Document, htmlLower: string) {
   const aria = analyzeAria(doc);
-  const buttonsWithoutLabel = Array.from(doc.querySelectorAll('button')).filter((btn) => !btn.textContent?.trim() && !btn.getAttribute('aria-label') && !btn.getAttribute('aria-labelledby') && !btn.getAttribute('title')).length;
-  const inputsWithoutLabel = Array.from(doc.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"])')).filter((input) => { const id = input.getAttribute('id'); return !id || !doc.querySelector(`label[for="${id}"]`) && !input.getAttribute('aria-label') && !input.getAttribute('aria-labelledby') && !input.getAttribute('placeholder'); }).length;
-  const linksWithoutText = Array.from(doc.querySelectorAll('a')).filter((a) => !a.textContent?.trim() && !a.getAttribute('aria-label') && !a.querySelector('img[alt]') && !a.getAttribute('title')).length;
+  // An element has an accessible name if any of these supply one (simplified accname rules).
+  const hasAria = (el: Element) => !!(el.getAttribute('aria-label')?.trim() || el.getAttribute('aria-labelledby')?.trim() || el.getAttribute('title')?.trim());
+  const hasNamedImage = (el: Element) => !!el.querySelector('img[alt]:not([alt=""]), svg[aria-label], svg title, [role="img"][aria-label]');
+  // Elements hidden from assistive technology need no accessible name.
+  const hiddenFromAT = (el: Element) => !!el.closest('[aria-hidden="true"], [hidden], [inert]') || (el.getAttribute('style') || '').replace(/\s/g, '').includes('display:none');
+  const labelFor = new Set(Array.from(doc.querySelectorAll('label[for]')).map((l) => l.getAttribute('for')));
+
+  const buttonsWithoutLabel = Array.from(doc.querySelectorAll('button')).filter((btn) => !hiddenFromAT(btn) && !btn.textContent?.trim() && !hasAria(btn) && !hasNamedImage(btn)).length;
+  const inputsWithoutLabel = Array.from(doc.querySelectorAll('input, select, textarea')).filter((input) => {
+    const type = (input.getAttribute('type') || '').toLowerCase();
+    if (['hidden', 'submit', 'button', 'reset', 'image'].includes(type) || hiddenFromAT(input)) return false;
+    if (input.closest('label')) return false;
+    const id = input.getAttribute('id');
+    if (id && labelFor.has(id)) return false;
+    // A placeholder is a weak label, but browsers and screen readers do use it.
+    return !hasAria(input) && !input.getAttribute('placeholder')?.trim();
+  }).length;
+  const linksWithoutText = Array.from(doc.querySelectorAll('a[href]')).filter((a) => !hiddenFromAT(a) && !a.textContent?.trim() && !hasAria(a) && !hasNamedImage(a)).length;
   const iframesWithoutTitle = Array.from(doc.querySelectorAll('iframe')).filter((iframe) => !iframe.getAttribute('title')).length;
 
   const headingLevels = [1, 2, 3, 4, 5, 6].filter((level) => doc.querySelector(`h${level}`));
@@ -1349,138 +1058,46 @@ function analyzeAccessibility(doc: Document, htmlLower: string) {
     return 'Other';
   };
 
-  // Check elements with inline styles for contrast issues
-  const elementsWithColor = doc.querySelectorAll('[style*="color"], [style*="background"]');
+  // Contrast is only checked where both colours are known from inline styles:
+  // on the element itself, or text colour on the element and background on its parent.
+  // Stylesheet colours would need a rendering engine, so they are not guessed.
+  const elementsWithColor = doc.querySelectorAll('[style]');
   elementsWithColor.forEach((el) => {
-    const style = el.getAttribute('style') || '';
-    const text = el.textContent?.trim().substring(0, 30) || '';
-    if (!text) return;
+    const decl = parseInlineStyle(el.getAttribute('style') || '');
+    const fgRaw = decl.color;
+    if (!fgRaw) return;
+    const ownText = Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent?.trim());
+    if (!ownText) return;
+    const bgRaw = backgroundColorOf(decl) || backgroundColorOf(parseInlineStyle(el.parentElement?.getAttribute('style') || ''));
+    if (!bgRaw) return;
+    const fgColor = parseColor(fgRaw);
+    const bgColor = parseColor(bgRaw);
+    if (!fgColor || !bgColor) return;
 
-    // Extract color and background-color from inline style
-    const colorMatch = style.match(/(?:^|;)\s*color\s*:\s*([^;]+)/i);
-    const bgMatch = style.match(/background(?:-color)?\s*:\s*([^;]+)/i);
+    const ratio = getContrastRatio(fgColor, bgColor);
+    // WCAG 1.4.3: 4.5:1, or 3:1 for large text (24px, or 18.66px bold).
+    const fontSize = parseFloat(decl['font-size'] || '');
+    const bold = /^(bold|bolder|[6-9]00)$/.test(decl['font-weight'] || '') || /^(H[1-3]|STRONG|B)$/.test(el.tagName);
+    const large = /^H[12]$/.test(el.tagName) || (decl['font-size']?.endsWith('px') && (fontSize >= 24 || (bold && fontSize >= 18.66)));
+    const required = large ? 3 : 4.5;
+    if (ratio >= required) return;
 
-    if (colorMatch && bgMatch) {
-      const fgColor = parseColor(colorMatch[1].trim());
-      const bgColor = parseColor(bgMatch[1].trim());
-
-      if (fgColor && bgColor) {
-        const ratio = getContrastRatio(fgColor, bgColor);
-        // WCAG AA requires 4.5:1 for normal text, 3:1 for large text
-        if (ratio < 4.5) {
-          colorContrastIssues++;
-          const section = getSectionName(el);
-          sectionIssues[section] = (sectionIssues[section] || 0) + 1;
-
-          if (lowContrastElements.length < 8) {
-            const outerHTML = (el as HTMLElement).outerHTML?.substring(0, 150) || `<${el.tagName.toLowerCase()}>`;
-            lowContrastElements.push({
-              element: outerHTML,
-              text: text,
-              foreground: colorMatch[1].trim(),
-              background: bgMatch[1].trim(),
-              ratio: ratio,
-              wcagAA: ratio >= 4.5,
-              wcagAAA: ratio >= 7,
-              section
-            });
-          }
-        }
-      }
+    colorContrastIssues++;
+    const section = getSectionName(el);
+    sectionIssues[section] = (sectionIssues[section] || 0) + 1;
+    if (lowContrastElements.length < 8) {
+      lowContrastElements.push({
+        element: (el as HTMLElement).outerHTML?.substring(0, 150) || `<${el.tagName.toLowerCase()}>`,
+        text: el.textContent?.trim().substring(0, 30) || '',
+        foreground: fgRaw,
+        background: bgRaw,
+        ratio: Math.round(ratio * 100) / 100,
+        wcagAA: false,
+        wcagAAA: false,
+        section,
+      });
     }
   });
-
-  // Check text in semantic sections for potential contrast issues
-  const checkSectionContrast = (selector: string, sectionName: string) => {
-    const section = doc.querySelector(selector);
-    if (section) {
-      const style = section.getAttribute('style') || '';
-      const bgMatch = style.match(/background(?:-color)?\s*:\s*([^;]+)/i);
-      if (bgMatch) {
-        const bgColor = parseColor(bgMatch[1].trim());
-        if (bgColor) {
-          // Check if background is very light (potential white text issue) or very dark
-          const luminance = getLuminance(bgColor.r, bgColor.g, bgColor.b);
-          if (luminance > 0.9 || luminance < 0.1) {
-            // Check child elements for color
-            section.querySelectorAll('*').forEach((child) => {
-              const childStyle = child.getAttribute('style') || '';
-              const colorMatch = childStyle.match(/(?:^|;)\s*color\s*:\s*([^;]+)/i);
-              if (colorMatch) {
-                const fgColor = parseColor(colorMatch[1].trim());
-                if (fgColor) {
-                  const ratio = getContrastRatio(fgColor, bgColor);
-                  if (ratio < 4.5 && lowContrastElements.length < 8) {
-                    colorContrastIssues++;
-                    sectionIssues[sectionName] = (sectionIssues[sectionName] || 0) + 1;
-                    const outerHTML = (child as HTMLElement).outerHTML?.substring(0, 150) || `<${child.tagName.toLowerCase()}>`;
-                    lowContrastElements.push({
-                      element: outerHTML,
-                      text: child.textContent?.trim().substring(0, 30) || '',
-                      foreground: colorMatch[1].trim(),
-                      background: bgMatch[1].trim(),
-                      ratio: ratio,
-                      wcagAA: ratio >= 4.5,
-                      wcagAAA: ratio >= 7,
-                      section: sectionName
-                    });
-                  }
-                }
-              }
-            });
-          }
-        }
-      }
-    }
-  };
-
-  // Check specific sections
-  checkSectionContrast('header', 'Header');
-  checkSectionContrast('footer', 'Footer');
-  checkSectionContrast('nav', 'Navigation');
-  checkSectionContrast('.hero', 'Hero Section');
-
-  // Also check CSS for problematic color combinations
-  const styleContent = Array.from(doc.querySelectorAll('style')).map(s => s.textContent || '').join(' ');
-
-  // Common problematic combinations to flag
-  const problematicPatterns = [
-    { pattern: /color\s*:\s*#?(?:ccc|ddd|999|888|aaa|bbb)/i, desc: 'Light gray text', section: 'CSS Styles' },
-    { pattern: /color\s*:\s*(?:lightgray|lightgrey|silver)/i, desc: 'Light gray text', section: 'CSS Styles' },
-    { pattern: /background\s*:\s*#?(?:ff0|yellow).*color\s*:\s*#?(?:fff|white)/i, desc: 'White on yellow', section: 'CSS Styles' },
-    { pattern: /\.btn[^{]*\{[^}]*color\s*:\s*#?(?:ccc|ddd|999|aaa)/i, desc: 'Button text too light', section: 'Buttons' },
-    { pattern: /placeholder[^{]*\{[^}]*color\s*:\s*#?(?:ccc|ddd)/i, desc: 'Placeholder too light', section: 'Form Fields' },
-  ];
-
-  problematicPatterns.forEach(({ pattern, desc, section }) => {
-    if (pattern.test(styleContent) || pattern.test(htmlLower)) {
-      colorContrastIssues++;
-      sectionIssues[section] = (sectionIssues[section] || 0) + 1;
-      // Try to extract the actual CSS that matched
-      const cssMatch = styleContent.match(pattern) || htmlLower.match(pattern);
-      if (lowContrastElements.length < 8) {
-        lowContrastElements.push({
-          element: `<style>/* ${desc} */</style>`,
-          text: desc,
-          foreground: '#999999',
-          background: '#ffffff',
-          ratio: 2.85,
-          wcagAA: false,
-          wcagAAA: false,
-          section,
-          css: cssMatch ? cssMatch[0].substring(0, 80) : undefined
-        });
-      }
-    }
-  });
-
-  // Check for very light text colors in inline styles throughout the document
-  const lightTextRegex = /color\s*:\s*#?(?:[def][def][def]|(?:rgb|rgba)\s*\(\s*(?:2[0-4]\d|25[0-5])\s*,\s*(?:2[0-4]\d|25[0-5])\s*,\s*(?:2[0-4]\d|25[0-5]))/gi;
-  const lightTextMatches = htmlLower.match(lightTextRegex) || [];
-  if (lightTextMatches.length > 0) {
-    colorContrastIssues += Math.min(lightTextMatches.length, 3);
-    sectionIssues['Light colored text'] = Math.min(lightTextMatches.length, 3);
-  }
 
   // Contrast score calculation
   const passedWCAG_AA = colorContrastIssues === 0;
@@ -1547,7 +1164,11 @@ function analyzePerformance(doc: Document, html: string, htmlLower: string) {
   const scripts = doc.querySelectorAll('script');
   const stylesheets = doc.querySelectorAll('link[rel="stylesheet"]');
   const headScripts = doc.querySelectorAll('head script[src]');
-  const renderBlockingScripts = Array.from(headScripts).filter((s) => !s.hasAttribute('async') && !s.hasAttribute('defer')).length;
+  const renderBlockingScripts = Array.from(headScripts).filter((s) => {
+    const type = (s.getAttribute('type') || '').trim().toLowerCase();
+    const isClassicJs = !type || /^(text|application)\/(x-)?(java|ecma)script$/.test(type);
+    return isClassicJs && !s.hasAttribute('async') && !s.hasAttribute('defer');
+  }).length;
   const preloads = doc.querySelectorAll('link[rel="preload"]');
   const preloadsWithoutAs = Array.from(preloads).filter((link) => !link.getAttribute('as')).length;
   const fontFaces = html.match(/@font-face\s*\{[^}]*\}/gi) || [];
@@ -1572,11 +1193,17 @@ function analyzePerformance(doc: Document, html: string, htmlLower: string) {
 function analyzeSecurity(doc: Document, sourceUrl: string, htmlLower: string) {
   const isHttps = sourceUrl?.startsWith('https://') ?? false;
   const mixedContentUrls: string[] = [];
-  if (isHttps) doc.querySelectorAll('img[src^="http://"], script[src^="http://"], link[href^="http://"]').forEach((el) => { mixedContentUrls.push(el.getAttribute('src') || el.getAttribute('href') || ''); });
+  if (isHttps) {
+    const loaded = 'img[src], script[src], iframe[src], video[src], audio[src], source[src], embed[src], object[data], link[href][rel~="stylesheet" i], link[href][rel~="icon" i], link[href][rel~="preload" i], link[href][rel~="modulepreload" i], link[href][rel~="manifest" i]';
+    doc.querySelectorAll(loaded).forEach((el) => {
+      const url = (el.getAttribute('src') || el.getAttribute('href') || el.getAttribute('data') || '').trim();
+      if (/^http:\/\//i.test(url)) mixedContentUrls.push(url);
+    });
+  }
 
   return {
     isHttps, mixedContentCount: mixedContentUrls.length, mixedContentUrls: mixedContentUrls.slice(0, 5), protocolRelativeCount: doc.querySelectorAll('[src^="//"], [href^="//"]').length, unsafeExternalLinks: 0,
-    hasCSP: htmlLower.includes('content-security-policy'), hasXFrameOptions: false, hasXContentTypeOptions: false, hasReferrerPolicy: !!doc.querySelector('meta[name="referrer"]'), hasCORS: false,
+    hasCSP: !!doc.querySelector('meta[http-equiv="content-security-policy" i]'), hasXFrameOptions: false, hasXContentTypeOptions: false, hasReferrerPolicy: !!doc.querySelector('meta[name="referrer"]'), hasCORS: false,
     formWithoutAction: doc.querySelectorAll('form:not([action])').length, passwordFieldWithoutAutocomplete: doc.querySelectorAll('input[type="password"]:not([autocomplete])').length,
   };
 }
@@ -1585,19 +1212,23 @@ function analyzeSecurity(doc: Document, sourceUrl: string, htmlLower: string) {
 // PLATFORM DETECTION
 // ============================================
 
-function analyzePlatform(htmlLower: string) {
+function analyzePlatform(doc: Document, htmlLower: string, visibleWords: number) {
   const cms: string[] = [], frameworks: string[] = [], analytics: string[] = [], advertising: string[] = [];
   PATTERNS.CMS.forEach((c) => { if (c.patterns.some((p) => htmlLower.includes(p.toLowerCase()))) cms.push(c.name); });
   PATTERNS.FRAMEWORKS.forEach((f) => { if (f.patterns.some((p) => htmlLower.includes(p.toLowerCase()))) frameworks.push(f.name); });
   PATTERNS.ANALYTICS.forEach((a) => { if (a.patterns.some((p) => htmlLower.includes(p.toLowerCase()))) analytics.push(a.name); });
   PATTERNS.ADVERTISING.forEach((a) => { if (a.patterns.some((p) => htmlLower.includes(p.toLowerCase()))) advertising.push(a.name); });
 
-  const hasReactRoot = htmlLower.includes('#root') || htmlLower.includes('#app') || htmlLower.includes('__next');
-  const hasSubstantialContent = htmlLower.length > 5000;
-  const isCSR = hasReactRoot && !hasSubstantialContent;
+  // Client-side rendered: an app mount point and almost no text in the HTML that was served.
+  const hasAppRoot = !!doc.querySelector('#root, #app, #__next, #__nuxt, [data-reactroot], [ng-version], app-root');
+  const hasScripts = doc.querySelectorAll('script[src]').length > 0;
+  const isCSR = hasAppRoot && hasScripts && visibleWords < 50;
+
+  const html = doc.documentElement;
+  const hasAMP = !!html && (html.hasAttribute('amp') || html.hasAttribute('⚡')) || !!doc.querySelector('link[rel="amphtml" i]');
 
   const renderMethod: RenderMethod = isCSR ? 'csr' : 'ssr';
-  return { cms: [...new Set(cms)], frameworks: [...new Set(frameworks)], analytics: [...new Set(analytics)], advertising: [...new Set(advertising)], renderMethod, isCSR, isPWA: htmlLower.includes('manifest.json') || htmlLower.includes('serviceworker'), hasAMP: htmlLower.includes('⚡') || htmlLower.includes('amp-') || htmlLower.includes('amphtml') };
+  return { cms: [...new Set(cms)], frameworks: [...new Set(frameworks)], analytics: [...new Set(analytics)], advertising: [...new Set(advertising)], renderMethod, isCSR, isPWA: !!doc.querySelector('link[rel="manifest" i]') && htmlLower.includes('serviceworker'), hasAMP };
 }
 
 // ============================================
@@ -1612,7 +1243,7 @@ function analyzeTrustSignals(doc: Document, schema: any) {
   const htmlLower = doc.documentElement?.outerHTML?.toLowerCase() || '';
 
   // About page detection - check multiple languages
-  const aboutPatterns = ['about', 'über-uns', 'ueber-uns', 'uber-uns', 'unternehmen', 'wir', 'impressum', 'შესახებ', 'о-нас', 'chi-siamo', 'qui-sommes-nous', 'quienes-somos'];
+  const aboutPatterns = ['about', 'über-uns', 'ueber-uns', 'uber-uns', '%c3%bcber-uns', 'unternehmen', 'impressum', 'a-propos', 'qui-sommes-nous', 'შესახებ', 'о-нас', 'chi-siamo', 'qui-sommes-nous', 'quienes-somos'];
   const hasAboutPage = hrefs.some((h) => aboutPatterns.some((p) => h.includes(p))) || texts.some((t) => aboutPatterns.some((p) => t.includes(p)));
   // Contact page detection
   const contactPatterns = ['contact', 'kontakt', 'კონტაქტ', 'contatto', 'contacto', 'связаться'];
@@ -1624,13 +1255,14 @@ function analyzeTrustSignals(doc: Document, schema: any) {
   const hasCookiePolicy = hrefs.some((h) => PATTERNS.TRUST_PATTERNS.cookie.some((p) => h.includes(p)));
   // Author detection - check multiple selectors and patterns
   const authorSelectors = ['[rel="author"]', '.author', '[itemprop="author"]', 'meta[name="author"]', '.post-author', '.entry-author', '.article-author', '[class*="author"]', '.verfasser', '.autor', '.by-author', '.byline'];
-  const hasAuthor = authorSelectors.some((sel) => !!doc.querySelector(sel)) || bodyText.includes('geschrieben von') || bodyText.includes('von:') || bodyText.includes('author:') || bodyText.includes('written by');
+  const hasAuthor = authorSelectors.some((sel) => !!doc.querySelector(sel)) || bodyText.includes('geschrieben von') || bodyText.includes('author:') || bodyText.includes('written by');
   const hasPublishDate = !!(doc.querySelector('time[datetime]') || doc.querySelector('[itemprop="datePublished"]') || doc.querySelector('meta[property="article:published_time"]'));
   const hasModifiedDate = !!(doc.querySelector('[itemprop="dateModified"]') || doc.querySelector('meta[property="article:modified_time"]'));
   const hasCopyright = bodyText.includes('©') || bodyText.includes('copyright');
   const hasAddress = !!(doc.querySelector('address') || doc.querySelector('[itemprop="address"]'));
-  const hasPhone = /(\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/.test(bodyText);
-  const hasEmail = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i.test(bodyText);
+  // A phone number counts when it is marked up as one; digit patterns in text also match prices, IDs and dates.
+  const hasPhone = hrefs.some((h) => h.startsWith('tel:')) || !!doc.querySelector('[itemprop="telephone"]') || /"telephone"\s*:/.test(htmlLower);
+  const hasEmail = hrefs.some((h) => h.startsWith('mailto:')) || /[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}/i.test(bodyText);
 
   const socialPlatforms: string[] = [];
   PATTERNS.SOCIAL_PLATFORMS.forEach((sp) => { if (hrefs.some((h) => h.includes(sp.pattern))) socialPlatforms.push(sp.name); });
@@ -1672,43 +1304,26 @@ function analyzeMobile(doc: Document, html: string, sourceUrl: string): MobileDa
   const hasAppleTouchIcon = !!doc.querySelector('link[rel="apple-touch-icon"]');
   const hasManifest = !!doc.querySelector('link[rel="manifest"]');
 
-  // Tap target analysis - find small clickable elements
-  const clickables = doc.querySelectorAll('a, button, input[type="button"], input[type="submit"], [onclick]');
+  // Tap targets: only sizes we can actually see (inline width/height in px).
+  // WCAG 2.2 (2.5.8) minimum target size is 24×24 CSS px.
+  const clickables = doc.querySelectorAll('a[href], button, input[type="button"], input[type="submit"], [onclick], [role="button"]');
   const tapTargetsList: { element: string; size: string }[] = [];
   let smallTapTargets = 0;
+  const MIN_TARGET = 24;
 
   clickables.forEach((el) => {
-    // Check for inline styles that specify small sizes
-    const style = el.getAttribute('style') || '';
-    const widthMatch = style.match(/width\s*:\s*(\d+)px/);
-    const heightMatch = style.match(/height\s*:\s*(\d+)px/);
-    const paddingMatch = style.match(/padding\s*:\s*(\d+)px/);
-
-    // Also check class names for common small button patterns
-    const className = el.className?.toString() || '';
-    const isLikelySmall = className.includes('icon') || className.includes('small') || className.includes('mini');
-
-    if (widthMatch && parseInt(widthMatch[1]) < 44) {
-      smallTapTargets++;
-      if (tapTargetsList.length < 5) {
-        tapTargetsList.push({ element: el.tagName.toLowerCase(), size: `${widthMatch[1]}px` });
-      }
-    } else if (heightMatch && parseInt(heightMatch[1]) < 44) {
-      smallTapTargets++;
-      if (tapTargetsList.length < 5) {
-        tapTargetsList.push({ element: el.tagName.toLowerCase(), size: `${heightMatch[1]}px` });
-      }
-    } else if (isLikelySmall && !paddingMatch) {
-      smallTapTargets++;
-      if (tapTargetsList.length < 5) {
-        tapTargetsList.push({ element: el.tagName.toLowerCase(), size: 'small (class-based)' });
-      }
-    }
+    const decl = parseInlineStyle(el.getAttribute('style') || '');
+    const w = decl.width?.match(/^(\d+(?:\.\d+)?)px$/)?.[1];
+    const h = decl.height?.match(/^(\d+(?:\.\d+)?)px$/)?.[1];
+    const small = (w && parseFloat(w) < MIN_TARGET) || (h && parseFloat(h) < MIN_TARGET);
+    if (!small) return;
+    smallTapTargets++;
+    if (tapTargetsList.length < 5) tapTargetsList.push({ element: el.tagName.toLowerCase(), size: `${w || 'auto'}×${h || 'auto'}px` });
   });
 
-  if (smallTapTargets > 5) {
-    issues.push(`${smallTapTargets} small tap targets - minimum 48x48px required`);
-    score -= Math.min(20, smallTapTargets * 2); // More aggressive penalty
+  if (smallTapTargets > 0) {
+    issues.push(`${smallTapTargets} tap target(s) smaller than ${MIN_TARGET}×${MIN_TARGET}px`);
+    score -= Math.min(15, smallTapTargets * 3);
   }
 
   // Text size analysis - look for small font sizes in styles
@@ -1729,106 +1344,74 @@ function analyzeMobile(doc: Document, html: string, sourceUrl: string): MobileDa
     score -= 10;
   }
 
-  // Media queries analysis
+  // Media queries, flexbox, grid: visible only in inline CSS. With external
+  // stylesheets we cannot see the CSS, so "no responsive design" is not claimed.
   const mediaQueryMatches = html.match(/@media[^{]+\{/g) || [];
-  const hasMediaQueries = mediaQueryMatches.length > 0;
+  const hasMediaQueries = mediaQueryMatches.length > 0 || !!doc.querySelector('link[rel~="stylesheet" i][media*="width"], source[media*="width"]');
   const mediaQueryCount = mediaQueryMatches.length;
+  const hasFlexbox = /display\s*:\s*(inline-)?flex/.test(htmlLower);
+  const hasGrid = /display\s*:\s*(inline-)?grid/.test(htmlLower);
+  const hasExternalCss = doc.querySelectorAll('link[rel~="stylesheet" i][href]').length > 0;
+  const responsiveUnknown = hasExternalCss;
 
-  // Flexbox and Grid
-  const hasFlexbox = htmlLower.includes('display: flex') || htmlLower.includes('display:flex');
-  const hasGrid = htmlLower.includes('display: grid') || htmlLower.includes('display:grid');
-
-  if (!hasMediaQueries && !hasFlexbox && !hasGrid) {
-    issues.push('No responsive design detected (no media queries, flexbox, or grid)');
-    score -= 25; // More severe - this is critical for mobile
+  // Normal HTML flow adapts to the screen by itself, so missing media queries/flexbox/grid
+  // are not a problem on their own. They are only mentioned (not scored) for context.
+  if (!hasMediaQueries && !hasFlexbox && !hasGrid && !responsiveUnknown) {
+    issues.push('No media queries, flexbox or grid found in inline CSS');
   }
 
-  // Fixed width analysis - look for elements with fixed widths > 320px
-  const fixedWidthMatches = html.match(/width\s*:\s*(\d+)px/g) || [];
+  // Fixed widths wider than a phone screen. Only the `width` property counts
+  // (max-width/min-width are what make layouts responsive), and width attributes
+  // on images/video/iframes are intrinsic sizes that CSS usually scales down.
   let fixedWidthElements = 0;
   let horizontalScrollRisk = false;
   const fixedWidthList: { width: string; context: string; elementId?: string | null; snippet?: string }[] = [];
   const warningWidthThreshold = 320;
   const mobileWidthThreshold = 360;
 
-  const buildFixedWidthSnippet = (el: Element, widthValue: string, widthSource: 'style' | 'attr'): string => {
+  const describe = (el: Element, widthText: string, source: 'style' | 'attr') => {
     const tagName = el.tagName.toLowerCase();
     const id = el.getAttribute('id');
     const className = el.getAttribute('class');
-    const widthAttr = widthSource === 'attr' ? ` width="${widthValue}"` : '';
-    const styleAttr = widthSource === 'style' ? ` style="width: ${widthValue};"` : '';
-    const srcAttr = el.getAttribute('src');
-    const baseAttrs = [
+    const attrs = [
       id ? ` id="${id}"` : '',
       className ? ` class="${className.substring(0, 60)}"` : '',
-      widthAttr,
-      styleAttr,
-      srcAttr ? ` src="${srcAttr.substring(0, 60)}"` : '',
+      source === 'attr' ? ` width="${widthText}"` : ` style="width: ${widthText};"`,
     ].join('');
-    return `<${tagName}${baseAttrs}>`;
+    return { context: `<${tagName}${id ? ` id="${id}"` : ''}${className ? ` class="${className.substring(0, 50)}"` : ''}>`, snippet: `<${tagName}${attrs}>`, elementId: id };
   };
 
-  // Also check for style attributes on elements
-  const elementsWithStyle = doc.querySelectorAll('[style*="width"]');
-  elementsWithStyle.forEach((el) => {
-    const style = el.getAttribute('style') || '';
-    const widthMatch = style.match(/width\s*:\s*(\d+)px/);
-    if (widthMatch) {
-      const width = parseInt(widthMatch[1]);
-      if (width > warningWidthThreshold) {
-        fixedWidthElements++;
-        if (width > mobileWidthThreshold) horizontalScrollRisk = true;
-        if (fixedWidthList.length < 10) {
-          const tagName = el.tagName.toLowerCase();
-          const className = el.className?.toString().substring(0, 50) || '';
-          const id = el.id || '';
-          fixedWidthList.push({
-            width: `${width}px`,
-            context: `<${tagName}${id ? ` id="${id}"` : ''}${className ? ` class="${className}"` : ''}>`,
-            elementId: id || null,
-            snippet: buildFixedWidthSnippet(el, `${width}px`, 'style')
-          });
-        }
-      }
-    }
+  const recordWidth = (el: Element, width: number, widthText: string, source: 'style' | 'attr') => {
+    if (width <= warningWidthThreshold) return;
+    fixedWidthElements++;
+    if (width > mobileWidthThreshold) horizontalScrollRisk = true;
+    if (fixedWidthList.length < 10) fixedWidthList.push({ width: `${width}px`, ...describe(el, widthText, source) });
+  };
+
+  doc.querySelectorAll('body [style]').forEach((el) => {
+    const decl = parseInlineStyle(el.getAttribute('style') || '');
+    const px = decl.width?.match(/^(\d+(?:\.\d+)?)px$/);
+    if (!px) return;
+    // width:800px together with max-width:100% shrinks on phones.
+    if (decl['max-width'] && /%|vw/.test(decl['max-width'])) return;
+    recordWidth(el, parseFloat(px[1]), decl.width, 'style');
   });
 
-  // Also check width attributes on elements (tables, images, iframes, etc.)
-  const elementsWithWidthAttr = doc.querySelectorAll('[width]');
-  elementsWithWidthAttr.forEach((el) => {
-    const widthAttr = el.getAttribute('width');
-    const width = widthAttr ? parseInt(widthAttr, 10) : NaN;
-    if (!Number.isNaN(width) && width > warningWidthThreshold) {
-      fixedWidthElements++;
-      if (width > mobileWidthThreshold) horizontalScrollRisk = true;
-      if (fixedWidthList.length < 10) {
-        const tagName = el.tagName.toLowerCase();
-        const className = el.className?.toString().substring(0, 50) || '';
-        const id = el.id || '';
-        fixedWidthList.push({
-          width: `${width}px`,
-          context: `<${tagName}${id ? ` id="${id}"` : ''}${className ? ` class="${className}"` : ''} width="${widthAttr}">`,
-          elementId: id || null,
-          snippet: buildFixedWidthSnippet(el, `${widthAttr}`, 'attr')
-        });
-      }
-    }
+  doc.querySelectorAll('table[width], td[width], th[width]').forEach((el) => {
+    const raw = el.getAttribute('width') || '';
+    if (raw.includes('%')) return;
+    const width = parseInt(raw, 10);
+    if (!Number.isNaN(width)) recordWidth(el, width, raw, 'attr');
   });
 
-  // Also count inline style widths
-  fixedWidthMatches.forEach((match) => {
-    const width = parseInt(match.match(/(\d+)/)?.[1] || '0');
-    if (width > warningWidthThreshold) {
-      if (width > mobileWidthThreshold) horizontalScrollRisk = true;
-    }
-  });
+  // Without width=device-width the page is laid out at desktop width anyway; that is reported
+  // as a viewport problem, and per-element overflow would only repeat it.
+  if (!hasWidthDeviceWidth) horizontalScrollRisk = false;
 
   if (horizontalScrollRisk) {
     issues.push(`Fixed-width elements >${mobileWidthThreshold}px cause horizontal scrolling on mobile`);
     score -= 15;
-  }
-
-  if (fixedWidthElements > 0 && !horizontalScrollRisk) {
+  } else if (fixedWidthElements > 0) {
     issues.push(`${fixedWidthElements} element(s) with fixed width >${warningWidthThreshold}px may cause issues on small screens`);
   }
 
@@ -1865,6 +1448,7 @@ function analyzeMobile(doc: Document, html: string, sourceUrl: string): MobileDa
     usesRelativeFontSizes,
     hasMediaQueries,
     mediaQueryCount,
+    responsiveUnknown,
     hasFlexbox,
     hasGrid,
     horizontalScrollRisk,
@@ -2038,76 +1622,84 @@ const SEVERITY_PHRASES = {
   low: 'Low priority. Nice to have improvement.'
 };
 
+const sameBase = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && baseLang(a) === baseLang(b);
+
 function collectIssues(data: any): AuditIssue[] {
   const issues: AuditIssue[] = [];
   const { technical, international, content, links, images, schema, social, accessibility, dom, performance, security, platform, mobile } = data;
 
   // Title - CRITICAL for SEO
   if (!technical.title.value) issues.push({ id: 'no-title', severity: 'critical', category: 'Technical', issue: 'Missing title tag', issueGe: 'Missing title tag', location: '<head>', fix: 'Add <title>Your Page Title</title> in <head>', fixGe: 'Add <title>Your Page Title</title> in <head>', details: `${SEVERITY_PHRASES.critical} Title tag is the most important SEO element. Google uses it in search results. Without it, the page cannot rank properly.` });
-  else if (technical.title.length < 30) issues.push({ id: 'title-short', severity: 'high', category: 'Technical', issue: `Title too short (${technical.title.length} chars)`, issueGe: `Title too short (${technical.title.length} chars)`, location: `<title>${technical.title.value}</title>`, fix: 'Expand to 30-60 characters with keywords', fixGe: 'Expand to 30-60 characters with keywords', details: `${SEVERITY_PHRASES.high} Current: "${technical.title.value}". Short titles lose ranking potential. Add target keywords.` });
+  else if (technical.title.length < 30) issues.push({ id: 'title-short', severity: 'medium', category: 'Technical', issue: `Title too short (${technical.title.length} chars)`, issueGe: `Title too short (${technical.title.length} chars)`, location: `<title>${technical.title.value}</title>`, fix: 'Expand to 30-60 characters with keywords', fixGe: 'Expand to 30-60 characters with keywords', details: `${SEVERITY_PHRASES.medium} Current: "${technical.title.value}". Short titles lose ranking potential. Add target keywords.` });
   else if (technical.title.length > 60) issues.push({ id: 'title-long', severity: 'medium', category: 'Technical', issue: `Title may be truncated (${technical.title.length} chars)`, issueGe: `Title may be truncated (${technical.title.length} chars)`, location: `<title>${technical.title.value}</title>`, fix: 'Keep important keywords in first 60 chars', fixGe: 'Keep important keywords in first 60 chars', details: `${SEVERITY_PHRASES.medium} Current: "${technical.title.value.substring(0, 70)}...". Google displays max 60 characters.` });
 
   // Meta description - Important for CTR
   if (!technical.metaDesc.value) issues.push({ id: 'no-meta-desc', severity: 'high', category: 'Technical', issue: 'Missing meta description', issueGe: 'Missing meta description', location: '<head>', fix: 'Add <meta name="description" content="...">', fixGe: 'Add <meta name="description" content="...">', details: `${SEVERITY_PHRASES.high} Meta description affects CTR (Click-Through Rate). Without it, Google will select text from the page, which may not be optimal.` });
-  else if (technical.metaDesc.length < 120) issues.push({ id: 'meta-desc-short', severity: 'medium', category: 'Technical', issue: `Meta description short (${technical.metaDesc.length} chars)`, issueGe: `Meta description short (${technical.metaDesc.length} chars)`, location: `<meta name="description" content="${technical.metaDesc.value}">`, fix: 'Expand to 120-160 chars with call-to-action', fixGe: 'Expand to 120-160 chars with call-to-action', details: `${SEVERITY_PHRASES.medium} Current: "${technical.metaDesc.value}". Short descriptions fail to attract users. Add benefits and CTA.` });
+  else if (technical.metaDesc.length < 70) issues.push({ id: 'meta-desc-short', severity: 'low', category: 'Technical', issue: `Meta description short (${technical.metaDesc.length} chars)`, issueGe: `Meta description short (${technical.metaDesc.length} chars)`, location: `<meta name="description" content="${technical.metaDesc.value}">`, fix: 'Expand to 120-160 chars with call-to-action', fixGe: 'Expand to 120-160 chars with call-to-action', details: `${SEVERITY_PHRASES.low} Current: "${technical.metaDesc.value}". Short descriptions fail to attract users. Add benefits and CTA.` });
   else if (technical.metaDesc.length > 160) issues.push({ id: 'meta-desc-long', severity: 'low', category: 'Technical', issue: `Meta description truncated (${technical.metaDesc.length} chars)`, issueGe: `Meta description truncated (${technical.metaDesc.length} chars)`, location: `<meta name="description" content="${technical.metaDesc.value.substring(0, 80)}...">`, fix: 'Keep under 160 chars', fixGe: 'Keep under 160 chars', details: `${SEVERITY_PHRASES.low} Google truncates 160+ chars with "...". Put key information at the beginning.` });
 
   // Canonical
   if (technical.canonical.count === 0) issues.push({ id: 'no-canonical', severity: 'medium', category: 'Technical', issue: 'Missing canonical tag', issueGe: 'Missing canonical tag', location: '<head>', fix: 'Add <link rel="canonical" href="...">', fixGe: 'Add <link rel="canonical" href="...">', details: `${SEVERITY_PHRASES.medium} Canonical tag tells Google which is the main version of the page. This prevents duplicate content issues.` });
-  else if (technical.canonical.count > 1) issues.push({ id: 'multi-canonical', severity: 'critical', category: 'Technical', issue: `Multiple canonicals found (${technical.canonical.count})`, issueGe: `Multiple canonicals found (${technical.canonical.count})`, location: '<head>', fix: 'Keep only one canonical tag', fixGe: 'Keep only one canonical tag', details: `${SEVERITY_PHRASES.critical} Multiple canonical tags confuse Google. There should be only one canonical per page.` });
-  else if (technical.canonical.isCrossDomain) issues.push({ id: 'cross-domain-canonical', severity: 'high', category: 'Technical', issue: 'Cross-domain canonical detected', issueGe: 'Cross-domain canonical detected', location: `<link rel="canonical" href="${technical.canonical.href}">`, fix: 'Verify this is intentional', fixGe: 'Verify this is intentional', details: `${SEVERITY_PHRASES.high} Canonical points to another domain: ${technical.canonical.href}. This means Google will not index this page.` });
+  else if (technical.canonical.count > 1) issues.push({ id: 'multi-canonical', severity: 'high', category: 'Technical', issue: `Multiple canonicals found (${technical.canonical.count})`, issueGe: `Multiple canonicals found (${technical.canonical.count})`, location: '<head>', fix: 'Keep only one canonical tag', fixGe: 'Keep only one canonical tag', details: `${SEVERITY_PHRASES.high} Multiple canonical tags confuse Google. There should be only one canonical per page.` });
+  else if (technical.canonical.isCrossDomain) issues.push({ id: 'cross-domain-canonical', severity: 'high', category: 'Technical', issue: 'Cross-domain canonical detected', issueGe: 'Cross-domain canonical detected', location: `<link rel="canonical" href="${technical.canonical.href}">`, fix: 'Verify this is intentional', fixGe: 'Verify this is intentional', details: `${SEVERITY_PHRASES.high} Canonical points to another domain: ${technical.canonical.href}. Google will usually index the other URL instead of this one.` });
 
   // Viewport
   if (!technical.viewport.content) issues.push({ id: 'no-viewport', severity: 'critical', category: 'Mobile', issue: 'Missing viewport meta tag', issueGe: 'Missing viewport meta tag', location: '<head>', fix: 'Add <meta name="viewport" content="width=device-width, initial-scale=1">', fixGe: 'Add <meta name="viewport" content="width=device-width, initial-scale=1">', details: `${SEVERITY_PHRASES.critical} Viewport is required for mobile devices. Without it, the page will display incorrectly on mobile and Google's Mobile-First indexing will be affected.` });
   else if (!technical.viewport.isMobileOptimized) issues.push({ id: 'viewport-not-mobile', severity: 'high', category: 'Mobile', issue: 'Viewport not mobile-optimized', issueGe: 'Viewport not mobile-optimized', location: `<meta name="viewport" content="${technical.viewport.content}">`, fix: 'Use width=device-width, initial-scale=1', fixGe: 'Use width=device-width, initial-scale=1', details: `${SEVERITY_PHRASES.high} Current viewport: "${technical.viewport.content}". Must contain width=device-width.` });
 
   // Language & Charset
-  if (!technical.language) issues.push({ id: 'no-lang', severity: 'high', category: 'Accessibility', issue: 'Missing lang attribute on <html>', issueGe: 'Missing lang attribute on <html>', location: '<html>', fix: 'Add lang="en" or appropriate language code', fixGe: 'Add lang="en" or appropriate language code', details: `${SEVERITY_PHRASES.high} lang attribute helps browsers and screen readers determine language. Also important for international SEO.` });
+  if (!technical.language) issues.push({ id: 'no-lang', severity: 'medium', category: 'Accessibility', issue: 'Missing lang attribute on <html>', issueGe: 'Missing lang attribute on <html>', location: '<html>', fix: 'Add lang="en" or appropriate language code', fixGe: 'Add lang="en" or appropriate language code', details: `${SEVERITY_PHRASES.medium} lang attribute helps browsers and screen readers determine language. Also important for international SEO.` });
   if (!technical.charset) issues.push({ id: 'no-charset', severity: 'medium', category: 'Technical', issue: 'Missing charset declaration', issueGe: 'Missing charset declaration', location: '<head>', fix: 'Add <meta charset="UTF-8">', fixGe: 'Add <meta charset="UTF-8">', details: `${SEVERITY_PHRASES.medium} Charset defines character encoding. UTF-8 is required for international characters.` });
 
-  // Content language vs declared lang attribute mismatch - FIX: Handle regional variants like es-ES, en-US, etc.
-  if (technical.language && content.detectedLanguage) {
-    const declaredLang = technical.language.toLowerCase().split('-')[0]; // e.g., "es-ES" -> "es", "en-US" -> "en"
-    // Map detected language to acceptable lang codes - FIXED: es matches es-ES, es-MX, etc.
-    const langMap: Record<string, string[]> = {
-      'ka': ['ka'], 'ru': ['ru'], 'de': ['de'], 'en': ['en'], 'es': ['es'], 'fr': ['fr'], 'it': ['it'], 'pt': ['pt'], 'nl': ['nl'], 'pl': ['pl'], 'ja': ['ja'], 'zh': ['zh'], 'ko': ['ko'], 'ar': ['ar'], 'tr': ['tr']
-    };
-    const expectedLangs = langMap[content.detectedLanguage] || [content.detectedLanguage];
-    // FIX: Only flag if base language doesn't match (es-ES matches es content, en-US matches en content)
-    if (!expectedLangs.includes(declaredLang)) {
-      const langNames: Record<string, string> = { 'ka': 'Georgian', 'ru': 'Russian', 'de': 'German', 'en': 'English', 'es': 'Spanish', 'fr': 'French', 'it': 'Italian', 'pt': 'Portuguese', 'nl': 'Dutch', 'pl': 'Polish', 'ja': 'Japanese', 'zh': 'Chinese', 'ko': 'Korean', 'ar': 'Arabic', 'tr': 'Turkish' };
-      issues.push({
-        id: 'lang-content-mismatch',
-        severity: 'high',
-        category: 'International',
-        issue: `Content language mismatch: declared "${technical.language}" but content is ${langNames[content.detectedLanguage] || content.detectedLanguage}`,
-        issueGe: `Content language mismatch: declared "${technical.language}" but content is ${langNames[content.detectedLanguage] || content.detectedLanguage}`,
-        location: `<html lang="${technical.language}">`,
-        fix: `Change lang="${technical.language}" to lang="${content.detectedLanguage}"`,
-        fixGe: `Change lang="${technical.language}" to lang="${content.detectedLanguage}"`,
-        details: `${SEVERITY_PHRASES.high} Page content is in ${langNames[content.detectedLanguage] || content.detectedLanguage}, but HTML lang attribute indicates "${technical.language}". This confuses search engines and screen readers.`
-      });
-    }
+  // Content language vs declared lang: only when detection is confident and clearly different.
+  const languageGuess: LanguageGuess = content.languageGuess;
+  if (technical.language && contradictsDeclared(technical.language, languageGuess)) {
+    const detected = languageGuess.lang as string;
+    issues.push({
+      id: 'lang-content-mismatch',
+      severity: 'high',
+      category: 'International',
+      issue: `Content language mismatch: declared "${technical.language}" but content looks ${langName(detected)}`,
+      issueGe: `Content language mismatch: declared "${technical.language}" but content looks ${langName(detected)}`,
+      location: `<html lang="${technical.language}">`,
+      fix: `Change lang="${technical.language}" to lang="${detected}" (or translate the content)`,
+      fixGe: `Change lang="${technical.language}" to lang="${detected}" (or translate the content)`,
+      details: `${SEVERITY_PHRASES.high} The page text reads as ${langName(detected)}, but the HTML lang attribute says "${technical.language}". Screen readers then use the wrong pronunciation and search engines get a wrong language signal.`
+    });
   }
 
-  // Title vs Content language mismatch (German title but English content, etc.)
-  if (content.titleContentLangMismatch && content.titleLanguage && content.detectedLanguage) {
-    const langNames: Record<string, string> = { 'ka': 'Georgian', 'ru': 'Russian', 'de': 'German', 'en': 'English', 'es': 'Spanish', 'fr': 'French', 'it': 'Italian', 'pt': 'Portuguese' };
+  // Title written in a different script from the content (e.g. Latin title on a Cyrillic page).
+  if (content.titleContentLangMismatch) {
     issues.push({
       id: 'title-content-lang-mismatch',
-      severity: 'high',
+      severity: 'medium',
       category: 'Content',
-      issue: `Title language (${langNames[content.titleLanguage] || content.titleLanguage}) differs from content language (${langNames[content.detectedLanguage] || content.detectedLanguage})`,
-      issueGe: `Title language (${langNames[content.titleLanguage] || content.titleLanguage}) differs from content language (${langNames[content.detectedLanguage] || content.detectedLanguage})`,
+      issue: 'Title is written in a different script than the page content',
+      issueGe: 'Title is written in a different script than the page content',
       location: `<title>${technical.title.value}</title>`,
-      fix: 'Use same language for title and content',
-      fixGe: 'Use same language for title and content',
-      details: `${SEVERITY_PHRASES.high} Title is in ${langNames[content.titleLanguage] || content.titleLanguage}, but page content is in ${langNames[content.detectedLanguage] || content.detectedLanguage}. This confuses users and search engines.`
+      fix: 'Write the title in the language of the page',
+      fixGe: 'Write the title in the language of the page',
+      details: `${SEVERITY_PHRASES.medium} The visible title "${(content.headings.h1[0] || technical.title.value).substring(0, 80)}" uses a different writing system than the body text. Searchers in the page's language may not recognise it as relevant.`
+    });
+  }
+
+  // robots.txt
+  if (technical.robotsTxt?.blocksPage) {
+    issues.push({
+      id: 'robots-blocks-page',
+      severity: 'critical',
+      category: 'Technical',
+      issue: technical.robotsTxt.blocksAll ? 'robots.txt blocks Googlebot from the whole site' : 'robots.txt blocks Googlebot from this page',
+      issueGe: technical.robotsTxt.blocksAll ? 'robots.txt blocks Googlebot from the whole site' : 'robots.txt blocks Googlebot from this page',
+      location: '/robots.txt',
+      fix: 'Remove or narrow the Disallow rule that matches this URL',
+      fixGe: 'Remove or narrow the Disallow rule that matches this URL',
+      details: `${SEVERITY_PHRASES.critical} Google cannot crawl a disallowed URL, so it cannot read the content. The URL may still show up in results without a description.`
     });
   }
 
   // Robots
-  if (technical.robots.hasNoindex) issues.push({ id: 'noindex', severity: 'critical', category: 'Technical', issue: 'Page blocked from indexing (noindex)', issueGe: 'Page blocked from indexing (noindex)', location: `<meta name="robots" content="${technical.robots.meta}">`, fix: 'Remove noindex if page should be indexed', fixGe: 'Remove noindex if page should be indexed', details: `${SEVERITY_PHRASES.critical} noindex meta tag blocks page indexing in Google. Page will not appear in search results!` });
+  if (technical.robots.hasNoindex) issues.push({ id: 'noindex', severity: 'critical', category: 'Technical', issue: 'Page blocked from indexing (noindex)', issueGe: 'Page blocked from indexing (noindex)', location: technical.robots.meta && /noindex|none/.test(technical.robots.meta) ? `<meta name="robots" content="${technical.robots.meta}">` : technical.robots.xRobotsTag ? `X-Robots-Tag: ${technical.robots.xRobotsTag}` : '<meta name="googlebot">', fix: 'Remove noindex if page should be indexed', fixGe: 'Remove noindex if page should be indexed', details: `${SEVERITY_PHRASES.critical} noindex meta tag blocks page indexing in Google. Page will not appear in search results!` });
 
   // llms.txt - NOTE: This check is now done in the API route after actual fetch
   // The issue is added there to avoid false positives when llms.txt exists but wasn't fetched yet
@@ -2115,48 +1707,49 @@ function collectIssues(data: any): AuditIssue[] {
   // Headings
   if (content.headings.h1.length === 0) issues.push({ id: 'no-h1', severity: 'high', category: 'Content', issue: 'No H1 heading found', issueGe: 'No H1 heading found', location: '<body>', fix: 'Add one H1 heading describing page content', fixGe: 'Add one H1 heading describing page content', details: `${SEVERITY_PHRASES.high} H1 is the main heading of the page. Every page should have exactly one H1 that describes the page content.` });
   else if (content.headings.h1.length > 1) issues.push({ id: 'multi-h1', severity: 'low', category: 'Content', issue: `Multiple H1 headings (${content.headings.h1.length})`, issueGe: `Multiple H1 headings (${content.headings.h1.length})`, location: content.headings.h1.slice(0, 2).map((h: string) => `<h1>${h.substring(0, 50)}</h1>`).join(' '), fix: 'Use only one H1, use H2-H6 for subheadings', fixGe: 'Use only one H1, use H2-H6 for subheadings', details: `${SEVERITY_PHRASES.low} Found H1s: ${content.headings.h1.slice(0, 3).map((h: string) => `"${h.substring(0, 40)}"`).join(', ')}. One H1 is recommended.` });
-  if (content.titleH1Duplicate) issues.push({ id: 'title-h1-same', severity: 'low', category: 'Content', issue: 'Title and H1 are identical', issueGe: 'Title and H1 are identical', location: `<title>${technical.title.value}</title> and <h1>${content.headings.h1[0]?.substring(0, 50)}</h1>`, fix: 'Make H1 slightly different from title', fixGe: 'Make H1 slightly different from title', details: `${SEVERITY_PHRASES.low} Title and H1 are the same: "${technical.title.value}". Different text provides more keyword opportunities.` });
   if (accessibility.skippedHeadings.length > 0) issues.push({ id: 'skipped-headings', severity: 'medium', category: 'Accessibility', issue: `Heading levels skipped: ${accessibility.skippedHeadings.join(', ')}`, issueGe: `Heading levels skipped: ${accessibility.skippedHeadings.join(', ')}`, location: '<h1>-<h6>', fix: 'Use sequential heading levels (H1→H2→H3)', fixGe: 'Use sequential heading levels (H1→H2→H3)', details: `${SEVERITY_PHRASES.medium} Skipped levels: ${accessibility.skippedHeadings.join(', ')}. Headings should be sequential (H1→H2→H3) for screen readers.` });
 
   // Content & Readability
-  if (content.wordCount < 300) issues.push({ id: 'thin-content', severity: 'high', category: 'Content', issue: `Thin content (${content.wordCount} words)`, issueGe: `Thin content (${content.wordCount} words)`, location: '<body>', fix: 'Add more valuable content (300+ words recommended)', fixGe: 'Add more valuable content (300+ words recommended)', details: `${SEVERITY_PHRASES.high} Page has only ${content.wordCount} words. Google prefers comprehensive, detailed content.` });
-  if (content.readability.fleschScore > 0 && content.readability.fleschScore < 30) issues.push({ id: 'hard-to-read', severity: 'medium', category: 'Content', issue: `Hard to read (Flesch: ${content.readability.fleschScore})`, issueGe: `Hard to read (Flesch: ${content.readability.fleschScore})`, location: '<body>', fix: 'Use shorter sentences and simpler words', fixGe: 'Use shorter sentences and simpler words', details: `${SEVERITY_PHRASES.medium} Flesch score: ${content.readability.fleschScore}/100 (${content.readability.fleschGrade}). Average sentence length: ${content.readability.avgSentenceLength} words. Simplify the text.` });
-  if (content.aiScore > 50) issues.push({ id: 'ai-content', severity: 'medium', category: 'Content', issue: `Possible AI-generated content (Score: ${content.aiScore})`, issueGe: `Possible AI-generated content (Score: ${content.aiScore})`, location: '<body>', fix: 'Humanize content, add personal insights and unique perspectives', fixGe: 'Humanize content, add personal insights and unique perspectives', details: `${SEVERITY_PHRASES.medium} Found AI patterns: ${content.aiPhrases.slice(0, 5).join(', ')}. Google may reduce rankings for AI-generated content without human value-add.` });
+  if (content.wordCount < 300 && !platform.isCSR) issues.push({ id: 'thin-content', severity: 'medium', category: 'Content', issue: `Thin content (${content.wordCount} words)`, issueGe: `Thin content (${content.wordCount} words)`, location: '<body>', fix: 'Add more valuable content (300+ words recommended)', fixGe: 'Add more valuable content (300+ words recommended)', details: `${SEVERITY_PHRASES.medium} Page has only ${content.wordCount} words. Pages with little text often rank poorly unless the topic really needs few words (contact pages, tools).` });
+  if (content.readability.fleschScore > 0 && content.readability.fleschScore < 30) issues.push({ id: 'hard-to-read', severity: 'low', category: 'Content', issue: `Hard to read (Flesch: ${content.readability.fleschScore})`, issueGe: `Hard to read (Flesch: ${content.readability.fleschScore})`, location: '<body>', fix: 'Use shorter sentences and simpler words', fixGe: 'Use shorter sentences and simpler words', details: `${SEVERITY_PHRASES.low} Flesch score: ${content.readability.fleschScore}/100 (${content.readability.fleschGrade}). Average sentence length: ${content.readability.avgSentenceLength} words. Simplify the text.` });
+  // AI phrase density is shown in its own section as information, not as an issue:
+  // the phrases are ordinary English and say nothing reliable about who wrote the text.
 
   // Hreflang
   if (international.hreflangs.length > 0) {
-    if (!international.hasXDefault) issues.push({ id: 'no-x-default', severity: 'medium', category: 'International', issue: 'Missing hreflang x-default', issueGe: 'Missing hreflang x-default', location: '<head>', fix: 'Add <link rel="alternate" hreflang="x-default" href="...">', fixGe: 'Add <link rel="alternate" hreflang="x-default" href="...">', details: `${SEVERITY_PHRASES.medium} x-default indicates the default page for users whose language is not in the list.` });
+    if (!international.hasXDefault) issues.push({ id: 'no-x-default', severity: 'low', category: 'International', issue: 'Missing hreflang x-default', issueGe: 'Missing hreflang x-default', location: '<head>', fix: 'Add <link rel="alternate" hreflang="x-default" href="...">', fixGe: 'Add <link rel="alternate" hreflang="x-default" href="...">', details: `${SEVERITY_PHRASES.low} x-default indicates the default page for users whose language is not in the list.` });
     if (!international.hasSelfReference) issues.push({ id: 'no-self-hreflang', severity: 'high', category: 'International', issue: 'Missing self-referencing hreflang', issueGe: 'Missing self-referencing hreflang', location: '<head>', fix: 'Add hreflang pointing to current page', fixGe: 'Add hreflang pointing to current page', details: `${SEVERITY_PHRASES.high} All hreflang sets must include a self-referencing link to the current page.` });
     if (!international.canonicalInHreflang) issues.push({ id: 'canonical-not-in-hreflang', severity: 'high', category: 'International', issue: 'Canonical URL missing from hreflang set', issueGe: 'Canonical URL missing from hreflang set', location: '<head>', fix: 'Add canonical URL to hreflang set', fixGe: 'Add canonical URL to hreflang set', details: `${SEVERITY_PHRASES.high} Canonical URL must be in the hreflang set.` });
     if (!international.langMatchesHreflang) issues.push({ id: 'lang-mismatch', severity: 'medium', category: 'International', issue: 'HTML lang not matching hreflang', issueGe: 'HTML lang not matching hreflang', location: `<html lang="${technical.language}">`, fix: 'Ensure lang attribute matches a hreflang', fixGe: 'Ensure lang attribute matches a hreflang', details: `${SEVERITY_PHRASES.medium} HTML lang="${technical.language}" doesn't match any hreflang value.` });
 
-    // NEW: Content language vs hreflang mismatch - critical for user experience and SEO
-    if (!international.contentMatchesHreflang && international.selfHreflangLang && content.detectedLanguage) {
-      const langNames: Record<string, string> = { 'ka': 'Georgian', 'ru': 'Russian', 'de': 'German', 'en': 'English', 'es': 'Spanish', 'fr': 'French', 'it': 'Italian', 'pt': 'Portuguese' };
+    // Content contradicts the page's own hreflang. Skipped when lang-content-mismatch already says the same.
+    const alreadyReported = issues.some((x) => x.id === 'lang-content-mismatch') && sameBase(technical.language, international.selfHreflangLang);
+    if (!international.contentMatchesHreflang && international.selfHreflangLang && !alreadyReported) {
+      const detected = languageGuess.lang as string;
       issues.push({
         id: 'content-hreflang-mismatch',
-        severity: 'critical',
+        severity: 'high',
         category: 'International',
-        issue: `Content language mismatch: hreflang="${international.selfHreflangLang}" but actual content is ${langNames[content.detectedLanguage] || content.detectedLanguage}`,
-        issueGe: `Content language mismatch: hreflang="${international.selfHreflangLang}" but actual content is ${langNames[content.detectedLanguage] || content.detectedLanguage}`,
+        issue: `hreflang="${international.selfHreflangLang}" but the content looks ${langName(detected)}`,
+        issueGe: `hreflang="${international.selfHreflangLang}" but the content looks ${langName(detected)}`,
         location: `<link rel="alternate" hreflang="${international.selfHreflangLang}">`,
-        fix: `Change hreflang to "${content.detectedLanguage}" or translate content to ${langNames[international.selfHreflangLang] || international.selfHreflangLang}`,
-        fixGe: `Change hreflang to "${content.detectedLanguage}" or translate content to ${langNames[international.selfHreflangLang] || international.selfHreflangLang}`,
-        details: `${SEVERITY_PHRASES.critical} The hreflang attribute tells Google this page is in ${langNames[international.selfHreflangLang] || international.selfHreflangLang}, but the actual content is detected as ${langNames[content.detectedLanguage] || content.detectedLanguage}. This severely confuses search engines and harms international SEO. Users searching in ${langNames[international.selfHreflangLang] || international.selfHreflangLang} will find a page in a different language.`
+        fix: `Change hreflang to "${detected}" or translate the content to ${langName(international.selfHreflangLang)}`,
+        fixGe: `Change hreflang to "${detected}" or translate the content to ${langName(international.selfHreflangLang)}`,
+        details: `${SEVERITY_PHRASES.high} The hreflang set tells Google this URL is the ${langName(international.selfHreflangLang)} version, but its text reads as ${langName(detected)}. Users searching in ${langName(international.selfHreflangLang)} would land on the wrong language.`
       });
     }
 
     // Duplicate hreflang languages
     if (international.duplicateHreflangs && international.duplicateHreflangs.length > 0) {
-      issues.push({ id: 'duplicate-hreflangs', severity: 'high', category: 'International', issue: `Duplicate hreflang languages: ${international.duplicateHreflangs.join(', ')}`, issueGe: `Duplicate hreflang languages: ${international.duplicateHreflangs.join(', ')}`, location: '<head>', fix: 'Remove duplicate hreflang entries - each language should appear only once', fixGe: 'Remove duplicate hreflang entries - each language should appear only once', details: `${SEVERITY_PHRASES.high} Same language hreflang is specified multiple times. This confuses Google.` });
+      issues.push({ id: 'duplicate-hreflangs', severity: 'high', category: 'International', issue: `Conflicting hreflang: ${international.duplicateHreflangs.join(', ')}`, issueGe: `Conflicting hreflang: ${international.duplicateHreflangs.join(', ')}`, location: '<head>', fix: 'Give each hreflang code exactly one URL', fixGe: 'Give each hreflang code exactly one URL', details: `${SEVERITY_PHRASES.high} The same hreflang code points to different URLs, so Google cannot tell which one to show. (Using both "de" and "de-AT" is fine; that is not flagged.)` });
     }
 
     // Hreflangs pointing to non-canonical URLs
     if (international.nonCanonicalHreflangs && international.nonCanonicalHreflangs.length > 0) {
-      issues.push({ id: 'hreflang-non-canonical', severity: 'high', category: 'International', issue: `Hreflang URLs may not be canonical`, issueGe: `Hreflang URLs may not be canonical`, location: '<head>', fix: 'Hreflang URLs should be clean canonical URLs without query params or fragments', fixGe: 'Hreflang URLs should be clean canonical URLs without query params or fragments', details: `${SEVERITY_PHRASES.high} Issues: ${international.nonCanonicalHreflangs.slice(0, 5).join('; ')}` });
+      issues.push({ id: 'hreflang-non-canonical', severity: 'low', category: 'International', issue: `Hreflang URLs may not be canonical`, issueGe: `Hreflang URLs may not be canonical`, location: '<head>', fix: 'Hreflang URLs should be clean canonical URLs without query params or fragments', fixGe: 'Hreflang URLs should be clean canonical URLs without query params or fragments', details: `${SEVERITY_PHRASES.low} Issues: ${international.nonCanonicalHreflangs.slice(0, 5).join('; ')}` });
     }
 
-    international.issues.forEach((issue: string, i: number) => issues.push({ id: `hreflang-${i}`, severity: 'high', category: 'International', issue, issueGe: issue, location: '<head>', fix: 'Fix hreflang configuration', fixGe: 'Fix hreflang configuration', details: `${SEVERITY_PHRASES.high} ${issue}` }));
+    international.issues.forEach((issue: string, i: number) => issues.push({ id: `hreflang-${i}`, severity: 'medium', category: 'International', issue, issueGe: issue, location: '<head>', fix: 'Fix hreflang configuration', fixGe: 'Fix hreflang configuration', details: `${SEVERITY_PHRASES.medium} ${issue}` }));
   }
 
   // Images - Show full HTML tags
@@ -2188,13 +1781,13 @@ function collectIssues(data: any): AuditIssue[] {
     const genericExamples = links.genericAnchorsList?.slice(0, 3).map((l: any) => `<a href="${l.href?.substring(0, 40)}">${l.text}</a>`).join(' ') || '<a>click here</a>';
     issues.push({ id: 'generic-anchors', severity: 'medium', category: 'Links', issue: `${links.genericAnchors} link(s) with generic anchor text`, issueGe: `${links.genericAnchors} link(s) with generic anchor text`, location: genericExamples, fix: 'Use descriptive anchor text', fixGe: 'Use descriptive anchor text', details: `${SEVERITY_PHRASES.medium} Generic anchors like "click here", "more" don't give Google context about the linked page.` });
   }
-  if (links.unsafeExternalCount > 0) issues.push({ id: 'unsafe-external', severity: 'medium', category: 'Security', issue: `${links.unsafeExternalCount} external link(s) missing rel="noopener"`, issueGe: `${links.unsafeExternalCount} external link(s) missing rel="noopener"`, location: '<a target="_blank" href="...">', fix: 'Add rel="noopener noreferrer" to external links', fixGe: 'Add rel="noopener noreferrer" to external links', details: `${SEVERITY_PHRASES.medium} target="_blank" links need rel="noopener" for security (Tabnabbing attack prevention).` });
+  // target="_blank" without rel="noopener" is not flagged: browsers imply noopener since 2021.
 
   // Schema
   if (schema.count === 0) issues.push({ id: 'no-schema', severity: 'medium', category: 'SEO', issue: 'No structured data (Schema.org) found', issueGe: 'No structured data (Schema.org) found', location: '<script type="application/ld+json">', fix: 'Add Schema.org markup (Organization, WebPage, etc.)', fixGe: 'Add Schema.org markup (Organization, WebPage, etc.)', details: `${SEVERITY_PHRASES.medium} Schema.org markup helps Google understand page content and can enable Rich Snippets in search.` });
-  if (schema.invalid > 0) issues.push({ id: 'invalid-schema', severity: 'critical', category: 'Schema', issue: `${schema.invalid} schema block(s) with invalid JSON`, issueGe: `${schema.invalid} schema block(s) with invalid JSON`, location: '<script type="application/ld+json">', fix: 'Fix JSON syntax errors', fixGe: 'Fix JSON syntax errors', details: `${SEVERITY_PHRASES.critical} Invalid JSON syntax. Google cannot read schema data. Validate with JSON validator.` });
-  if (schema.missingContext > 0) issues.push({ id: 'schema-no-context', severity: 'high', category: 'Schema', issue: `${schema.missingContext} schema block(s) missing @context`, issueGe: `${schema.missingContext} schema block(s) missing @context`, location: '<script type="application/ld+json">', fix: 'Add "@context": "https://schema.org"', fixGe: 'Add "@context": "https://schema.org"', details: `${SEVERITY_PHRASES.high} @context is required for Schema.org to work properly.` });
-  schema.details.forEach((s: SchemaItem) => { if (s.issues.length > 0 && s.type !== 'Invalid JSON') issues.push({ id: `schema-${s.index}`, severity: 'high', category: 'Schema', issue: `${s.type}: ${s.issues.join(', ')}`, issueGe: `${s.type}: ${s.issues.join(', ')}`, location: `Schema #${s.index}`, fix: 'Add required fields', fixGe: 'Add required fields', details: `${SEVERITY_PHRASES.high} ${s.type} schema is missing: ${s.issues.join(', ')}` }); });
+  if (schema.invalid > 0) issues.push({ id: 'invalid-schema', severity: 'high', category: 'Schema', issue: `${schema.invalid} schema block(s) with invalid JSON`, issueGe: `${schema.invalid} schema block(s) with invalid JSON`, location: '<script type="application/ld+json">', fix: 'Fix JSON syntax errors', fixGe: 'Fix JSON syntax errors', details: `${SEVERITY_PHRASES.high} Invalid JSON syntax. Google cannot read schema data. Validate with JSON validator.` });
+  if (schema.missingContext > 0) issues.push({ id: 'schema-no-context', severity: 'medium', category: 'Schema', issue: `${schema.missingContext} schema block(s) missing @context`, issueGe: `${schema.missingContext} schema block(s) missing @context`, location: '<script type="application/ld+json">', fix: 'Add "@context": "https://schema.org"', fixGe: 'Add "@context": "https://schema.org"', details: `${SEVERITY_PHRASES.medium} @context is required for Schema.org to work properly.` });
+  schema.details.forEach((s: SchemaItem) => { if (s.issues.length > 0 && s.type !== 'Invalid JSON') issues.push({ id: `schema-${s.index}`, severity: 'medium', category: 'Schema', issue: `${s.type}: ${s.issues.join(', ')}`, issueGe: `${s.type}: ${s.issues.join(', ')}`, location: `Schema #${s.index}`, fix: 'Add required fields', fixGe: 'Add required fields', details: `${SEVERITY_PHRASES.medium} ${s.type} schema is missing: ${s.issues.join(', ')}` }); });
 
   // Social
   if (!social.isComplete) { const missing = [!social.og.title && 'og:title', !social.og.description && 'og:description', !social.og.image && 'og:image', !social.og.url && 'og:url'].filter(Boolean); issues.push({ id: 'incomplete-og', severity: 'medium', category: 'Social', issue: `Missing Open Graph tags: ${missing.join(', ')}`, issueGe: `Missing Open Graph tags: ${missing.join(', ')}`, location: '<meta property="og:*">', fix: 'Add all required OG tags', fixGe: 'Add all required OG tags', details: `${SEVERITY_PHRASES.medium} Missing: ${missing.join(', ')}. Open Graph tags control how the page appears when shared on Facebook and other social networks.` }); }
@@ -2204,12 +1797,12 @@ function collectIssues(data: any): AuditIssue[] {
   if (accessibility.buttonsWithoutLabel > 0) issues.push({ id: 'btn-no-label', severity: 'medium', category: 'Accessibility', issue: `${accessibility.buttonsWithoutLabel} button(s) without accessible label`, issueGe: `${accessibility.buttonsWithoutLabel} button(s) without accessible label`, location: '<button></button>', fix: 'Add text content or aria-label', fixGe: 'Add text content or aria-label', details: `${SEVERITY_PHRASES.medium} Buttons need accessible text for screen readers.` });
   if (accessibility.inputsWithoutLabel > 0) issues.push({ id: 'input-no-label', severity: 'medium', category: 'Accessibility', issue: `${accessibility.inputsWithoutLabel} input(s) without label`, issueGe: `${accessibility.inputsWithoutLabel} input(s) without label`, location: '<input>', fix: 'Add <label> element or aria-label', fixGe: 'Add <label> element or aria-label', details: `${SEVERITY_PHRASES.medium} Form fields need <label> for accessibility.` });
   if (accessibility.linksWithoutText > 0) issues.push({ id: 'link-no-text', severity: 'medium', category: 'Accessibility', issue: `${accessibility.linksWithoutText} link(s) without text content`, issueGe: `${accessibility.linksWithoutText} link(s) without text content`, location: '<a href="..."></a>', fix: 'Add link text or aria-label', fixGe: 'Add link text or aria-label', details: `${SEVERITY_PHRASES.medium} Links need text content so screen readers can read them.` });
-  if (accessibility.aria.missingLandmarks.length > 0) issues.push({ id: 'missing-landmarks', severity: 'medium', category: 'Accessibility', issue: `Missing ARIA landmarks: ${accessibility.aria.missingLandmarks.join(', ')}`, issueGe: `Missing ARIA landmarks: ${accessibility.aria.missingLandmarks.join(', ')}`, location: '<main>, <nav>', fix: 'Add semantic landmark elements', fixGe: 'Add semantic landmark elements', details: `${SEVERITY_PHRASES.medium} Missing: ${accessibility.aria.missingLandmarks.join(', ')}. ARIA landmarks (<main>, <nav>, <header>) help screen readers with navigation.` });
+  if (accessibility.aria.missingLandmarks.length > 0) issues.push({ id: 'missing-landmarks', severity: 'low', category: 'Accessibility', issue: `Missing ARIA landmarks: ${accessibility.aria.missingLandmarks.join(', ')}`, issueGe: `Missing ARIA landmarks: ${accessibility.aria.missingLandmarks.join(', ')}`, location: '<main>, <nav>', fix: 'Add semantic landmark elements', fixGe: 'Add semantic landmark elements', details: `${SEVERITY_PHRASES.low} Missing: ${accessibility.aria.missingLandmarks.join(', ')}. ARIA landmarks (<main>, <nav>, <header>) help screen readers with navigation.` });
 
   // DOM
   if (dom.maxDepth > 32) issues.push({ id: 'deep-dom', severity: 'medium', category: 'Performance', issue: `DOM nesting too deep (${dom.maxDepth} levels)`, issueGe: `DOM nesting too deep (${dom.maxDepth} levels)`, location: 'DOM Structure', fix: 'Flatten nested HTML structure', fixGe: 'Flatten nested HTML structure', details: `${SEVERITY_PHRASES.medium} Deep DOM structure slows rendering. Recommended max: 32 levels.` });
   if (dom.totalElements > 1500) issues.push({ id: 'large-dom', severity: 'medium', category: 'Performance', issue: `Large DOM size (${dom.totalElements} elements)`, issueGe: `Large DOM size (${dom.totalElements} elements)`, location: 'DOM Structure', fix: 'Reduce DOM elements, use virtualization', fixGe: 'Reduce DOM elements, use virtualization', details: `${SEVERITY_PHRASES.medium} Large DOM slows JavaScript execution and rendering. Recommended: <1500 elements.` });
-  if (dom.duplicateIds.length > 0) issues.push({ id: 'duplicate-ids', severity: 'high', category: 'Accessibility', issue: `Duplicate element IDs found: ${dom.duplicateIds.slice(0, 3).join(', ')}`, issueGe: `Duplicate element IDs found: ${dom.duplicateIds.slice(0, 3).join(', ')}`, location: dom.duplicateIds.slice(0, 2).map((dupId: string) => `id="${dupId}"`).join(', '), fix: 'Make all IDs unique', fixGe: 'Make all IDs unique', details: `${SEVERITY_PHRASES.high} Duplicate IDs: ${dom.duplicateIds.slice(0, 5).join(', ')}. IDs must be unique in HTML.` });
+  if (dom.duplicateIds.length > 0) issues.push({ id: 'duplicate-ids', severity: 'low', category: 'Accessibility', issue: `Duplicate element IDs found: ${dom.duplicateIds.slice(0, 3).join(', ')}`, issueGe: `Duplicate element IDs found: ${dom.duplicateIds.slice(0, 3).join(', ')}`, location: dom.duplicateIds.slice(0, 2).map((dupId: string) => `id="${dupId}"`).join(', '), fix: 'Make all IDs unique', fixGe: 'Make all IDs unique', details: `${SEVERITY_PHRASES.low} Duplicate IDs: ${dom.duplicateIds.slice(0, 5).join(', ')}. IDs must be unique in HTML.` });
   if (dom.deprecatedElements.length > 0) issues.push({ id: 'deprecated', severity: 'low', category: 'Technical', issue: `Deprecated HTML elements found: ${dom.deprecatedElements.join(', ')}`, issueGe: `Deprecated HTML elements found: ${dom.deprecatedElements.join(', ')}`, location: dom.deprecatedElements.slice(0, 3).map((el: string) => `<${el}>`).join(', '), fix: 'Replace with modern semantic tags', fixGe: 'Replace with modern semantic tags', details: `${SEVERITY_PHRASES.low} Found deprecated elements: ${dom.deprecatedElements.join(', ')}. Use CSS and modern HTML instead.` });
 
   // Performance
@@ -2217,19 +1810,16 @@ function collectIssues(data: any): AuditIssue[] {
   if (performance.preloadsWithoutAs > 0) issues.push({ id: 'preload-no-as', severity: 'medium', category: 'Performance', issue: `${performance.preloadsWithoutAs} preload link(s) missing "as" attribute`, issueGe: `${performance.preloadsWithoutAs} preload link(s) missing "as" attribute`, location: '<link rel="preload" href="...">', fix: 'Add as="script|style|font|image"', fixGe: 'Add as="script|style|font|image"', details: `${SEVERITY_PHRASES.medium} preload needs "as" attribute for correct prioritization.` });
 
   // Security
-  if (security.mixedContentCount > 0) issues.push({ id: 'mixed-content', severity: 'critical', category: 'Security', issue: `${security.mixedContentCount} HTTP resource(s) on HTTPS page`, issueGe: `${security.mixedContentCount} HTTP resource(s) on HTTPS page`, location: security.mixedContentUrls.slice(0, 2).map((url: string) => `src="${url}"`).join(', '), fix: 'Change all resources to HTTPS', fixGe: 'Change all resources to HTTPS', details: `${SEVERITY_PHRASES.critical} Mixed content blocks resources and shows security warning. Problematic URLs: ${security.mixedContentUrls.slice(0, 3).join(', ')}` });
+  if (security.mixedContentCount > 0) issues.push({ id: 'mixed-content', severity: 'high', category: 'Security', issue: `${security.mixedContentCount} HTTP resource(s) on HTTPS page`, issueGe: `${security.mixedContentCount} HTTP resource(s) on HTTPS page`, location: security.mixedContentUrls.slice(0, 2).map((url: string) => `src="${url}"`).join(', '), fix: 'Change all resources to HTTPS', fixGe: 'Change all resources to HTTPS', details: `${SEVERITY_PHRASES.high} Browsers block or upgrade insecure resources on HTTPS pages, which can break scripts, styles or images. Problematic URLs: ${security.mixedContentUrls.slice(0, 3).join(', ')}` });
 
   // Platform
-  if (platform.isCSR) issues.push({ id: 'csr', severity: 'high', category: 'Technical', issue: 'Page appears to be Client-Side Rendered', issueGe: 'Page appears to be Client-Side Rendered', location: '<body>', fix: 'Consider Server-Side Rendering (SSR) for SEO', fixGe: 'Consider Server-Side Rendering (SSR) for SEO', details: `${SEVERITY_PHRASES.high} CSR pages are harder for Google to index. Use SSR or SSG with Next.js/Nuxt.js.` });
+  if (platform.isCSR) issues.push({ id: 'csr', severity: 'high', category: 'Technical', issue: 'Page content is rendered by JavaScript (almost no text in the HTML)', issueGe: 'Page content is rendered by JavaScript (almost no text in the HTML)', location: '<body>', fix: 'Consider Server-Side Rendering (SSR) for SEO', fixGe: 'Consider Server-Side Rendering (SSR) for SEO', details: `${SEVERITY_PHRASES.high} CSR pages are harder for Google to index. Use SSR or SSG with Next.js/Nuxt.js.` });
 
   // Favicon
   if (!technical.favicon) issues.push({ id: 'no-favicon', severity: 'low', category: 'Technical', issue: 'No favicon found', issueGe: 'No favicon found', location: '<head>', fix: 'Add <link rel="icon" href="/favicon.ico">', fixGe: 'Add <link rel="icon" href="/favicon.ico">', details: `${SEVERITY_PHRASES.low} Favicon appears in browser tab and bookmarks. Essential for professional image.` });
 
-  // Mobile Friendliness
-  if (mobile && mobile.score < 50) issues.push({ id: 'mobile-poor', severity: 'critical', category: 'Mobile', issue: `Poor mobile friendliness score (${mobile.score}/100)`, issueGe: `Poor mobile friendliness score (${mobile.score}/100)`, location: 'Page', fix: 'Fix mobile issues: viewport, tap targets, responsive design', fixGe: 'Fix mobile issues: viewport, tap targets, responsive design', details: `${SEVERITY_PHRASES.critical} Mobile traffic is 60%+. Low mobile score directly hurts rankings. Issues: ${mobile.issues.slice(0, 3).join('; ')}` });
-  else if (mobile && mobile.score < 70) issues.push({ id: 'mobile-needs-work', severity: 'high', category: 'Mobile', issue: `Mobile friendliness needs improvement (${mobile.score}/100)`, issueGe: `Mobile friendliness needs improvement (${mobile.score}/100)`, location: 'Page', fix: 'Improve responsive design and tap targets', fixGe: 'Improve responsive design and tap targets', details: `${SEVERITY_PHRASES.high} Issues: ${mobile.issues.slice(0, 3).join('; ')}` });
-
-  if (mobile && mobile.smallTapTargets > 10) issues.push({ id: 'small-tap-targets', severity: 'high', category: 'Mobile', issue: `${mobile.smallTapTargets} small tap targets detected`, issueGe: `${mobile.smallTapTargets} small tap targets detected`, location: 'Links/Buttons', fix: 'Ensure tap targets are at least 48x48px with 8px spacing', fixGe: 'Ensure tap targets are at least 48x48px with 8px spacing', details: `${SEVERITY_PHRASES.high} Users cannot tap small elements on mobile. Google recommends: minimum 48x48px.` });
+  // Mobile: each concrete problem is reported once below; no extra summary issue on top.
+  if (mobile && mobile.smallTapTargets > 0) issues.push({ id: 'small-tap-targets', severity: 'medium', category: 'Mobile', issue: `${mobile.smallTapTargets} tap target(s) smaller than 24×24px`, issueGe: `${mobile.smallTapTargets} tap target(s) smaller than 24×24px`, location: mobile.tapTargetsList.map((t: { element: string; size: string }) => `<${t.element}> ${t.size}`).join(', ') || 'Links/Buttons', fix: 'Make links and buttons at least 24×24px (44×44px is better for touch)', fixGe: 'Make links and buttons at least 24×24px (44×44px is better for touch)', details: `${SEVERITY_PHRASES.medium} Based on inline sizes only. WCAG 2.2 (2.5.8) asks for at least 24×24 CSS pixels.` });
 
   if (mobile && mobile.horizontalScrollRisk) {
     const fixedWidthExamples = mobile.fixedWidthList && mobile.fixedWidthList.length > 0
@@ -2237,8 +1827,6 @@ function collectIssues(data: any): AuditIssue[] {
       : '';
     issues.push({ id: 'horizontal-scroll', severity: 'high', category: 'Mobile', issue: 'Horizontal scrolling detected on mobile', issueGe: 'Horizontal scrolling detected on mobile', location: 'Fixed-width elements', fix: 'Use max-width: 100% and responsive units', fixGe: 'Use max-width: 100% and responsive units', details: `${SEVERITY_PHRASES.high} Fixed-width elements cause horizontal scrolling. Use % or vw units.${fixedWidthExamples}` });
   }
-
-  if (mobile && !mobile.hasMediaQueries && !mobile.hasFlexbox && !mobile.hasGrid) issues.push({ id: 'no-responsive', severity: 'high', category: 'Mobile', issue: 'No responsive design detected', issueGe: 'No responsive design detected', location: 'CSS', fix: 'Add media queries or use flexbox/grid', fixGe: 'Add media queries or use flexbox/grid', details: `${SEVERITY_PHRASES.high} Responsive design is essential for mobile devices. Use @media queries, flexbox, or CSS grid.` });
 
   if (mobile && mobile.hasUserScalable) issues.push({ id: 'no-zoom', severity: 'medium', category: 'Accessibility', issue: 'Zooming is disabled (user-scalable=no)', issueGe: 'Zooming is disabled (user-scalable=no)', location: '<meta name="viewport" content="...user-scalable=no...">', fix: 'Remove user-scalable=no from viewport', fixGe: 'Remove user-scalable=no from viewport', details: `${SEVERITY_PHRASES.medium} Disabling zoom hurts users with vision problems. WCAG requires zoom capability.` });
 
@@ -2252,7 +1840,7 @@ function collectIssues(data: any): AuditIssue[] {
       issues.push({ id: 'url-suboptimal-length', severity: 'medium', category: 'SEO', issue: `URL length suboptimal (${urlStructure.length} characters)`, issueGe: `URL length suboptimal (${urlStructure.length} characters)`, location: urlStructure.url?.substring(0, 80), fix: 'Consider shortening URL to under 75 characters', fixGe: 'Consider shortening URL to under 75 characters', details: `${SEVERITY_PHRASES.medium} Shorter URLs are easier to read and share. Aim for concise, descriptive URLs.` });
     }
     if (urlStructure.hasUppercase) {
-      issues.push({ id: 'url-uppercase', severity: 'medium', category: 'SEO', issue: 'URL contains uppercase letters', issueGe: 'URL contains uppercase letters', location: urlStructure.url?.substring(0, 80), fix: 'Use lowercase letters only in URLs', fixGe: 'Use lowercase letters only in URLs', details: `${SEVERITY_PHRASES.medium} URLs are case-sensitive. Uppercase can cause duplicate content issues. Always use lowercase.` });
+      issues.push({ id: 'url-uppercase', severity: 'low', category: 'SEO', issue: 'URL contains uppercase letters', issueGe: 'URL contains uppercase letters', location: urlStructure.url?.substring(0, 80), fix: 'Use lowercase letters only in URLs', fixGe: 'Use lowercase letters only in URLs', details: `${SEVERITY_PHRASES.low} URLs are case-sensitive, so /Page and /page are different URLs. Lowercase avoids mistyped links and duplicates. Changing existing URLs needs redirects, so only worth it for new pages.` });
     }
     if (urlStructure.hasUnderscores) {
       issues.push({ id: 'url-underscores', severity: 'low', category: 'SEO', issue: 'URL uses underscores instead of hyphens', issueGe: 'URL uses underscores instead of hyphens', location: urlStructure.url?.substring(0, 80), fix: 'Use hyphens (-) instead of underscores (_)', fixGe: 'Use hyphens (-) instead of underscores (_)', details: `${SEVERITY_PHRASES.low} Google treats hyphens as word separators but underscores as word joiners. Use hyphens for better SEO.` });
@@ -2261,7 +1849,7 @@ function collectIssues(data: any): AuditIssue[] {
       issues.push({ id: 'url-deep', severity: 'medium', category: 'SEO', issue: `URL too deep (${urlStructure.depth} levels)`, issueGe: `URL too deep (${urlStructure.depth} levels)`, location: urlStructure.url?.substring(0, 80), fix: 'Flatten site structure to max 3-4 levels', fixGe: 'Flatten site structure to max 3-4 levels', details: `${SEVERITY_PHRASES.medium} Deep URLs (more than 4 levels) indicate poor site structure and receive less link equity.` });
     }
     if (urlStructure.isDynamic) {
-      issues.push({ id: 'url-dynamic', severity: 'medium', category: 'SEO', issue: 'URL contains dynamic parameters', issueGe: 'URL contains dynamic parameters', location: urlStructure.url?.substring(0, 80), fix: 'Use clean, static URLs without session IDs or tracking params', fixGe: 'Use clean, static URLs without session IDs or tracking params', details: `${SEVERITY_PHRASES.medium} Dynamic URLs with session IDs, tracking params, or query strings are less SEO-friendly and may cause duplicate content.` });
+      issues.push({ id: 'url-dynamic', severity: 'medium', category: 'SEO', issue: 'URL contains a session ID', issueGe: 'URL contains a session ID', location: urlStructure.url?.substring(0, 80), fix: 'Keep session IDs in cookies, not in URLs', fixGe: 'Keep session IDs in cookies, not in URLs', details: `${SEVERITY_PHRASES.medium} Session IDs give every visitor a different URL for the same page, which creates endless duplicates for crawlers.` });
     }
   }
 
@@ -2334,13 +1922,21 @@ function analyzeUrlStructure(sourceUrl: string): any {
     return { url: sourceUrl, length: sourceUrl.length, isOptimal: false, hasQueryParams: false, queryParamCount: 0, isDynamic: false, hasUnderscores: false, hasUppercase: false, depth: 0, hasTrailingSlash: false, hasFileExtension: false, issues: ['Invalid URL format'] };
   }
 
-  const path = parsed.pathname;
-  const length = sourceUrl.length;
+  // Judge the URL people and search engines see: "über-uns", not "%C3%BCber-uns".
+  let path = parsed.pathname;
+  try {
+    path = decodeURIComponent(parsed.pathname);
+  } catch {
+    /* malformed escape: keep raw */
+  }
+  const displayUrl = `${parsed.protocol}//${parsed.host}${path}${parsed.search}`;
+  const length = displayUrl.length;
   const hasQueryParams = parsed.search.length > 0;
   const queryParamCount = Array.from(parsed.searchParams).length;
-  const isDynamic = /[?&](id|page|p|cat|category|tag|s|q|query|search|sid|session)=/i.test(sourceUrl);
+  // Session IDs in URLs create endless duplicates; ordinary parameters like ?page=2 are fine.
+  const isDynamic = /[?&;](sid|sessionid|session_id|phpsessid|jsessionid|aspsessionid\w*|cfid|cftoken)=/i.test(sourceUrl);
   const hasUnderscores = path.includes('_');
-  const hasUppercase = /[A-Z]/.test(path);
+  const hasUppercase = /\p{Lu}/u.test(path);
   const depth = path.split('/').filter(s => s).length;
   const hasTrailingSlash = path.endsWith('/') && path !== '/';
   const hasFileExtension = /\.(html|htm|php|asp|aspx|jsp)$/i.test(path);
@@ -2348,7 +1944,7 @@ function analyzeUrlStructure(sourceUrl: string): any {
   if (length > 100) issues.push('URL too long (>100 chars)');
   else if (length > 75) issues.push('URL length suboptimal (>75 chars)');
   if (hasQueryParams && queryParamCount > 3) issues.push('Too many query parameters');
-  if (isDynamic) issues.push('Dynamic URL with session/ID parameters');
+  if (isDynamic) issues.push('URL contains a session ID');
   if (hasUnderscores) issues.push('Use hyphens instead of underscores');
   if (hasUppercase) issues.push('URL contains uppercase letters');
   if (depth > 4) issues.push('URL too deep (>4 levels)');
@@ -2634,7 +2230,6 @@ function collectPassed(data: any): string[] {
   if (mobile && (mobile.hasFlexbox || mobile.hasGrid)) passed.push('Responsive layout (flexbox/grid) ✓');
   if (mobile && mobile.hasManifest) passed.push('Web App Manifest ✓');
   if (mobile && mobile.responsiveImagesCount > 0) passed.push(`Responsive images (${mobile.responsiveImagesCount}) ✓`);
-  if (mobile && mobile.smallTapTargets === 0) passed.push('Tap targets optimal ✓');
   if (mobile && !mobile.hasUserScalable) passed.push('Zooming enabled ✓');
 
   return passed;
@@ -2644,7 +2239,8 @@ function collectPassed(data: any): string[] {
 // CALCULATE SCORE
 // ============================================
 
-function calculateScore(issues: AuditIssue[], passed: string[]): number {
+/** One score for the whole app: the route uses this too after adding its network checks. */
+export function calculateScore(issues: AuditIssue[], passed: string[]): number {
   let score = 100;
   issues.forEach((i) => { switch (i.severity) { case 'critical': score -= 15; break; case 'high': score -= 8; break; case 'medium': score -= 4; break; case 'low': score -= 1; break; } });
   score += Math.min(10, passed.length * 0.5);

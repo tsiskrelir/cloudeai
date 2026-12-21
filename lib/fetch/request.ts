@@ -15,12 +15,15 @@ export interface RequestOptions {
   /** Maximum response body size in bytes. */
   maxBodySize?: number;
   headers?: Record<string, string>;
+  /** Also return the undecoded body bytes (e.g. for gzip files). */
+  keepRawBody?: boolean;
 }
 
 export interface RequestResult {
   status: number;
   headers: IncomingHttpHeaders;
   body?: string;
+  rawBody?: Buffer;
   finalUrl: string;
 }
 
@@ -160,6 +163,7 @@ async function requestHop(options: RequestOptions, redirectCount: number, deadli
             status,
             headers: res.headers,
             body: decodeBody(buffer, res.headers['content-type']),
+            rawBody: options.keepRawBody ? buffer : undefined,
             finalUrl: url,
           });
         });

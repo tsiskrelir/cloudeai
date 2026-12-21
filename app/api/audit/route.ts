@@ -1,25 +1,25 @@
 // app/api/audit/route.ts
 
 import { NextRequest, NextResponse } from 'next/server';
-import { runAudit } from '@/lib/audit/runAudit';
+import { runAudit, calculateScore } from '@/lib/audit/runAudit';
+import type { AuditIssue, AuditResult } from '@/lib/audit/types';
 import {
   fetchHtml,
   fetchRobotsTxt,
-  checkSitemap,
   checkLlmsTxt,
-  checkLinksForRedirects,
-  checkExternalLinks,
+  checkLinks,
   checkSSLCertificate,
-  checkSecurityHeaders,
-  checkUrlInSitemap,
+  securityHeadersFrom,
   checkImageSize,
   checkWwwRedirect,
   checkHttpsRedirect,
-  validateSitemapUrls,
   analyzeUrlSeoFriendliness,
   buildSiteTree,
-  checkSearchIndexStatus
+  type LinkCheck,
 } from '@/lib/fetch/fetchHtml';
+import { loadSitemaps, sitemapContains, validateSitemapSample, normalizeForMatch } from '@/lib/fetch/sitemap';
+import { parseRobotsTxt } from '@/lib/checks/robots';
+import { requestUrl } from '@/lib/fetch/request';
 import { assertPublicDestination } from '@/lib/security/netguard';
 import { rateLimit } from '@/lib/security/rateLimit';
 import { readJsonBody, BodyError } from '@/lib/security/body';
@@ -27,6 +27,14 @@ import { signResult } from '@/lib/security/signature';
 
 const MAX_HTML_SIZE = 10 * 1024 * 1024; // 10MB max HTML payload
 const MAX_BODY_SIZE = MAX_HTML_SIZE + 64 * 1024;
+
+type Severity = AuditIssue['severity'];
+
+const issue = (id: string, severity: Severity, category: string, text: string, location: string, fix: string, details: string): AuditIssue => ({
+  id, severity, category, issue: text, issueGe: text, location, fix, fixGe: fix, details,
+});
+
+const settled = <T,>(r: PromiseSettledResult<T>): T | null => (r.status === 'fulfilled' ? r.value : null);
 
 export async function POST(request: NextRequest) {
   try {
@@ -47,510 +55,44 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'URL or HTML is required' }, { status: 400 });
     }
 
-    let html: string;
-    let finalUrl = url || 'pasted-html';
-    let fetchMethod: 'url' | 'html' = 'html';
-    
+    let result: AuditResult;
+
     if (providedHtml) {
-      html = providedHtml;
       const canonical = providedHtml.match(/<link[^>]*rel=["']canonical["'][^>]*href=["']([^"']+)["']/i);
       const ogUrl = providedHtml.match(/<meta[^>]*property=["']og:url["'][^>]*content=["']([^"']+)["']/i);
-      finalUrl = canonical?.[1] || ogUrl?.[1] || url || 'pasted-html';
+      const finalUrl = canonical?.[1] || ogUrl?.[1] || url || 'pasted-html';
+      result = await runAudit(providedHtml, finalUrl);
+      result.fetchMethod = 'html';
     } else {
       try {
         await assertPublicDestination(url);
       } catch (e) {
         return NextResponse.json({ error: e instanceof Error ? e.message : 'Invalid URL' }, { status: 400 });
       }
-      
+
+      let page;
       try {
-        const result = await fetchHtml(url);
-        html = result.html;
-        finalUrl = result.finalUrl;
-        fetchMethod = 'url';
-        
-        if (html.length < 1000 && html.toLowerCase().includes('cloudflare')) {
-          return NextResponse.json({ error: 'Site is protected by Cloudflare. Use "Paste HTML" mode instead.', blocked: true }, { status: 403 });
-        }
+        page = await fetchHtml(url);
       } catch (e) {
         return NextResponse.json({ error: `URL could not be loaded: ${e instanceof Error ? e.message : 'Error'}` }, { status: 502 });
       }
-    }
-    
-    const result = await runAudit(html, finalUrl);
-    result.fetchMethod = fetchMethod;
-    
-    // Fetch robots.txt, sitemap, llms.txt and check links for redirects
-    if (fetchMethod === 'url') {
-      try {
-        const base = `${new URL(finalUrl).protocol}//${new URL(finalUrl).host}`;
-
-        // Parallel fetch of robots, sitemap, llms.txt
-        const [robots, sitemap, llmsTxt] = await Promise.all([
-          fetchRobotsTxt(base),
-          checkSitemap(base),
-          checkLlmsTxt(base)
-        ]);
-
-        if (robots) {
-          // Only blocks all if User-agent: * has Disallow: / without Allow: / (per Google rules)
-          const checkBlocksAll = (content: string): boolean => {
-            const lines = content.split('\n').map(l => l.trim().toLowerCase());
-            let inWildcard = false, hasDisallowRoot = false, hasAllowRoot = false;
-            for (const line of lines) {
-              if (line.startsWith('user-agent:')) inWildcard = line.replace('user-agent:', '').trim() === '*';
-              else if (inWildcard) {
-                if (line.startsWith('disallow:') && line.replace('disallow:', '').trim() === '/') hasDisallowRoot = true;
-                if (line.startsWith('allow:') && (line.replace('allow:', '').trim() === '/' || line.replace('allow:', '').trim() === '/*')) hasAllowRoot = true;
-              }
-            }
-            return hasDisallowRoot && !hasAllowRoot;
-          };
-          result.technical.robotsTxt = { found: true, content: robots, blocksAll: checkBlocksAll(robots), hasSitemap: robots.toLowerCase().includes('sitemap:') };
-        }
-        result.technical.sitemap = { ...sitemap, urlCount: sitemap.urlCount };
-        result.technical.llmsTxt = { found: llmsTxt.found, mentioned: result.technical.llmsTxt?.mentioned || false, content: llmsTxt.content };
-
-        // llms.txt - update passed array and add issue only after actual check
-        if (llmsTxt.found) {
-          // Add to passed if not already there
-          if (!result.passed.includes('llms.txt ✓')) {
-            result.passed.push('llms.txt ✓');
-          }
-        } else if (!result.technical.llmsTxt?.mentioned) {
-          // Only show issue if llms.txt not found AND not mentioned in HTML
-          result.issues.push({
-            id: 'no-llms-txt',
-            severity: 'low' as const,
-            category: 'AI',
-            issue: 'No llms.txt file found',
-            issueGe: 'No llms.txt file found',
-            location: '/llms.txt',
-            fix: 'Create llms.txt for AI crawler guidance',
-            fixGe: 'Create llms.txt for AI crawler guidance',
-            details: `Low priority. llms.txt is a new standard for AI crawlers (ChatGPT, Claude, etc.). Adding it helps AI systems better understand your site.`
-          });
-        }
-
-        // Check internal links for redirects AND 404 errors (limit to 15 for performance)
-        const paginationLinks = result.links.paginationUrls || [];
-        const internalLinks = result.links.internalUrls || [];
-        if (internalLinks.length > 0 || paginationLinks.length > 0) {
-          const seenInternal = new Set<string>();
-          const prioritizedLinks: { href: string; text: string }[] = [];
-          const addLink = (link?: { href: string; text: string }) => {
-            if (!link?.href || seenInternal.has(link.href)) return;
-            seenInternal.add(link.href);
-            prioritizedLinks.push(link);
-          };
-
-          paginationLinks.forEach(addLink);
-          internalLinks.forEach(addLink);
-
-          const maxInternalChecks = 20;
-          const linksToCheck = prioritizedLinks.slice(0, maxInternalChecks);
-          const redirectResults = await checkLinksForRedirects(linksToCheck, 5);
-
-          if (redirectResults.length > 0) {
-            result.links.redirectLinks = redirectResults.length;
-            result.links.redirectList = redirectResults.map((r: { href: string; text: string; status: number; location: string }) => ({
-              href: r.href, text: r.text, status: r.status, location: r.location
-            }));
-
-            // Add redirect issue to the issues list
-            result.issues.push({
-              id: 'redirect-links',
-              severity: 'medium' as const,
-              category: 'Links',
-              issue: `${redirectResults.length} link(s) pointing to redirects (301/302)`,
-              issueGe: `${redirectResults.length} link(s) pointing to redirects (301/302)`,
-              location: '<a href>',
-              fix: 'Update links to point directly to final URLs',
-              fixGe: 'Update links to point directly to final URLs',
-              details: `Medium priority. Redirects slow down page loading and leak PageRank. Found: ${redirectResults.slice(0, 3).map(r => `${r.href} → ${r.status}`).join('; ')}`
-            });
-          }
-
-          // Also check internal links for 404 errors (pagination, etc.)
-          const brokenInternalLinks = await checkExternalLinks(linksToCheck, 3);
-          const actualBrokenInternal = brokenInternalLinks.filter((r: { status: number; error?: string }) =>
-            !r.error?.includes('Blocked') && (r.status === 404 || r.status === 410 || r.status >= 500 || r.status === 0)
-          );
-
-          if (actualBrokenInternal.length > 0) {
-            result.links.brokenInternalLinks = actualBrokenInternal.length;
-            result.links.brokenInternalList = actualBrokenInternal.map((r: { href: string; text: string; status: number; error?: string }) => ({
-              href: r.href, text: r.text, status: r.status, error: r.error
-            }));
-
-            result.issues.push({
-              id: 'broken-internal-links',
-              severity: 'critical' as const,
-              category: 'Links',
-              issue: `${actualBrokenInternal.length} internal link(s) are broken (404/error)`,
-              issueGe: `${actualBrokenInternal.length} internal link(s) are broken (404/error)`,
-              location: '<a href>',
-              fix: 'Fix or remove broken internal links',
-              fixGe: 'Fix or remove broken internal links',
-              details: `Critical priority. Broken internal links severely harm user experience and SEO. Found: ${actualBrokenInternal.slice(0, 3).map(r => `${r.href} → ${r.status || r.error}`).join('; ')}`
-            });
-
-            const paginationSet = new Set(paginationLinks.map((link) => link.href));
-            const brokenPagination = actualBrokenInternal.filter((r: { href: string }) => paginationSet.has(r.href));
-            if (brokenPagination.length > 0) {
-              result.issues.push({
-                id: 'broken-pagination-links',
-                severity: 'high' as const,
-                category: 'Links',
-                issue: `${brokenPagination.length} pagination link(s) are broken (404/error)`,
-                issueGe: `${brokenPagination.length} pagination link(s) are broken (404/error)`,
-                location: 'Pagination navigation',
-                fix: 'Update or remove broken pagination URLs',
-                fixGe: 'Update or remove broken pagination URLs',
-                details: `High priority. Broken pagination blocks crawl depth and user navigation. Found: ${brokenPagination.slice(0, 3).map(r => `${r.href} → ${r.status || r.error}`).join('; ')}`
-              });
-            }
-          }
-        }
-
-        // Check external links for 404 errors (limit to 15 for performance)
-        if (result.links.externalUrls && result.links.externalUrls.length > 0) {
-          const externalLinks = result.links.externalUrls.slice(0, 15);
-          const brokenExternalLinks = await checkExternalLinks(externalLinks, 3);
-
-          // Filter out blocked links (999 status) - not real errors
-          const actualBroken = brokenExternalLinks.filter((r: { error?: string }) => !r.error?.includes('Blocked'));
-
-          if (actualBroken.length > 0) {
-            result.links.brokenExternalLinks = actualBroken.length;
-            result.links.brokenExternalList = actualBroken.map((r: { href: string; text: string; status: number; error?: string }) => ({
-              href: r.href, text: r.text, status: r.status, error: r.error
-            }));
-
-            result.issues.push({
-              id: 'broken-external-links',
-              severity: 'high' as const,
-              category: 'Links',
-              issue: `${actualBroken.length} external link(s) are broken (404/error)`,
-              issueGe: `${actualBroken.length} external link(s) are broken (404/error)`,
-              location: '<a href>',
-              fix: 'Remove or update broken external links',
-              fixGe: 'Remove or update broken external links',
-              details: `High priority. Broken external links harm user experience and SEO. Found: ${actualBroken.slice(0, 3).map(r => `${r.href} → ${r.status || r.error}`).join('; ')}`
-            });
-          }
-        }
-
-        // Check SSL certificate
-        const sslResult = await checkSSLCertificate(finalUrl);
-        result.security.ssl = {
-          valid: sslResult.valid,
-          issuer: sslResult.issuer,
-          validFrom: sslResult.validFrom,
-          validTo: sslResult.validTo,
-          daysUntilExpiry: sslResult.daysUntilExpiry,
-          error: sslResult.error
-        };
-
-        if (!sslResult.valid) {
-          result.issues.push({
-            id: 'ssl-invalid',
-            severity: 'critical' as const,
-            category: 'Security',
-            issue: `SSL certificate issue: ${sslResult.error || 'Invalid or expired'}`,
-            issueGe: `SSL certificate issue: ${sslResult.error || 'Invalid or expired'}`,
-            location: 'HTTPS',
-            fix: 'Renew or fix SSL certificate',
-            fixGe: 'Renew or fix SSL certificate',
-            details: `Critical priority. SSL certificate is invalid or expired.`
-          });
-        } else if (sslResult.daysUntilExpiry !== undefined && sslResult.daysUntilExpiry < 30) {
-          result.issues.push({
-            id: 'ssl-expiring-soon',
-            severity: 'high' as const,
-            category: 'Security',
-            issue: `SSL certificate expires in ${sslResult.daysUntilExpiry} days`,
-            issueGe: `SSL certificate expires in ${sslResult.daysUntilExpiry} days`,
-            location: 'HTTPS',
-            fix: 'Renew SSL certificate before expiry',
-            fixGe: 'Renew SSL certificate before expiry',
-            details: `High priority. SSL certificate expires on ${sslResult.validTo}. Issuer: ${sslResult.issuer || 'Unknown'}.`
-          });
-        }
-
-        // Check security headers
-        const securityHeadersResult = await checkSecurityHeaders(finalUrl);
-        result.security.securityHeaders = {
-          headers: securityHeadersResult.headers,
-          score: securityHeadersResult.score,
-          issues: securityHeadersResult.issues
-        };
-
-        if (securityHeadersResult.issues.length > 0) {
-          result.issues.push({
-            id: 'security-headers-missing',
-            severity: 'medium' as const,
-            category: 'Security',
-            issue: `Missing ${securityHeadersResult.issues.length} security headers`,
-            issueGe: `Missing ${securityHeadersResult.issues.length} security headers`,
-            location: 'HTTP Headers',
-            fix: 'Add missing security headers to server config',
-            fixGe: 'Add missing security headers to server config',
-            details: `Medium priority. Security score: ${securityHeadersResult.score}/100. Missing: ${securityHeadersResult.issues.join(', ')}`
-          });
-        }
-
-        // Check if current page is in sitemap (handles sitemap_index.xml with multiple sitemaps)
-        if (sitemap.found && sitemap.url) {
-          const base = `${new URL(finalUrl).protocol}//${new URL(finalUrl).host}`;
-          const sitemapCheck = await checkUrlInSitemap(base, finalUrl);
-          result.technical.sitemap.pageInSitemap = sitemapCheck.inSitemap;
-
-          if (!sitemapCheck.inSitemap && sitemapCheck.found) {
-            result.issues.push({
-              id: 'page-not-in-sitemap',
-              severity: 'medium' as const,
-              category: 'Technical',
-              issue: 'Current page is not in sitemap.xml',
-              issueGe: 'Current page is not in sitemap.xml',
-              location: 'sitemap.xml',
-              fix: 'Add page URL to sitemap.xml',
-              fixGe: 'Add page URL to sitemap.xml',
-              details: `Medium priority. Page is not found in sitemap.xml. Being in sitemap improves indexation.`
-            });
-          }
-        }
-
-        // Check image sizes (for large images)
-        if (result.images.imageUrls && result.images.imageUrls.length > 0) {
-          const imagesToCheck = result.images.imageUrls.slice(0, 10);
-          const imageAnalysis = await checkImageSize(imagesToCheck, 3);
-
-          result.images.imageSizeAnalysis = imageAnalysis;
-
-          if (imageAnalysis.largeCount > 0) {
-            result.issues.push({
-              id: 'large-images',
-              severity: 'medium' as const,
-              category: 'Images',
-              issue: `${imageAnalysis.largeCount} image(s) larger than 500KB`,
-              issueGe: `${imageAnalysis.largeCount} image(s) larger than 500KB`,
-              location: '<img src>',
-              fix: 'Compress images or use responsive sizes',
-              fixGe: 'Compress images or use responsive sizes',
-              details: `Medium priority. Large images slow down page loading.\nExamples:\n${imageAnalysis.largeList.map(img => `• ${img.src} (${img.size})`).join('\n')}`
-            });
-          }
-
-          if (imageAnalysis.oldFormatCount > 0) {
-            result.issues.push({
-              id: 'old-image-formats',
-              severity: 'low' as const,
-              category: 'Images',
-              issue: `${imageAnalysis.oldFormatCount} image(s) using old formats (not WebP/AVIF)`,
-              issueGe: `${imageAnalysis.oldFormatCount} image(s) using old formats (not WebP/AVIF)`,
-              location: '<img src>',
-              fix: 'Convert images to WebP or AVIF format',
-              fixGe: 'Convert images to WebP or AVIF format',
-              details: `Low priority. WebP and AVIF formats are 25-50% smaller at the same quality.`
-            });
-          }
-        }
-
-        // URL SEO Friendliness Check
-        const urlSeoAnalysis = analyzeUrlSeoFriendliness(finalUrl);
-        result.urlStructure = {
-          ...result.urlStructure,
-          seoScore: urlSeoAnalysis.score,
-          seoIssues: urlSeoAnalysis.issues,
-          details: urlSeoAnalysis.details
-        };
-
-        if (urlSeoAnalysis.issues.length > 0) {
-          const highIssues = urlSeoAnalysis.issues.filter(i => i.severity === 'high');
-          const mediumIssues = urlSeoAnalysis.issues.filter(i => i.severity === 'medium');
-
-          if (highIssues.length > 0) {
-            result.issues.push({
-              id: 'url-seo-issues-high',
-              severity: 'high' as const,
-              category: 'URL',
-              issue: `URL has ${highIssues.length} SEO problem(s)`,
-              issueGe: `URL has ${highIssues.length} SEO problem(s)`,
-              location: finalUrl,
-              fix: highIssues.map(i => i.recommendation).join('; '),
-              fixGe: highIssues.map(i => i.recommendation).join('; '),
-              details: `High priority. Problems:\n${highIssues.map(i => `• ${i.issue}: ${i.recommendation}`).join('\n')}`
-            });
-          }
-
-          if (mediumIssues.length > 0) {
-            result.issues.push({
-              id: 'url-seo-issues-medium',
-              severity: 'medium' as const,
-              category: 'URL',
-              issue: `URL has ${mediumIssues.length} SEO improvement(s) needed`,
-              issueGe: `URL has ${mediumIssues.length} SEO improvement(s) needed`,
-              location: finalUrl,
-              fix: mediumIssues.map(i => i.recommendation).join('; '),
-              fixGe: mediumIssues.map(i => i.recommendation).join('; '),
-              details: `Medium priority. Improvements needed:\n${mediumIssues.map(i => `• ${i.issue}: ${i.recommendation}`).join('\n')}`
-            });
-          }
-        }
-
-        // WWW vs Non-WWW Redirect Check
-        const wwwCheck = await checkWwwRedirect(finalUrl);
-        result.technical.wwwRedirect = wwwCheck;
-
-        if (wwwCheck.bothAccessible && wwwCheck.issue) {
-          result.issues.push({
-            id: 'www-non-www-both-accessible',
-            severity: 'high' as const,
-            category: 'Technical',
-            issue: 'Both www and non-www versions accessible',
-            issueGe: 'Both www and non-www versions accessible',
-            location: 'Domain configuration',
-            fix: 'Set up 301 redirect from one version to the other',
-            fixGe: 'Set up 301 redirect from one version to the other',
-            details: `High priority. ${wwwCheck.issue} This causes duplicate content issues and splits link equity.`
-          });
-        }
-
-        // HTTP vs HTTPS Redirect Check
-        const httpsCheck = await checkHttpsRedirect(finalUrl);
-        result.technical.httpsRedirect = httpsCheck;
-
-        if (httpsCheck.httpAccessible && !httpsCheck.httpRedirectsToHttps) {
-          result.issues.push({
-            id: 'http-no-redirect-to-https',
-            severity: 'critical' as const,
-            category: 'Security',
-            issue: 'HTTP version accessible without redirect to HTTPS',
-            issueGe: 'HTTP version accessible without redirect to HTTPS',
-            location: 'Server configuration',
-            fix: 'Set up 301 redirect from HTTP to HTTPS',
-            fixGe: 'Set up 301 redirect from HTTP to HTTPS',
-            details: `Critical priority. ${httpsCheck.issue || 'HTTP should always redirect to HTTPS for security.'}`
-          });
-        }
-
-        // Sitemap URL Validation (check for 301s and 404s in sitemap)
-        const sitemapValidation = await validateSitemapUrls(base, 20);
-        result.technical.sitemapValidation = sitemapValidation;
-
-        if (sitemapValidation.redirects.length > 0) {
-          result.issues.push({
-            id: 'sitemap-has-redirects',
-            severity: 'medium' as const,
-            category: 'Sitemap',
-            issue: `Sitemap contains ${sitemapValidation.redirects.length} URL(s) that redirect`,
-            issueGe: `Sitemap contains ${sitemapValidation.redirects.length} URL(s) that redirect`,
-            location: 'sitemap.xml',
-            fix: 'Update sitemap to use final destination URLs, not redirecting URLs',
-            fixGe: 'Update sitemap to use final destination URLs, not redirecting URLs',
-            details: `Medium priority. Sitemap redirects:\n${sitemapValidation.redirects.slice(0, 5).map(r => `• ${r.url} → ${r.status} → ${r.location}`).join('\n')}`
-          });
-        }
-
-        if (sitemapValidation.notFound.length > 0) {
-          result.issues.push({
-            id: 'sitemap-has-404s',
-            severity: 'high' as const,
-            category: 'Sitemap',
-            issue: `Sitemap contains ${sitemapValidation.notFound.length} broken URL(s) (404)`,
-            issueGe: `Sitemap contains ${sitemapValidation.notFound.length} broken URL(s) (404)`,
-            location: 'sitemap.xml',
-            fix: 'Remove 404 URLs from sitemap or restore the pages',
-            fixGe: 'Remove 404 URLs from sitemap or restore the pages',
-            details: `High priority. Broken URLs in sitemap:\n${sitemapValidation.notFound.slice(0, 5).map(r => `• ${r.url} → ${r.status}`).join('\n')}`
-          });
-        }
-
-        // Build site tree from sitemap
-        const siteTree = await buildSiteTree(base, finalUrl, 1000);
-        result.technical.siteTree = siteTree;
-
-        // Add site tree issues
-        if (siteTree.issues.length > 0) {
-          for (const treeIssue of siteTree.issues) {
-            result.issues.push({
-              id: 'site-tree-issue',
-              severity: 'medium' as const,
-              category: 'Site Structure',
-              issue: treeIssue.issue,
-              issueGe: treeIssue.issue,
-              location: treeIssue.url,
-              fix: 'Add page to sitemap or check site structure',
-              fixGe: 'Add page to sitemap or check site structure',
-              details: `Medium priority. ${treeIssue.issue}`
-            });
-          }
-        }
-
-        // Check if page is indexed in Google and Bing
-        try {
-          const indexStatus = await checkSearchIndexStatus(finalUrl);
-          result.searchIndex = indexStatus;
-
-          if (!indexStatus.google.indexed && !indexStatus.google.error) {
-            result.issues.push({
-              id: 'not-indexed-google',
-              severity: 'high' as const,
-              category: 'Indexing',
-              issue: 'Page not found in Google index',
-              issueGe: 'Page not found in Google index',
-              location: finalUrl,
-              fix: 'Submit URL via Google Search Console and ensure page is crawlable',
-              fixGe: 'Submit URL via Google Search Console and ensure page is crawlable',
-              details: 'High priority. Page does not appear in Google search results for site: query. This may indicate the page is not indexed. Verify in Google Search Console.'
-            });
-          } else if (indexStatus.google.indexed) {
-            result.passed.push('Indexed in Google ✓');
-          }
-
-          if (!indexStatus.bing.indexed && !indexStatus.bing.error) {
-            result.issues.push({
-              id: 'not-indexed-bing',
-              severity: 'medium' as const,
-              category: 'Indexing',
-              issue: 'Page not found in Bing index',
-              issueGe: 'Page not found in Bing index',
-              location: finalUrl,
-              fix: 'Submit URL via Bing Webmaster Tools',
-              fixGe: 'Submit URL via Bing Webmaster Tools',
-              details: 'Medium priority. Page does not appear in Bing search results. Submit via Bing Webmaster Tools for faster indexing.'
-            });
-          } else if (indexStatus.bing.indexed) {
-            result.passed.push('Indexed in Bing ✓');
-          }
-        } catch (indexError) {
-          console.warn('[Audit] Search index check failed:', indexError instanceof Error ? indexError.message : indexError);
-        }
-
-      } catch (enrichError) {
-        // Log but don't fail the entire audit — the core result is still valid
-        console.warn('[Audit] Post-audit enrichment partially failed:', enrichError instanceof Error ? enrichError.message : enrichError);
+      if (page.status >= 400) {
+        const blocked = page.status === 403 || page.status === 429 || page.status === 503;
+        return NextResponse.json({
+          error: blocked
+            ? `The site refused the request (HTTP ${page.status}), probably bot protection. Use "Paste HTML" mode instead.`
+            : `The page returned HTTP ${page.status}.`,
+          blocked,
+        }, { status: 502 });
       }
+      if (page.html.length < 1000 && page.html.toLowerCase().includes('cloudflare')) {
+        return NextResponse.json({ error: 'Site is protected by Cloudflare. Use "Paste HTML" mode instead.', blocked: true }, { status: 403 });
+      }
+
+      result = await auditFetchedPage(page.html, page.finalUrl, page.headers);
     }
 
-    // Recalculate score after all enrichment issues have been added
-    let score = 100;
-    result.issues.forEach((i: { severity: string }) => {
-      switch (i.severity) { case 'critical': score -= 15; break; case 'high': score -= 8; break; case 'medium': score -= 4; break; case 'low': score -= 1; break; }
-    });
-    score += Math.min(10, result.passed.length * 0.5);
-    result.score = Math.max(0, Math.min(100, Math.round(score)));
-    result.summary = {
-      ...result.summary,
-      criticalIssues: result.issues.filter((i: { severity: string }) => i.severity === 'critical').length,
-      highIssues: result.issues.filter((i: { severity: string }) => i.severity === 'high').length,
-      mediumIssues: result.issues.filter((i: { severity: string }) => i.severity === 'medium').length,
-      lowIssues: result.issues.filter((i: { severity: string }) => i.severity === 'low').length,
-      totalChecks: result.issues.length + result.passed.length,
-      passedChecks: result.passed.length,
-    };
-
+    finalizeScore(result);
     return NextResponse.json(signResult(result));
   } catch (error) {
     console.error('[Audit]', error);
@@ -565,4 +107,245 @@ export async function POST(request: NextRequest) {
 
 export async function GET() {
   return NextResponse.json({ status: 'ok', version: '1.0.0' });
+}
+
+// --------------------------------------------------------------------------
+
+async function auditFetchedPage(html: string, finalUrl: string, headers: import('http').IncomingHttpHeaders): Promise<AuditResult> {
+  const pageUrl = new URL(finalUrl);
+  const base = pageUrl.origin;
+  const isHttps = pageUrl.protocol === 'https:';
+
+  // robots.txt first: it lists the sitemaps and decides whether this page is crawlable.
+  const [robotsTxt, llms] = await Promise.all([fetchRobotsTxt(base), checkLlmsTxt(base).catch(() => ({ found: false as const, content: undefined }))]);
+  const robots = robotsTxt != null ? parseRobotsTxt(robotsTxt) : null;
+
+  const [result, sitemapResult] = await Promise.all([
+    runAudit(html, finalUrl, { robotsTxt, headers, llmsTxtFound: llms.found }),
+    loadSitemaps(base, robots?.sitemaps ?? []).catch(() => null),
+  ]);
+  result.fetchMethod = 'url';
+  const issues = result.issues;
+  const tech = result.technical;
+
+  tech.llmsTxt = { found: llms.found, mentioned: tech.llmsTxt?.mentioned || false, content: llms.content };
+  if (llms.found && !result.passed.includes('llms.txt ✓')) result.passed.push('llms.txt ✓');
+
+  // ---- independent network checks, each allowed to fail on its own
+  const linkTargets = dedupeLinks([...(result.links.paginationUrls || []), ...(result.links.internalUrls || [])]).slice(0, 20);
+  const externalTargets = dedupeLinks(result.links.externalUrls || []).slice(0, 15);
+  const [internalR, externalR, sslR, wwwR, httpsR, imagesR, faviconR, sitemapSampleR] = await Promise.allSettled([
+    checkLinks(linkTargets, 5),
+    checkLinks(externalTargets, 3),
+    isHttps ? checkSSLCertificate(finalUrl) : Promise.resolve(null),
+    checkWwwRedirect(finalUrl),
+    isHttps ? checkHttpsRedirect(finalUrl) : Promise.resolve(null),
+    result.images.imageUrls?.length ? checkImageSize(result.images.imageUrls.slice(0, 10), 3) : Promise.resolve(null),
+    tech.favicon ? Promise.resolve(true) : hasFaviconIco(base),
+    sitemapResult?.found ? validateSitemapSample(sitemapResult, 20) : Promise.resolve(null),
+  ]);
+
+  // ---- favicon: browsers fall back to /favicon.ico
+  if (settled(faviconR) && !tech.favicon) {
+    tech.favicon = true;
+    removeIssue(result, 'no-favicon');
+    result.passed.push('Favicon ✓');
+  }
+
+  // ---- internal links
+  const internal = settled(internalR) || [];
+  const redirects = internal.filter((l) => l.state === 'redirect');
+  if (redirects.length > 0) {
+    result.links.redirectLinks = redirects.length;
+    result.links.redirectList = redirects.map((r) => ({ href: r.href, text: r.text, status: r.status, location: r.location || '' }));
+    issues.push(issue('redirect-links', 'low', 'Links', `${redirects.length} internal link(s) point to a redirect`, '<a href>',
+      'Link directly to the final URL',
+      `Low priority. Each redirect costs the visitor a round trip. Found: ${redirects.slice(0, 3).map((r) => `${r.href} → ${r.status} ${r.location || ''}`).join('; ')}`));
+  }
+  const brokenInternal = internal.filter((l) => l.state === 'broken');
+  if (brokenInternal.length > 0) {
+    result.links.brokenInternalLinks = brokenInternal.length;
+    result.links.brokenInternalList = brokenInternal.map(linkSummary);
+    issues.push(issue('broken-internal-links', 'high', 'Links', `${brokenInternal.length} internal link(s) are broken`, '<a href>',
+      'Fix or remove broken internal links',
+      `High priority. Broken internal links waste crawl budget and frustrate visitors. Found: ${brokenInternal.slice(0, 3).map(describeLink).join('; ')}`));
+    const pagination = new Set((result.links.paginationUrls || []).map((l) => l.href));
+    const brokenPagination = brokenInternal.filter((l) => pagination.has(l.href));
+    if (brokenPagination.length > 0) {
+      issues.push(issue('broken-pagination-links', 'high', 'Links', `${brokenPagination.length} pagination link(s) are broken`, 'Pagination navigation',
+        'Update or remove broken pagination URLs',
+        `High priority. Broken pagination stops crawlers from reaching deeper pages. Found: ${brokenPagination.slice(0, 3).map(describeLink).join('; ')}`));
+    }
+  }
+
+  // ---- external links (only clear failures; bot walls and rate limits are "unverified")
+  const external = settled(externalR) || [];
+  const brokenExternal = external.filter((l) => l.state === 'broken');
+  if (brokenExternal.length > 0) {
+    result.links.brokenExternalLinks = brokenExternal.length;
+    result.links.brokenExternalList = brokenExternal.map(linkSummary);
+    issues.push(issue('broken-external-links', 'medium', 'Links', `${brokenExternal.length} external link(s) are broken`, '<a href>',
+      'Remove or update broken external links',
+      `Medium priority. Links to missing pages hurt user experience. Found: ${brokenExternal.slice(0, 3).map(describeLink).join('; ')}`));
+  }
+
+  // ---- TLS certificate
+  const ssl = settled(sslR);
+  if (ssl) {
+    result.security.ssl = { valid: ssl.valid, issuer: ssl.issuer, validFrom: ssl.validFrom, validTo: ssl.validTo, daysUntilExpiry: ssl.daysUntilExpiry, error: ssl.error };
+    if (!ssl.valid && !ssl.inconclusive) {
+      issues.push(issue('ssl-invalid', 'critical', 'Security', `SSL certificate problem: ${ssl.error || 'invalid or expired'}`, 'HTTPS',
+        'Renew or fix the SSL certificate', 'Critical priority. Browsers show a full-page warning for invalid certificates.'));
+    } else if (ssl.valid && ssl.daysUntilExpiry !== undefined && ssl.daysUntilExpiry < 14) {
+      issues.push(issue('ssl-expiring-soon', 'high', 'Security', `SSL certificate expires in ${ssl.daysUntilExpiry} days`, 'HTTPS',
+        'Renew the certificate (check that auto-renewal works)',
+        `High priority. Expires on ${ssl.validTo}. Issuer: ${ssl.issuer || 'Unknown'}. Automated certificates normally renew 30 days ahead, so this means renewal is failing.`));
+    }
+  }
+
+  // ---- security headers from the page's own response
+  const sec = securityHeadersFrom(headers, isHttps);
+  result.security.securityHeaders = sec;
+  if (sec.issues.length > 0) {
+    issues.push(issue('security-headers-missing', 'low', 'Security', `Missing ${sec.issues.length} security header(s)`, 'HTTP Headers',
+      'Add the missing headers in the server or CDN configuration',
+      `Low priority for SEO, good practice for security. ${sec.issues.join(', ')}.`));
+  }
+
+  // ---- www / non-www and http → https
+  const www = settled(wwwR);
+  if (www) {
+    tech.wwwRedirect = www;
+    if (www.bothAccessible) {
+      issues.push(issue('www-non-www-both-accessible', 'medium', 'Technical', 'Both www and non-www versions return content', 'Domain configuration',
+        'Redirect one host to the other with a 301',
+        `Medium priority. ${www.issue} Without a redirect, links and signals can be split across two hosts (canonical tags reduce but don't remove this).`));
+    }
+  }
+  const https = settled(httpsR);
+  if (https) {
+    tech.httpsRedirect = https;
+    if (https.httpAccessible && !https.httpRedirectsToHttps) {
+      issues.push(issue('http-no-redirect-to-https', 'high', 'Security', 'HTTP version does not redirect to HTTPS', 'Server configuration',
+        'Add a 301 redirect from http:// to https://', `High priority. ${https.issue}`));
+    }
+  }
+
+  // ---- image sizes
+  const images = settled(imagesR);
+  if (images) {
+    result.images.imageSizeAnalysis = images;
+    if (images.largeCount > 0) {
+      issues.push(issue('large-images', 'medium', 'Images', `${images.largeCount} image(s) larger than 500KB`, '<img src>',
+        'Compress images or serve responsive sizes',
+        `Medium priority. Large images slow down page loading.\nExamples:\n${images.largeList.map((img) => `• ${img.src} (${img.size})`).join('\n')}`));
+    }
+    if (images.oldFormatCount > 0) {
+      issues.push(issue('old-image-formats', 'low', 'Images', `${images.oldFormatCount} image(s) not in WebP/AVIF`, '<img src>',
+        'Consider WebP or AVIF', 'Low priority. WebP and AVIF are typically 25-50% smaller at similar quality.'));
+    }
+  }
+
+  // ---- URL friendliness (data only: runAudit already reports URL issues)
+  const urlSeo = analyzeUrlSeoFriendliness(finalUrl);
+  result.urlStructure = { ...result.urlStructure, seoScore: urlSeo.score, seoIssues: urlSeo.issues, details: urlSeo.details };
+
+  // ---- sitemap
+  const sitemap = sitemapResult;
+  const canonicalAbs = absolute(tech.canonical.href, finalUrl);
+  const canonicalIsOther = !!canonicalAbs && normalizeForMatch(canonicalAbs) !== normalizeForMatch(finalUrl);
+  const pageInSitemap = sitemap?.found ? sitemapContains(sitemap, finalUrl, canonicalAbs) : undefined;
+  tech.sitemap = {
+    found: !!sitemap?.found,
+    url: sitemap?.url ?? null,
+    urlCount: sitemap?.urls.length ?? 0,
+    pageInSitemap,
+    sitemapCount: sitemap?.files.length ?? 0,
+    truncated: sitemap?.truncated,
+  };
+
+  if (sitemap && !sitemap.found) {
+    issues.push(issue('no-sitemap', 'low', 'Sitemap', 'No XML sitemap found', '/sitemap.xml',
+      'Publish a sitemap and list it in robots.txt with "Sitemap: https://…"',
+      'Low priority. Checked the Sitemap lines in robots.txt and the usual locations. Small, well-linked sites do fine without one; larger sites get new pages discovered faster with it.'));
+  }
+  // Only meaningful for an indexable page that is its own canonical, and when the whole sitemap was read.
+  if (sitemap?.found && !pageInSitemap && !sitemap.truncated && !tech.robots.hasNoindex && !canonicalIsOther) {
+    issues.push(issue('page-not-in-sitemap', 'low', 'Sitemap', 'This page is not listed in the sitemap', sitemap.url || 'sitemap.xml',
+      'Add the page URL to the sitemap',
+      `Low priority. Read ${sitemap.files.length} sitemap file(s) with ${sitemap.urls.length} URLs; this URL (or its canonical) is not among them.`));
+  }
+
+  const sample = settled(sitemapSampleR);
+  if (sample) {
+    tech.sitemapValidation = sample;
+    if (sample.redirects.length > 0) {
+      issues.push(issue('sitemap-has-redirects', 'low', 'Sitemap', `${sample.redirects.length} of ${sample.checked} sampled sitemap URLs redirect`, 'sitemap.xml',
+        'List final URLs in the sitemap, not redirecting ones',
+        `Low priority. Examples:\n${sample.redirects.slice(0, 5).map((r) => `• ${r.url} → ${r.status} → ${r.location}`).join('\n')}`));
+    }
+    if (sample.notFound.length > 0) {
+      issues.push(issue('sitemap-has-404s', 'medium', 'Sitemap', `${sample.notFound.length} of ${sample.checked} sampled sitemap URLs return 404/410`, 'sitemap.xml',
+        'Remove dead URLs from the sitemap or restore the pages',
+        `Medium priority. Examples:\n${sample.notFound.slice(0, 5).map((r) => `• ${r.url} → ${r.status}`).join('\n')}`));
+    }
+  }
+
+  if (sitemap?.found && sitemap.urls.length > 0) {
+    tech.siteTree = buildSiteTree(sitemap.urls, finalUrl, (u) => sitemapContains({ ...sitemap, urls: [u] }, finalUrl, canonicalAbs), 1000);
+  }
+
+  return result;
+}
+
+// --------------------------------------------------------------------------
+
+function finalizeScore(result: AuditResult) {
+  result.score = calculateScore(result.issues, result.passed);
+  const count = (s: Severity) => result.issues.filter((i) => i.severity === s).length;
+  result.summary = {
+    ...result.summary,
+    criticalIssues: count('critical'),
+    highIssues: count('high'),
+    mediumIssues: count('medium'),
+    lowIssues: count('low'),
+    totalChecks: result.issues.length + result.passed.length,
+    passedChecks: result.passed.length,
+  };
+}
+
+function removeIssue(result: AuditResult, id: string) {
+  result.issues = result.issues.filter((i) => i.id !== id);
+}
+
+function dedupeLinks(links: { href: string; text: string }[]) {
+  const seen = new Set<string>();
+  return links.filter((l) => {
+    const key = l.href.split('#')[0];
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+const linkSummary = (l: LinkCheck) => ({ href: l.href, text: l.text, status: l.status, error: l.error });
+const describeLink = (l: LinkCheck) => `${l.href} → ${l.status || l.error || 'error'}`;
+
+function absolute(href: string | null, base: string): string | null {
+  if (!href) return null;
+  try {
+    return new URL(href, base).href;
+  } catch {
+    return null;
+  }
+}
+
+async function hasFaviconIco(origin: string): Promise<boolean> {
+  try {
+    const res = await requestUrl({ url: `${origin}/favicon.ico`, method: 'GET', timeout: 5000, readBody: false });
+    const ct = String(res.headers['content-type'] || '');
+    return res.status === 200 && !ct.includes('html');
+  } catch {
+    return false;
+  }
 }

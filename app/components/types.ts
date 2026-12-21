@@ -17,7 +17,7 @@ export interface AuditIssue {
 export interface HreflangTag { hreflang: string; href: string; }
 export interface SchemaItem { index: string; type: string; valid: boolean; issues: string[]; }
 export interface KeywordDensity { word: string; count: number; percentage: number; }
-export interface ReadabilityData { fleschScore: number; fleschGrade: string; avgSentenceLength: number; avgSyllablesPerWord: number; complexWordPercentage: number; }
+export interface ReadabilityData { fleschScore: number; fleschGrade: string; avgSentenceLength: number; avgSyllablesPerWord: number; complexWordPercentage: number; language?: string; }
 export interface AriaData { landmarks: { main: number; nav: number; header: number; footer: number; aside: number; search: number; form: number; region: number }; ariaLabels: number; ariaDescribedby: number; ariaLabelledby: number; ariaHidden: number; ariaLive: number; ariaExpanded: number; roles: string[]; missingLandmarks: string[]; }
 export interface DOMData { totalElements: number; maxDepth: number; averageDepth: number; totalNodes: number; textNodes: number; commentNodes: number; inlineStyles: number; inlineScripts: number; emptyElements: number; deprecatedElements: string[]; duplicateIds: string[]; elementCounts: Record<string, number>; }
 
@@ -59,7 +59,7 @@ export interface AuditResult {
     metaDesc: { value: string; length: number; isOptimal: boolean };
     canonical: { href: string | null; count: number; isCrossDomain: boolean };
     robots: { meta: string | null; hasNoindex: boolean; hasNofollow: boolean };
-    robotsTxt: { found: boolean; content: string | null; blocksAll: boolean; hasSitemap: boolean };
+    robotsTxt: { found: boolean; content: string | null; blocksAll: boolean; blocksPage?: boolean; hasSitemap: boolean; sitemaps?: string[] };
     sitemap: { found: boolean; url: string | null; urlCount?: number; pageInSitemap?: boolean };
     siteTree?: {
       tree: SiteTreeNode;
@@ -82,7 +82,7 @@ export interface AuditResult {
     sitemapValidation?: { checked: number; redirects: { url: string; status: number; location: string }[]; notFound: { url: string; status: number }[]; errors: { url: string; error: string }[] };
   };
   international: { hreflangs: HreflangTag[]; hasXDefault: boolean; hasSelfReference: boolean; canonicalInHreflang: boolean; langMatchesHreflang: boolean; issues: string[]; };
-  content: { headings: { h1: string[]; h2: string[]; h3: string[]; h4: string[]; h5: string[]; h6: string[] }; wordCount: number; characterCount: number; sentenceCount: number; paragraphCount: number; readingTime: number; titleH1Duplicate: boolean; duplicateParagraphs: number; aiScore: number; aiPhrases: string[]; readability: ReadabilityData; keywordDensity: KeywordDensity[]; detectedLanguage?: 'ka' | 'ru' | 'de' | 'en' | 'es'; };
+  content: { headings: { h1: string[]; h2: string[]; h3: string[]; h4: string[]; h5: string[]; h6: string[] }; wordCount: number; characterCount: number; sentenceCount: number; paragraphCount: number; readingTime: number; titleH1Duplicate: boolean; duplicateParagraphs: number; aiScore: number; aiPhrases: string[]; readability: ReadabilityData; keywordDensity: KeywordDensity[]; detectedLanguage?: string | null; languageConfident?: boolean; readabilityLanguage?: string | null; };
   links: { total: number; internal: number; external: number; broken: number; brokenList: { href: string; text: string; reason?: string; htmlTag?: string }[]; brokenExternalLinks?: number; brokenExternalList?: { href: string; text: string; status: number; error?: string }[]; brokenInternalLinks?: number; brokenInternalList?: { href: string; text: string; status: number; error?: string }[]; redirectLinks?: number; redirectList?: { href: string; text: string; status: number; location: string }[]; genericAnchors: number; genericAnchorsList: { text: string; href: string }[]; nofollow: number; sponsored: number; ugc: number; unsafeExternalCount: number; hasFooterLinks: boolean; hasNavLinks: boolean; internalUrls?: { href: string; text: string }[]; externalUrls?: { href: string; text: string }[]; paginationUrls?: { href: string; text: string }[]; };
   images: {
     total: number;

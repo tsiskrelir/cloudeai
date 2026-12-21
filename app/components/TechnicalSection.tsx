@@ -85,7 +85,8 @@ export const TechnicalSection = ({ results, expanded, setExpanded }: TechnicalSe
       {results.technical.robotsTxt.found ? (
         <>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-            <CheckBadge ok={!results.technical.robotsTxt.blocksAll} label={results.technical.robotsTxt.blocksAll ? 'BLOCKS ALL!' : 'Allows crawling'} />
+            <CheckBadge ok={!results.technical.robotsTxt.blocksAll} label={results.technical.robotsTxt.blocksAll ? 'Blocks Googlebot from the whole site' : 'Site crawlable'} />
+            {!results.technical.robotsTxt.blocksAll && <CheckBadge ok={!results.technical.robotsTxt.blocksPage} label={results.technical.robotsTxt.blocksPage ? 'Blocks this page' : 'This page allowed'} />}
             <CheckBadge ok={results.technical.robotsTxt.hasSitemap} label="Has sitemap reference" />
             <CheckBadge ok={results.technical.sitemap.found} label="Sitemap exists" />
           </div>
