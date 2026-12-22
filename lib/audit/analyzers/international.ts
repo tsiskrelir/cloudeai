@@ -3,9 +3,14 @@ import { contradictsDeclared, baseLang } from '../../checks/language';
 import type { LanguageGuess } from '../../checks/language';
 import type { HreflangTag, InternationalData } from '../types';
 import { normalizeUrlForComparison } from '../shared';
+import { hreflangsFromLinkHeader } from '../../checks/hreflang';
 
-export function analyzeInternational(doc: Document, sourceUrl: string, canonicalHref: string | null, htmlLang: string | null, languageGuess: LanguageGuess): InternationalData {
-  const hreflangs: HreflangTag[] = Array.from(doc.querySelectorAll('link[rel~="alternate" i][hreflang]')).map((link) => ({ hreflang: (link.getAttribute('hreflang') || '').trim(), href: (link.getAttribute('href') || '').trim() }));
+export function analyzeInternational(doc: Document, sourceUrl: string, canonicalHref: string | null, htmlLang: string | null, languageGuess: LanguageGuess, linkHeader?: string | null): InternationalData {
+  // Google reads hreflang from <head> and from the HTTP Link header; both count.
+  const hreflangs: HreflangTag[] = [
+    ...Array.from(doc.querySelectorAll('link[rel~="alternate" i][hreflang]')).map((link) => ({ hreflang: (link.getAttribute('hreflang') || '').trim(), href: (link.getAttribute('href') || '').trim() })),
+    ...hreflangsFromLinkHeader(linkHeader).map((h) => ({ ...h, source: 'header' as const })),
+  ];
   const hasXDefault = hreflangs.some((h) => h.hreflang.toLowerCase() === 'x-default');
   const sourceUrlNormalized = normalizeUrlForComparison(sourceUrl);
   const hasSelfReference = hreflangs.some((h) => normalizeUrlForComparison(h.href) === sourceUrlNormalized);

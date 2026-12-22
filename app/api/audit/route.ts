@@ -19,6 +19,8 @@ import {
 } from '@/lib/fetch/fetchHtml';
 import { loadSitemaps, sitemapContains, validateSitemapSample, normalizeForMatch } from '@/lib/fetch/sitemap';
 import { parseRobotsTxt } from '@/lib/checks/robots';
+import { checkHreflangCluster, codesForPage } from '@/lib/fetch/hreflangCluster';
+import { hreflangClusterIssues } from '@/lib/audit/hreflangIssues';
 import { requestUrl } from '@/lib/fetch/request';
 import { assertPublicDestination } from '@/lib/security/netguard';
 import { rateLimit } from '@/lib/security/rateLimit';
@@ -133,7 +135,9 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
   // ---- independent network checks, each allowed to fail on its own
   const linkTargets = dedupeLinks([...(result.links.paginationUrls || []), ...(result.links.internalUrls || [])]).slice(0, 20);
   const externalTargets = dedupeLinks(result.links.externalUrls || []).slice(0, 15);
-  const [internalR, externalR, sslR, wwwR, httpsR, imagesR, faviconR, sitemapSampleR] = await Promise.allSettled([
+  const canonicalAbs = absolute(tech.canonical.href, finalUrl);
+  const pageUrls = [finalUrl, canonicalAbs];
+  const [internalR, externalR, sslR, wwwR, httpsR, imagesR, faviconR, sitemapSampleR, hreflangR] = await Promise.allSettled([
     checkLinks(linkTargets, 5),
     checkLinks(externalTargets, 3),
     isHttps ? checkSSLCertificate(finalUrl) : Promise.resolve(null),
@@ -142,6 +146,7 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
     result.images.imageUrls?.length ? checkImageSize(result.images.imageUrls.slice(0, 10), 3) : Promise.resolve(null),
     tech.favicon ? Promise.resolve(true) : hasFaviconIco(base),
     sitemapResult?.found ? validateSitemapSample(sitemapResult, 20) : Promise.resolve(null),
+    result.international.hreflangs.length > 0 ? checkHreflangCluster(result.international.hreflangs, pageUrls) : Promise.resolve(null),
   ]);
 
   // ---- favicon: browsers fall back to /favicon.ico
@@ -249,9 +254,17 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
   const urlSeo = analyzeUrlSeoFriendliness(finalUrl);
   result.urlStructure = { ...result.urlStructure, seoScore: urlSeo.score, seoIssues: urlSeo.issues, details: urlSeo.details };
 
+  // ---- hreflang: do the alternates exist and link back?
+  const cluster = settled(hreflangR);
+  if (cluster && cluster.checked > 0) {
+    result.international.cluster = cluster;
+    const found = hreflangClusterIssues(cluster, codesForPage(result.international.hreflangs, pageUrls));
+    issues.push(...found.issues);
+    result.passed.push(...found.passed);
+  }
+
   // ---- sitemap
   const sitemap = sitemapResult;
-  const canonicalAbs = absolute(tech.canonical.href, finalUrl);
   const canonicalIsOther = !!canonicalAbs && normalizeForMatch(canonicalAbs) !== normalizeForMatch(finalUrl);
   const pageInSitemap = sitemap?.found ? sitemapContains(sitemap, finalUrl, canonicalAbs) : undefined;
   tech.sitemap = {

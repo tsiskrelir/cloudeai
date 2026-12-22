@@ -10,6 +10,7 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 - ✅ Schema.org validation: errors (invalid JSON, invalid values, properties Google requires) vs. warnings (recommended), retired rich results and deprecated types, duplicate entities. Rules are dated in `lib/checks/schemaRules.ts`
 - ✅ AI search (GEO): AI crawler access per agent in robots.txt, snippet controls (nosnippet, max-snippet, X-Robots-Tag), business name consistency across schema, Open Graph and llms.txt
 - ✅ Cross-checks: robots.txt vs. author/about pages, structured data vs. the page it is on
+- ✅ Hreflang: on-page checks (x-default, self-reference, codes, conflicts; `<head>` and HTTP `Link` header), and for URL audits a return-link check that fetches up to 12 alternates and verifies each one loads without a redirect, is indexable and its own canonical, links back to this page, and uses the same language codes
 - ✅ Open Graph & Twitter Cards
 - ✅ Accessibility checks (ARIA, landmarks, contrast)
 - ✅ CMS & framework detection
@@ -183,7 +184,7 @@ lib/
 │   ├── shared.ts             # Helpers shared by the analyzers
 │   └── types.ts              # Result types, used by the API and the UI
 ├── checks/                   # robots.txt parser, language detection, readability, technology fingerprints, schema rules
-├── fetch/                    # Safe HTTP client, sitemap loader, link/SSL/redirect checks, crawler
+├── fetch/                    # Safe HTTP client, sitemap loader, link/SSL/redirect checks, hreflang return links, crawler
 └── security/                 # SSRF guard, rate limit, body limits, result signatures
 tests/                        # Vitest: fixture pages and unit tests
 ```

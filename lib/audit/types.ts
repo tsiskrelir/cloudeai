@@ -154,6 +154,39 @@ export interface TechnicalData {
 export interface HreflangTag {
   hreflang: string;
   href: string;
+  /** Set when the annotation came from the HTTP Link header instead of <head>. */
+  source?: 'header';
+}
+
+/** One alternate URL of the hreflang set, fetched and checked for a return link. */
+export interface HreflangAlternateCheck {
+  href: string;
+  /** Codes this page gives the URL (several when e.g. "en" and "x-default" share it). */
+  codes: string[];
+  /** HTTP status of the first response (0 = no response). */
+  status: number;
+  state: 'ok' | 'redirect' | 'broken' | 'unverified';
+  location?: string;
+  error?: string;
+  noindex?: boolean;
+  /** Absolute canonical of the alternate, when it declares one. */
+  canonical?: string | null;
+  canonicalIsOther?: boolean;
+  /** The alternate's own hreflang set contains this page. */
+  returnLink?: boolean;
+  /** Codes the alternate uses for this page. */
+  returnCodes?: string[];
+  /** Codes the alternate uses for itself. */
+  selfCodes?: string[];
+  /** Size of the alternate's hreflang set. */
+  setSize?: number;
+}
+
+export interface HreflangClusterData {
+  /** Distinct alternate URLs other than this page. */
+  total: number;
+  checked: number;
+  alternates: HreflangAlternateCheck[];
 }
 
 export interface InternationalData {
@@ -167,6 +200,8 @@ export interface InternationalData {
   issues: string[];
   duplicateHreflangs: string[];
   nonCanonicalHreflangs: string[];
+  /** Alternates fetched and cross-checked (URL audits only). */
+  cluster?: HreflangClusterData;
 }
 
 /* ============================================================================

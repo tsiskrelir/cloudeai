@@ -1,6 +1,6 @@
 // lib/audit/runAudit.ts
 import type { AuditResult } from './types';
-import type { AuditOptions, PageAnalysis } from './shared';
+import { headerValue, type AuditOptions, type PageAnalysis } from './shared';
 import { analyzeDom } from './analyzers/dom';
 import { analyzeTechnical } from './analyzers/technical';
 import { analyzeInternational } from './analyzers/international';
@@ -51,7 +51,7 @@ function analyzeDocument(doc: Document, html: string, sourceUrl: string, options
 
   const technical = analyzeTechnical(doc, sourceUrl, htmlLower, options);
   const content = analyzeContent(doc, htmlLower, technical.title.value, technical.language);
-  const international = analyzeInternational(doc, sourceUrl, technical.canonical.href, technical.language, content.languageGuess);
+  const international = analyzeInternational(doc, sourceUrl, technical.canonical.href, technical.language, content.languageGuess, headerValue(options?.headers, 'link'));
   const links = analyzeLinks(doc, sourceUrl);
   const images = analyzeImages(doc);
   const schema = analyzeSchema(doc);
