@@ -100,7 +100,7 @@ Vercel runs the API as many short-lived instances that share no memory and no di
 3. **Check `/api/health`.** It reports `redis`, `shares`, `signing` and `rateLimit`, plus warnings for anything still per instance. It never shows secret values.
 4. **Smoke test.** `.github/workflows/smoke.yml` runs `scripts/smoke.mjs` after every successful production deployment, daily, and on demand: it waits for the new commit to be live, then checks the health endpoint, the home page, a real audit and a share link round trip. A failure makes GitHub notify you. It tests `https://cloudeai.vercel.app` by default; set the repository variable `SMOKE_BASE_URL` to change it. Run it by hand with `node scripts/smoke.mjs <url>`.
 
-For Vercel, select Node.js 24.x (or a supported 22.x patch) and set `NODE_OPTIONS=--experimental-require-module` in Preview and Production before deployment. Vercel disables Node's require(esm) by default; patched jsdom requires it. CI checks the supported mode. Run the preview smoke test before promoting to production.
+For Vercel, select Node.js 24.x (or a supported 22.x patch). No `NODE_OPTIONS` are needed: Vercel runs functions with Node's require(esm) disabled, so `next.config.js` bundles jsdom (whose dependencies include ES-module-only packages) instead of loading it from `node_modules`. CI starts the production build with require(esm) disabled and audits a page (`scripts/check-build.mjs`), and the post-deploy smoke test checks the live site.
 
 ## Server Installation (Example)
 
