@@ -1,196 +1,251 @@
 import React from 'react';
-import { Document, Page, View, Text, StyleSheet } from '@react-pdf/renderer';
+import { Document, Page, View, Text, Image, StyleSheet, Font } from '@react-pdf/renderer';
 import type { AuditResult } from './types';
+import { buildReportModel, SEVERITY_ORDER, type ReportIssue, type ReportMetric } from '@/lib/report/model';
+
+// Noto Sans in subsets (public/fonts, SIL Open Font License). react-pdf falls
+// back from one family to the next per character, so Latin, Cyrillic
+// (Russian, Ukrainian) and Georgian text from the audited page all print.
+const FAMILIES = [
+  ['NotoLatin', 'noto-sans-latin'],
+  ['NotoLatinExt', 'noto-sans-latin-ext'],
+  ['NotoCyrillic', 'noto-sans-cyrillic'],
+  ['NotoGeorgian', 'noto-sans-georgian-georgian'],
+] as const;
+const FONT = FAMILIES.map(([f]) => f);
+let registered = false;
+
+/** Call once in the browser before rendering; fonts load from this site. */
+export function registerPdfFonts(origin: string) {
+  if (registered) return;
+  for (const [family, file] of FAMILIES) {
+    Font.register({ family, fonts: [400, 700].map((w) => ({ src: `${origin}/fonts/${file}-${w}-normal.woff`, fontWeight: w })) });
+  }
+  // URLs and other long strings wrap instead of running off the page.
+  Font.registerHyphenationCallback((word) => (word.length > 24 ? word.match(/.{1,12}/g) ?? [word] : [word]));
+  registered = true;
+}
 
 const NAVY = '#11225c';
-const RED = '#ef4444';
-const ORANGE = '#f97316';
-const YELLOW = '#ca8a04';
-const BLUE = '#3b82f6';
-const GREEN = '#10b981';
-
-const getScoreColor = (s: number) => s >= 90 ? GREEN : s >= 70 ? '#f59e0b' : s >= 50 ? ORANGE : RED;
-const getScoreLabel = (s: number) => s >= 90 ? 'Excellent' : s >= 70 ? 'Good' : s >= 50 ? 'Average' : 'Needs Work';
-
-const sevColor: Record<string, { bg: string; border: string; text: string; badge: string }> = {
-  critical: { bg: '#fef2f2', border: '#fca5a5', text: '#991b1b', badge: RED },
-  high:     { bg: '#fff7ed', border: '#fdba74', text: '#9a3412', badge: ORANGE },
-  medium:   { bg: '#fefce8', border: '#fde047', text: '#854d0e', badge: YELLOW },
-  low:      { bg: '#eff6ff', border: '#93c5fd', text: '#1e40af', badge: BLUE },
-};
+const C = { good: '#047857', warn: '#b45309', bad: '#b91c1c', muted: '#6b7280', line: '#e5e7eb' };
+const SEV = { critical: '#dc2626', high: '#ea580c', medium: '#ca8a04', low: '#2563eb' } as const;
+const scoreColor = (n: number) => (n >= 90 ? '#059669' : n >= 70 ? '#65a30d' : n >= 50 ? '#d97706' : '#dc2626');
+const ratingColor = (r?: ReportMetric['rating']) => (r === 'good' ? C.good : r === 'needs-improvement' ? C.warn : r === 'poor' ? C.bad : '#111827');
 
 const s = StyleSheet.create({
-  page: { padding: 40, backgroundColor: '#fff', fontFamily: 'Helvetica', fontSize: 10, color: '#1f2937' },
-  header: { backgroundColor: NAVY, marginHorizontal: -40, marginTop: -40, padding: 28, marginBottom: 22 },
-  headerTitle: { color: '#ffffff', fontSize: 20, fontFamily: 'Helvetica-Bold', marginBottom: 5 },
-  headerUrl: { color: '#d1d5db', fontSize: 9, marginBottom: 2 },
-  headerDate: { color: '#9ca3af', fontSize: 8 },
-
-  scoreRow: { flexDirection: 'row', marginBottom: 18 },
-  scoreBox: { padding: 14, borderRadius: 6, backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', marginRight: 10, alignItems: 'center', justifyContent: 'center' },
-  scoreNum: { fontSize: 36, fontFamily: 'Helvetica-Bold' },
-  scoreOf: { fontSize: 9, color: '#6b7280', marginTop: 1 },
-  scoreGrade: { fontSize: 10, fontFamily: 'Helvetica-Bold', marginTop: 4 },
-
-  sevRow: { flexDirection: 'row', flex: 1, padding: 14, borderRadius: 6, backgroundColor: '#f9fafb', borderWidth: 1, borderColor: '#e5e7eb', alignItems: 'center', justifyContent: 'space-around' },
-  sevItem: { alignItems: 'center' },
-  sevNum: { fontSize: 22, fontFamily: 'Helvetica-Bold' },
-  sevLabel: { fontSize: 8, color: '#6b7280', marginTop: 2 },
-
-  statsRow: { flexDirection: 'row', marginBottom: 18 },
-  statBox: { flex: 1, padding: 10, borderRadius: 6, backgroundColor: '#f3f4f6', alignItems: 'center', marginRight: 8 },
-  statNum: { fontSize: 15, fontFamily: 'Helvetica-Bold', color: NAVY },
-  statLbl: { fontSize: 8, color: '#6b7280', marginTop: 2 },
-
-  sectionTitle: { fontSize: 12, fontFamily: 'Helvetica-Bold', color: NAVY, marginBottom: 8, borderBottomWidth: 1, borderBottomColor: '#e5e7eb', paddingBottom: 4 },
-
-  metricRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 4, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
-  metricLabel: { fontSize: 9, color: '#6b7280', flex: 1 },
-  metricValue: { fontSize: 9, fontFamily: 'Helvetica-Bold', color: '#111827', flex: 2, textAlign: 'right' },
-
-  issueCard: { padding: 9, borderRadius: 5, marginBottom: 7, borderWidth: 1 },
-  issueHead: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 2 },
-  issueTitle: { fontFamily: 'Helvetica-Bold', fontSize: 9, flex: 1, marginRight: 8 },
-  issueBadge: { fontSize: 7, fontFamily: 'Helvetica-Bold', color: '#ffffff', paddingHorizontal: 5, paddingVertical: 1, borderRadius: 3 },
-  issueMeta: { fontSize: 8, color: '#6b7280', marginBottom: 3, fontFamily: 'Helvetica-Oblique' },
-  issueFix: { fontSize: 8, color: '#374151' },
-
-  footer: { position: 'absolute', bottom: 20, left: 40, right: 40, flexDirection: 'row', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: '#e5e7eb', paddingTop: 6 },
-  footerText: { fontSize: 8, color: '#9ca3af' },
-
-  groupTitle: { fontSize: 11, fontFamily: 'Helvetica-Bold', marginTop: 12, marginBottom: 6 },
+  page: { paddingTop: 36, paddingBottom: 48, paddingHorizontal: 40, fontFamily: FONT as unknown as string, fontSize: 9.5, color: '#1f2937', lineHeight: 1.35 },
+  header: { backgroundColor: NAVY, marginHorizontal: -40, marginTop: -36, paddingVertical: 22, paddingHorizontal: 40, marginBottom: 18 },
+  h1: { color: '#fff', fontSize: 19, lineHeight: 1.25, fontWeight: 700, marginBottom: 4 },
+  headSub: { color: '#cbd5e1', fontSize: 8.5 },
+  h2: { fontSize: 12.5, lineHeight: 1.3, fontWeight: 700, color: NAVY, marginTop: 14, marginBottom: 7, paddingBottom: 3, borderBottomWidth: 1, borderBottomColor: C.line },
+  h3: { fontSize: 10.5, lineHeight: 1.3, fontWeight: 700, marginTop: 8, marginBottom: 4 },
+  row: { flexDirection: 'row' },
+  tile: { flex: 1, borderWidth: 1, borderColor: C.line, borderRadius: 6, padding: 10, marginRight: 8 },
+  big: { fontSize: 28, lineHeight: 1.2, fontWeight: 700 },
+  muted: { color: C.muted },
+  small: { fontSize: 8.5 },
+  barRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 5 },
+  barLabel: { width: 170 },
+  track: { flex: 1, height: 6, backgroundColor: '#e5e7eb', borderRadius: 3, marginHorizontal: 8 },
+  issue: { borderWidth: 1, borderColor: C.line, borderLeftWidth: 3, borderRadius: 4, padding: 7, marginBottom: 6 },
+  badge: { color: '#fff', fontSize: 7, fontWeight: 700, paddingHorizontal: 4, paddingVertical: 1, borderRadius: 2, marginRight: 6 },
+  kvRow: { flexDirection: 'row', paddingVertical: 3, borderBottomWidth: 1, borderBottomColor: '#f3f4f6' },
+  kvKey: { width: '38%', color: C.muted, paddingRight: 6 },
+  kvVal: { flex: 1 },
+  footer: { position: 'absolute', bottom: 18, left: 40, right: 40, flexDirection: 'row', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: C.line, paddingTop: 5, fontSize: 7.5, color: '#9ca3af' },
 });
 
-const Footer = () => (
+const Footer = ({ url }: { url: string }) => (
   <View style={s.footer} fixed>
-    <Text style={s.footerText}>SEO Audit Tool — web-seo.pro</Text>
-    <Text style={s.footerText} render={({ pageNumber, totalPages }) => `Page ${pageNumber} of ${totalPages}`} />
+    <Text>SEO audit · {url.length > 70 ? `${url.slice(0, 70)}…` : url}</Text>
+    <Text render={({ pageNumber, totalPages }) => `${pageNumber} / ${totalPages}`} />
+  </View>
+);
+
+const KV = ({ rows }: { rows: ReportMetric[] }) => (
+  <View>
+    {rows.map((m, i) => (
+      <View key={i} style={s.kvRow} wrap={false}>
+        <Text style={s.kvKey}>{m.label}</Text>
+        <Text style={[s.kvVal, { color: ratingColor(m.rating) }]}>{m.value}</Text>
+      </View>
+    ))}
+  </View>
+);
+
+const Issue = ({ i }: { i: ReportIssue }) => (
+  <View style={[s.issue, { borderLeftColor: SEV[i.severity] }]} wrap={false}>
+    <View style={[s.row, { alignItems: 'center', marginBottom: 2 }]}>
+      <Text style={[s.badge, { backgroundColor: SEV[i.severity] }]}>{i.severity.toUpperCase()}</Text>
+      <Text style={{ fontWeight: 700, flex: 1 }}>{i.title}</Text>
+      <Text style={[s.muted, s.small]}>{i.area}</Text>
+    </View>
+    {i.location ? <Text style={[s.muted, s.small]}>{i.location}</Text> : null}
+    {i.current ? <Text style={s.small}><Text style={s.muted}>Found: </Text>{i.current.length > 300 ? `${i.current.slice(0, 300)}…` : i.current}</Text> : null}
+    <Text style={s.small}><Text style={s.muted}>Fix: </Text>{i.fix}</Text>
   </View>
 );
 
 export const PdfReport = ({ result }: { result: AuditResult }) => {
-  const scoreColor = getScoreColor(result.score);
-  const date = new Date(result.timestamp).toLocaleString('en-GB', {
-    day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
-  });
-
-  const sortedIssues = [...result.issues].sort((a, b) =>
-    ['critical', 'high', 'medium', 'low'].indexOf(a.severity) - ['critical', 'high', 'medium', 'low'].indexOf(b.severity)
-  );
-
-  const issueGroups = (['critical', 'high', 'medium', 'low'] as const).map(sev => ({
-    sev, items: sortedIssues.filter(i => i.severity === sev && i.status !== 'warning'),
-  })).filter(g => g.items.length > 0);
-
-  const metrics: [string, string][] = [
-    ['Title', result.technical?.title?.value || '—'],
-    ['Title Length', result.technical?.title?.length != null ? `${result.technical.title.length} chars` : '—'],
-    ['Meta Description', result.technical?.metaDesc?.value ? `${result.technical.metaDesc.length} chars` : 'Missing'],
-    ['Canonical URL', result.technical?.canonical?.href || 'Not set'],
-    ['Meta Robots', result.technical?.robots?.meta || 'Not set'],
-    ['Word Count', String(result.content?.wordCount ?? 0)],
-    ['Flesch Score', result.content?.readability?.fleschScore ? result.content.readability.fleschScore.toFixed(1) : '—'],
-    ['Total Images', String(result.images?.total ?? 0)],
-    ['Images without Alt', String(result.images?.withoutAlt ?? 0)],
-    ['Internal Links', String(result.links?.internal ?? 0)],
-    ['External Links', String(result.links?.external ?? 0)],
-    ['Schema Types', result.schema?.types?.join(', ') || '—'],
-    ['Source URL uses HTTPS', result.security?.isHttps ? 'Yes' : 'No'],
-    ['Fetch Method', result.fetchMethod || '—'],
-  ];
+  const m = buildReportModel(result);
+  const pt = m.pageType;
+  const ps = m.pageSpeed;
+  const rd = m.rendered;
+  const ai = m.aiStyle;
+  const cov = m.coverage;
+  const shot = rd && !('error' in rd) && rd.screenshot && /^data:image\/(jpeg|png);base64,/.test(rd.screenshot) ? rd.screenshot : null;
 
   return (
-    <Document title={`SEO Audit – ${result.url}`} author="SEO Audit Tool">
-      {/* Page 1: Overview */}
+    <Document title={`SEO audit: ${m.url}`} author="SEO Audit Tool" language="en">
       <Page size="A4" style={s.page}>
         <View style={s.header}>
-          <Text style={s.headerTitle}>SEO Audit Report</Text>
-          <Text style={s.headerUrl}>{result.url}</Text>
-          <Text style={s.headerDate}>Generated: {date} | Audit v{result.version || 'legacy'}</Text>
+          <Text style={s.h1}>SEO audit report</Text>
+          <Text style={s.headSub}>{m.url}</Text>
+          <Text style={s.headSub}>{m.date} · audit v{m.version} · {m.source}</Text>
         </View>
 
-        {/* Score + severity breakdown */}
-        <View style={s.scoreRow}>
-          <View style={[s.scoreBox, { borderColor: scoreColor, minWidth: 100 }]}>
-            <Text style={[s.scoreNum, { color: scoreColor }]}>{result.score}</Text>
-            <Text style={s.scoreOf}>/ 100</Text>
-            <Text style={[s.scoreGrade, { color: scoreColor }]}>{getScoreLabel(result.score)}</Text>
+        <View style={s.row}>
+          <View style={s.tile}>
+            <Text style={[s.muted, s.small]}>SEO score</Text>
+            <Text style={[s.big, { color: scoreColor(m.score) }]}>{m.score}</Text>
+            <Text>{m.scoreLabel}</Text>
           </View>
-          <View style={s.sevRow}>
-            {([['Critical', RED, result.summary.criticalIssues], ['High', ORANGE, result.summary.highIssues], ['Medium', YELLOW, result.summary.mediumIssues], ['Low', BLUE, result.summary.lowIssues]] as [string, string, number][]).map(([label, color, val]) => (
-              <View key={label} style={s.sevItem}>
-                <Text style={[s.sevNum, { color }]}>{val}</Text>
-                <Text style={s.sevLabel}>{label}</Text>
+          <View style={s.tile}>
+            <Text style={[s.muted, s.small]}>Weighted for {pt ? pt.label.toLowerCase() : 'this page'}</Text>
+            <Text style={[s.big, { color: scoreColor(m.profileScore) }]}>{m.profileScore}</Text>
+            <Text style={[s.muted, s.small]}>Areas weighted by page type</Text>
+          </View>
+          <View style={[s.tile, { marginRight: 0 }]}>
+            <Text style={[s.muted, s.small]}>Scored issues</Text>
+            {SEVERITY_ORDER.map((sev) => (
+              <View key={sev} style={[s.row, { justifyContent: 'space-between' }]}>
+                <Text style={{ color: SEV[sev] }}>{sev[0].toUpperCase() + sev.slice(1)}</Text>
+                <Text style={{ fontWeight: 700 }}>{m.severityCounts[sev]}</Text>
               </View>
             ))}
           </View>
         </View>
+        <Text style={[s.small, s.muted, { marginTop: 6 }]}>
+          Checks: {cov.counts.passed} passed, {cov.counts.failed} failed, {cov.counts.warning} warnings, {cov.counts['not-tested']} not tested, {cov.counts['not-applicable']} not applicable. {m.scoreRules}
+        </Text>
 
-        {/* Quick stats */}
-        <View style={s.statsRow}>
-          {([['Total Checks', result.summary.totalChecks], ['Passed', result.summary.passedChecks], ['Issues', result.issues.length], ['Words', result.content?.wordCount ?? 0], ['Images', result.images?.total ?? 0], ['Schema', result.schema?.count ?? 0]] as [string, number][]).map(([label, val]) => (
-            <View key={label} style={s.statBox}>
-              <Text style={s.statNum}>{val}</Text>
-              <Text style={s.statLbl}>{label}</Text>
-            </View>
-          ))}
-        </View>
+        {m.priorities.length > 0 && <Text style={s.h2}>Fix first</Text>}
+        {m.priorities.map((i, k) => <Issue key={k} i={i} />)}
 
-        {result.checks && <Text style={{ fontSize: 9, marginBottom: 8 }}>Coverage: {result.summary.warnings} warnings; {result.summary.notTestedChecks} not tested; {result.summary.notApplicableChecks} not applicable. Score is based on detected failures, not ranking potential.</Text>}
-        {/* Key metrics */}
-        <Text style={s.sectionTitle}>Key Metrics</Text>
-        <View style={{ marginBottom: 20 }}>
-          {metrics.map(([label, value]) => (
-            <View key={label} style={s.metricRow}>
-              <Text style={s.metricLabel}>{label}</Text>
-              <Text style={s.metricValue}>{value}</Text>
-            </View>
-          ))}
-        </View>
+        <Text style={s.h2} minPresenceAhead={120}>Scores by area</Text>
+        {m.categories.filter((c) => c.applicable).map((c) => (
+          <View key={c.id} style={s.barRow} wrap={false}>
+            <Text style={s.barLabel}>{c.label}<Text style={[s.muted, s.small]}>  {['', 'minor', 'normal', 'major'][c.weight]}</Text></Text>
+            <View style={s.track}><View style={{ width: `${c.score}%`, height: 6, borderRadius: 3, backgroundColor: scoreColor(c.score) }} /></View>
+            <Text style={{ width: 24, textAlign: 'right', fontWeight: 700, color: scoreColor(c.score) }}>{c.score}</Text>
+          </View>
+        ))}
 
-        <Footer />
+        {pt && (
+          <View wrap={false}>
+            <Text style={s.h2}>Page type: {pt.label}</Text>
+            <Text style={[s.small, s.muted]}>Detection {pt.confidence}{pt.evidence.length ? `: ${pt.evidence.join(', ')}` : ''}</Text>
+            <Text style={{ marginVertical: 3 }}>{pt.focus}</Text>
+            {pt.expectations.map((e, k) => (
+              <Text key={k} style={{ color: e.met === true ? C.good : e.met === false ? C.warn : C.muted }}>
+                {e.met === true ? 'Yes' : e.met === false ? 'Missing' : 'Unclear'} · {e.label}{e.detail ? ` (${e.detail})` : ''}
+              </Text>
+            ))}
+          </View>
+        )}
+        <Footer url={m.url} />
       </Page>
 
-      {result.checks && <Page size="A4" style={s.page}>
-        <Text style={s.sectionTitle}>Verification status and advisory findings</Text>
-        {result.checks.filter(c => !c.id.startsWith('html-pass-') && !c.id.startsWith('finding-') || c.status === 'warning').map(c => <View key={c.id} wrap={false} style={{ marginBottom: 6 }}><Text style={{ fontSize: 10, fontFamily: 'Helvetica-Bold' }}>{c.status.toUpperCase()}: {c.label}</Text><Text style={{ fontSize: 9 }}>{c.evidence}</Text></View>)}
-        <Footer />
-      </Page>}
-      {/* Page 2: Issues */}
-      {issueGroups.length > 0 && (
+      {(m.issuesByArea.length > 0 || m.recommendations.length > 0) && (
         <Page size="A4" style={s.page}>
-          <Text style={[s.sectionTitle, { fontSize: 15, marginTop: 8 }]}>
-            Issues Found ({result.issues.length})
-          </Text>
-          {issueGroups.map(({ sev, items }) => {
-            const c = sevColor[sev];
-            return (
-              <View key={sev}>
-                <Text style={[s.groupTitle, { color: c.badge }]}>
-                  {sev.charAt(0).toUpperCase() + sev.slice(1)} ({items.length})
-                </Text>
-                {items.map((issue, i) => (
-                  <View key={i} wrap={false} style={[s.issueCard, { backgroundColor: c.bg, borderColor: c.border }]}>
-                    <View style={s.issueHead}>
-                      <Text style={[s.issueTitle, { color: c.text }]}>{issue.issue}</Text>
-                      <View style={[s.issueBadge, { backgroundColor: c.badge }]}>
-                        <Text style={{ color: sev === 'medium' ? '#1f2937' : '#fff', fontSize: 7 }}>
-                          {sev.charAt(0).toUpperCase() + sev.slice(1)}
-                        </Text>
-                      </View>
-                    </View>
-                    <Text style={s.issueMeta}>{issue.category} — {issue.location}</Text>
-                    {issue.current ? <Text style={[s.issueMeta, { color: '#9ca3af' }]}>Current: {issue.current}</Text> : null}
-                    <Text style={s.issueFix}>Fix: {issue.fix}</Text>
-                  </View>
-                ))}
-              </View>
-            );
-          })}
-          <Footer />
+          {m.issuesByArea.length > 0 && <Text style={[s.h2, { marginTop: 0 }]}>All issues by area</Text>}
+          {m.issuesByArea.map((g) => (
+            <View key={g.area}>
+              <Text style={s.h3} minPresenceAhead={60}>{g.area}{g.score != null ? `  ${g.score}` : ''}</Text>
+              {g.issues.map((i, k) => <Issue key={k} i={i} />)}
+            </View>
+          ))}
+          {m.recommendations.length > 0 && <Text style={s.h2} minPresenceAhead={60}>Recommendations (not scored)</Text>}
+          {m.recommendations.map((i, k) => <Issue key={`r${k}`} i={i} />)}
+          <Footer url={m.url} />
         </Page>
       )}
+
+      <Page size="A4" style={s.page}>
+        <Text style={[s.h2, { marginTop: 0 }]}>Core Web Vitals</Text>
+        {!ps ? <Text style={s.muted}>Not tested with this report.</Text>
+          : 'error' in ps ? <Text style={{ color: C.warn }}>{ps.error}</Text>
+          : (
+            <View>
+              <Text>{ps.verdict} <Text style={s.muted}>({ps.strategy}, tested {ps.testedAt})</Text></Text>
+              {ps.field.length > 0 && <Text style={s.h3}>Real users</Text>}
+              {ps.field.length > 0 && <KV rows={ps.field} />}
+              <Text style={s.h3}>Lab (Lighthouse)</Text>
+              <KV rows={[...ps.lab, ...ps.categories]} />
+              {ps.opportunities.length > 0 && <Text style={s.h3}>Biggest improvements</Text>}
+              {ps.opportunities.map((o, k) => <Text key={k}>· {o}</Text>)}
+            </View>
+          )}
+
+        <Text style={s.h2} minPresenceAhead={100}>Rendered page (JavaScript and mobile)</Text>
+        {!rd ? <Text style={s.muted}>Not rendered with this report.</Text>
+          : 'error' in rd ? <Text style={{ color: C.warn }}>{rd.error}</Text>
+          : (
+            <View style={s.row}>
+              <View style={{ flex: 1, paddingRight: shot ? 12 : 0 }}>
+                <Text>{rd.summary}</Text>
+                {rd.differences.map((d, k) => (
+                  <View key={k} style={[s.issue, { borderLeftColor: d.impact === 'high' ? C.bad : d.impact === 'medium' ? C.warn : C.line, marginTop: 5 }]} wrap={false}>
+                    <Text style={{ fontWeight: 700 }}>{d.label} <Text style={[s.muted, s.small]}>{d.impact} impact</Text></Text>
+                    <Text style={s.small}><Text style={s.muted}>Server HTML: </Text>{d.raw}</Text>
+                    <Text style={s.small}><Text style={s.muted}>After JavaScript: </Text>{d.rendered}</Text>
+                    <Text style={s.small}>{d.note}</Text>
+                  </View>
+                ))}
+                {rd.differences.length === 0 && <Text style={{ color: C.good, marginTop: 4 }}>The server HTML already holds the title, meta tags, headings, text and links.</Text>}
+                <Text style={s.h3}>Mobile layout</Text>
+                <KV rows={rd.mobile} />
+              </View>
+              {/* eslint-disable-next-line jsx-a11y/alt-text */}
+              {shot && <Image src={shot} style={{ width: 120, borderWidth: 1, borderColor: C.line, borderRadius: 6 }} />}
+            </View>
+          )}
+
+        <View style={s.row} wrap={false}>
+          <View style={{ flex: 1, paddingRight: 12 }}>
+            <Text style={s.h2}>Key facts</Text>
+            <KV rows={m.keyFacts} />
+          </View>
+          {m.canonical.length > 0 && (
+            <View style={{ flex: 1 }}>
+              <Text style={s.h2}>Canonical</Text>
+              <KV rows={m.canonical} />
+            </View>
+          )}
+        </View>
+
+        {ai && (
+          <View wrap={false}>
+            <Text style={s.h2}>AI-style signals{'reason' in ai ? '' : `: ${ai.score}/100 (${ai.level})`}</Text>
+            {'reason' in ai ? <Text style={s.muted}>{ai.reason}</Text> : (
+              <View>
+                <Text style={[s.small, s.muted]}>An estimate of writing style from five signals, {ai.confidence} confidence. Not proof of authorship and not scored.</Text>
+                <KV rows={ai.signals.map((x) => ({ label: x.label, value: `${x.measured} (${x.strength}/100)` }))} />
+                {ai.phrases.length > 0 && <Text style={s.small}><Text style={s.muted}>Stock phrases: </Text>{ai.phrases.join(', ')}</Text>}
+              </View>
+            )}
+          </View>
+        )}
+
+        {(cov.failed.length > 0 || cov.warnings.length > 0 || cov.notTested.length > 0) && <Text style={s.h2} minPresenceAhead={60}>Verification coverage</Text>}
+        {([['Failed', cov.failed, C.bad], ['Warnings', cov.warnings, C.warn], ['Not tested', cov.notTested, C.muted]] as const).map(([title, list, color]) => list.length > 0 && (
+          <View key={title}>
+            <Text style={[s.h3, { color }]}>{title} ({list.length})</Text>
+            {list.map((c) => <Text key={c.id} style={[s.small, { marginBottom: 2 }]}><Text style={{ fontWeight: 700 }}>{c.label}: </Text>{c.evidence}</Text>)}
+          </View>
+        ))}
+        <Footer url={m.url} />
+      </Page>
     </Document>
   );
 };
-

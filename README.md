@@ -18,7 +18,7 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 - ✅ Open Graph & Twitter Cards
 - ✅ Accessibility checks (ARIA, landmarks, contrast)
 - ✅ CMS & framework detection
-- ✅ JSON/CSV export
+- ✅ Reports: PDF and a self-contained HTML file built from the audit data (`lib/report/`), both with the same content: score and page-type score, what to fix first, scores by area, page-type expectations, all issues by area, unscored recommendations, Core Web Vitals, the rendered-page comparison with a phone screenshot, key facts, canonical, AI-style signals, and what was not verified. The PDF embeds Noto Sans (Latin, Cyrillic, Georgian; `public/fonts`, SIL Open Font License), so Russian, Ukrainian and Georgian text prints. JSON and CSV export
 - ✅ Robots.txt and sitemap checks; llms.txt shown for information (it does not affect the score)
 
 **Page types and area scores:** each audit detects the kind of page (home, article, product, category, local business, service, tour or event, contact, about, legal) from structured data, the URL and the page, says how sure it is, and checks what that kind of page should have (an article's author and date, a product's price and availability in the markup, ...); unmet expectations are recommendations and never cost points. Issues are scored per area (indexing, titles and snippets, content, structured data, links and media, performance, mobile and accessibility, international, security, AI search and trust) by the same rules as the overall score; Performance also takes in PageSpeed results. A second figure weights the areas by what matters for the page type (`lib/audit/pageType.ts`, `lib/audit/categories.ts`).

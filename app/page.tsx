@@ -5,6 +5,8 @@ import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { PageSpeedSection } from './components/PageSpeedSection';
 import { RenderedSection } from './components/RenderedSection';
 import { effectiveChecks } from '@/lib/audit/attachments';
+import { buildReportModel } from '@/lib/report/model';
+import { reportToHtml } from '@/lib/report/html';
 import { toCsv, parseUrlList, hostOf, readJson, apiError, reportFilename } from './components/utils';
 import { loadHistory, saveHistory, clearHistory, mergeHistory } from './components/historyStore';
 
@@ -210,34 +212,9 @@ export default function SEOChecker() {
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
       a.download = reportFilename(results, 'csv'); a.click();
     } else {
-      const reportEl = document.getElementById('seo-audit-report');
-      if (!reportEl) return;
-      const styles = Array.from(document.styleSheets).map((sheet) => {
-        try {
-          return Array.from(sheet.cssRules).map((rule) => rule.cssText).join('\n');
-        } catch {
-          return '';
-        }
-      }).join('\n');
-      const exportNode = reportEl.cloneNode(true) as HTMLElement;
-      exportNode.querySelectorAll('[data-report-section-body]').forEach(node => node.removeAttribute('hidden'));
-      exportNode.querySelectorAll('details').forEach(node => node.setAttribute('open', ''));
-      exportNode.querySelectorAll('[data-export-exclude="true"]').forEach((node) => node.remove());
-      const html = `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>SEO Audit Export</title>
-  <style>
-    body { margin: 0; background: #ffffff; }
-    ${styles}
-  </style>
-</head>
-<body>
-  ${exportNode.outerHTML}
-</body>
-</html>`;
+      // Built from the audit data, not from the page on screen, so it is complete
+      // whichever sections are open, and holds no app styles or scripts.
+      const html = reportToHtml(buildReportModel(results));
       const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
       a.download = reportFilename(results, 'html'); a.click();
@@ -315,10 +292,11 @@ export default function SEOChecker() {
   const exportPdf = async (result: AuditResult) => {
     setPdfLoading(true);
     try {
-      const [{ pdf }, { PdfReport }] = await Promise.all([
+      const [{ pdf }, { PdfReport, registerPdfFonts }] = await Promise.all([
         import('@react-pdf/renderer'),
         import('./components/PdfReport'),
       ]);
+      registerPdfFonts(window.location.origin);
       const blob = await pdf(PdfReport({ result }) as Parameters<typeof pdf>[0]).toBlob();
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
