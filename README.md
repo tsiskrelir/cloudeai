@@ -49,6 +49,8 @@ The tool fetches URLs chosen by its users, so every outbound request goes throug
 
 All API routes are rate limited per client IP (in memory, per process).
 
+CI runs `node scripts/audit.mjs`: `npm audit` on production dependencies that fails on high or critical advisories. An advisory can be accepted only through `.github/audit-allowlist.json`, with a reason and an expiry date; once the date passes, CI fails again until someone re-checks it.
+
 ## Local Development
 
 ```bash

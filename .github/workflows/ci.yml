@@ -31,5 +31,7 @@ jobs:
     # require(), so its whole dependency tree must be CommonJS.
     - name: Server dependencies load without require(esm)
       run: node --no-experimental-require-module -e "require('jsdom')"
+    # Fails on high/critical advisories unless .github/audit-allowlist.json lists
+    # them with a reason and an expiry date.
     - name: Check production dependencies for known vulnerabilities
-      run: npm audit --omit=dev --audit-level=high
+      run: node scripts/audit.mjs --audit-level=high
