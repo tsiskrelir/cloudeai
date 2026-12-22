@@ -371,7 +371,17 @@ export interface ContentData {
 
 export interface LinkItem {
   href: string;
+  /** First anchor text (image links: the image's alt text). */
   text: string;
+  /** How often the page links to this URL. */
+  count?: number;
+  /** Distinct anchor texts used for this URL (up to 5). */
+  anchors?: string[];
+  /** rel values seen on links to this URL (nofollow, sponsored, ugc, noopener, …). */
+  rel?: string;
+  target?: string;
+  /** Same site, other host (www variant or subdomain). */
+  otherHost?: boolean;
 }
 
 export interface RedirectLinkItem extends LinkItem {
@@ -440,6 +450,8 @@ export interface ImageItem {
 
 export interface ImageListItem {
   src: string;
+  /** Absolute URL, to match the measured file sizes. */
+  url?: string | null;
   alt: string;
   width: string | null;
   height: string | null;
@@ -482,6 +494,10 @@ export interface ImageData {
     oldFormatCount: number;
     largeList: { src: string; size: string; type: string | null }[];
     oldFormatList: { src: string; type: string | null }[];
+    /** Every measured file: absolute URL, size in bytes, content type. */
+    sizes?: { src: string; bytes: number; type: string | null }[];
+    /** Images found on the page with a URL; only the first ones are measured. */
+    candidates?: number;
   };
 }
 
@@ -560,6 +576,54 @@ export interface SocialData {
 
   isComplete: boolean;
   hasArticleTags: boolean;
+}
+
+export interface SocialSignals {
+  /** The site's own social profiles linked from the page. */
+  profiles: { platform: string; url: string; handle?: string }[];
+  /** Platforms with share links or buttons on the page. */
+  shareButtons: string[];
+  /** Share widget scripts (AddToAny, ShareThis, …). */
+  shareWidgets: string[];
+  /** Embedded social content. */
+  embeds: string[];
+  /** Organization/Person sameAs URLs in the structured data. */
+  sameAs: string[];
+  /** Linked profiles missing from sameAs. */
+  notInSameAs: string[];
+  /** og:title, og:description and og:image are all set, so shared links get a preview card. */
+  ogReady: boolean;
+  twitterCard: string | null;
+  twitterSite: string | null;
+}
+
+/* ============================================================================
+ * TECHNOLOGY
+ * ========================================================================== */
+
+export interface TechStack {
+  /** Server-side languages, each with the evidence it was inferred from. */
+  languages: { name: string; evidence: string }[];
+  server: string | null;
+  poweredBy: string | null;
+  generator: string | null;
+  cms: string[];
+  /** Hosted site builder: the server language is not visible. */
+  hostedPlatform: string | null;
+  plugins: { kind: 'plugin' | 'theme' | 'module' | 'extension'; platform: string; slug: string; name: string; version?: string }[];
+  libraries: { name: string; version?: string }[];
+}
+
+export interface CssReport {
+  files: { source: string; bytes: number; rules: number; declarations: number; errors: number; important: number; vendorPrefixed: number; hacks: number; unknownProperties: number; invalidValues: number; parseErrors: number }[];
+  problems: { source: string; line: number | null; kind: 'parse' | 'unknown-property' | 'invalid-value'; property?: string; message: string; snippet: string }[];
+  totals: { bytes: number; rules: number; declarations: number; errors: number; important: number; vendorPrefixed: number; hacks: number; unknownProperties: number; invalidValues: number; parseErrors: number };
+  /** Linked stylesheets found, and how many could be fetched. */
+  linked: number;
+  fetched: number;
+  inlineBlocks: number;
+  styleAttributes: number;
+  failed?: { url: string; reason: string }[];
 }
 
 /* ============================================================================
@@ -1017,6 +1081,9 @@ export interface AuditResult {
   performance: PerformanceData;
   security: SecurityData;
   platform: PlatformData;
+  techStack?: TechStack;
+  socialSignals?: SocialSignals;
+  css?: CssReport;
   trustSignals: TrustSignalsData;
   mobile: MobileData;
   externalResources: ExternalResourcesData;

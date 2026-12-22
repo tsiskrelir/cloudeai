@@ -33,8 +33,20 @@ describe('mobile vs desktop', () => {
     const bad = compareMobileDesktop(snap({ canonical: 'https://m.a.example/' }), snap(), sep);
     expect(bad.serving).toBe('separate-urls');
     expect(bad.differences.map((d) => d.id)).toEqual(['separate-canonical', 'separate-alternate']);
-    const good = compareMobileDesktop(snap({ canonical: 'https://www.a.example/' }), snap({ mobileAlternate: 'https://m.a.example/' }), sep);
+    const good = compareMobileDesktop(snap({ canonical: 'https://www.a.example/' }), snap({ canonical: 'https://www.a.example/', mobileAlternate: 'https://m.a.example/' }), sep);
     expect(good.differences).toEqual([]);
+  });
+
+  it('pairs separate mobile and desktop pages by full URL, not only by host', () => {
+    const sep = { mobile: 'https://m.a.example/article', desktop: 'https://www.a.example/article' };
+    const r = compareMobileDesktop(snap({ canonical: 'https://www.a.example/' }), snap({ canonical: 'https://www.a.example/article', mobileAlternate: 'https://m.a.example/other' }), sep);
+    expect(r.differences.map((d) => d.id)).toEqual(['separate-canonical', 'separate-alternate']);
+  });
+
+  it('catches a noindex on a separate mobile page', () => {
+    const sep = { mobile: 'https://m.a.example/', desktop: 'https://www.a.example/' };
+    const r = compareMobileDesktop(snap({ robots: 'noindex', canonical: 'https://www.a.example/' }), snap({ canonical: 'https://www.a.example/', mobileAlternate: 'https://m.a.example/' }), sep);
+    expect(r.differences.map((d) => d.id)).toEqual(['robots']);
   });
 
   it('treats a noindex on the mobile version only as high impact', () => {

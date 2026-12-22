@@ -4,6 +4,7 @@ import React from 'react';
 import { Icons } from './Icons';
 import { COLORS, safeHref } from './constants';
 import { Section, CheckBadge } from './Section';
+import { SocialSignalsBlock, TechStackBlock } from './TechSocial';
 import { DonutChart } from './charts';
 import type { AuditResult } from './types';
 
@@ -660,7 +661,7 @@ export const SchemaSection = ({ results, expanded, setExpanded }: SectionProps) 
 
 /* ─── Social ─────────────────────────────────────────────────────────── */
 export const SocialSection = ({ results, expanded, setExpanded }: SectionProps) => (
-  <Section title="Social Media" icon={Icons.Share} id="social" expanded={expanded} setExpanded={setExpanded}>
+  <Section title="Social Media & Signals" icon={Icons.Share} id="social" expanded={expanded} setExpanded={setExpanded}>
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
       <div className="p-4 bg-blue-50 rounded-lg">
         <div className="font-medium text-blue-800 mb-2">Open Graph</div>
@@ -679,18 +680,20 @@ export const SocialSection = ({ results, expanded, setExpanded }: SectionProps) 
         </div>
       </div>
     </div>
+    <SocialSignalsBlock results={results} />
   </Section>
 );
 
 /* ─── Platform ───────────────────────────────────────────────────────── */
 export const PlatformSection = ({ results, expanded, setExpanded }: SectionProps) => (
-  <Section title="Platform" icon={Icons.Zap} id="platform" expanded={expanded} setExpanded={setExpanded}>
+  <Section title="Technology: platform, language, plugins" icon={Icons.Zap} id="platform" expanded={expanded} setExpanded={setExpanded}>
     <div className="mt-4 space-y-3">
       {results.platform.cms.length > 0 && <div className="flex items-center gap-2 flex-wrap"><span className="text-gray-500">CMS:</span>{results.platform.cms.map((c, i) => <span key={i} className="px-2 py-1 bg-blue-100 text-blue-700 rounded text-sm">{c}</span>)}</div>}
       {results.platform.frameworks.length > 0 && <div className="flex items-center gap-2 flex-wrap"><span className="text-gray-500">Framework:</span>{results.platform.frameworks.map((f, i) => <span key={i} className="px-2 py-1 bg-green-100 text-green-700 rounded text-sm">{f}</span>)}</div>}
       {results.platform.analytics && results.platform.analytics.length > 0 && <div className="flex items-center gap-2 flex-wrap"><span className="text-gray-500">Analytics:</span>{results.platform.analytics.map((a, i) => <span key={i} className="px-2 py-1 bg-orange-100 text-orange-700 rounded text-sm">{a}</span>)}</div>}
       <div className="flex items-center gap-2"><span className="text-gray-500">Render:</span><span className={`px-2 py-1 rounded text-sm ${results.platform.isCSR ? 'bg-yellow-100 text-yellow-700' : 'bg-green-100 text-green-700'}`}>{results.platform.renderMethod}</span></div>
     </div>
+    <TechStackBlock results={results} />
   </Section>
 );
 

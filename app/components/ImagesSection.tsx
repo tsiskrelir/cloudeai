@@ -17,6 +17,10 @@ export const ImagesSection = ({ results, expanded, setExpanded }: ImagesSectionP
   const imagesWithoutDimensions = imageList.filter((img) => !img.hasDimensions);
   const pngImages = results.images.pngList || [];
   const largeImages = results.images.imageSizeAnalysis?.largeList || [];
+  const sizeOf = new Map((results.images.imageSizeAnalysis?.sizes || []).map((x) => [x.src, x.bytes]));
+  const size = (img: { url?: string | null }) => (img.url ? sizeOf.get(img.url) : undefined);
+  const fmtSize = (b: number) => (b >= 1024 * 1024 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+  const analysis = results.images.imageSizeAnalysis;
 
   return (
     <Section title="Images" icon={Icons.Image} id="images" expanded={expanded} setExpanded={setExpanded}>
@@ -59,7 +63,7 @@ export const ImagesSection = ({ results, expanded, setExpanded }: ImagesSectionP
 
       {imageList.length > 0 && (
         <details className="mt-4">
-          <summary className="cursor-pointer text-sm font-medium text-gray-700 hover:text-gray-900">Image inventory ({imageList.length})</summary>
+          <summary className="cursor-pointer text-sm font-medium text-gray-700 hover:text-gray-900">Image inventory ({imageList.length}){analysis?.sizes ? ` · file sizes measured for ${analysis.checked} of ${analysis.candidates ?? analysis.checked} image URLs` : ''}{largeImages.length ? ` · ${analysis?.largeCount ?? largeImages.length} over 500 KB` : ''}</summary>
           <div className="mt-2 max-h-72 overflow-auto border border-gray-200 rounded-lg">
             <table className="w-full text-xs">
               <thead className="bg-gray-50 text-gray-600 sticky top-0">
@@ -69,6 +73,7 @@ export const ImagesSection = ({ results, expanded, setExpanded }: ImagesSectionP
                   <th className="text-left p-2">Dimensions</th>
                   <th className="text-left p-2">ID/Class</th>
                   <th className="text-left p-2">Format</th>
+                  <th className="text-right p-2">File size</th>
                   <th className="text-left p-2">Flags</th>
                 </tr>
               </thead>
@@ -84,7 +89,9 @@ export const ImagesSection = ({ results, expanded, setExpanded }: ImagesSectionP
                       </div>
                     </td>
                     <td className="p-2">{img.format || '—'}</td>
+                    <td className={`p-2 text-right whitespace-nowrap ${(size(img) ?? 0) > 500 * 1024 ? 'text-red-700 font-semibold' : 'text-gray-700'}`} title={size(img) === undefined ? 'Not measured (only the first 40 image URLs are fetched, or the server did not tell the size)' : `${size(img)} bytes`}>{size(img) !== undefined ? fmtSize(size(img)!) : '—'}</td>
                     <td className="p-2">
+                      {(size(img) ?? 0) > 500 * 1024 && <span className="mr-2 px-1 rounded bg-red-100 text-red-700">over 500 KB</span>}
                       {!img.hasAlt && <span className="mr-2 text-red-600">no alt</span>}
                       {!img.hasDimensions && <span className="mr-2 text-orange-600">no dims</span>}
                     </td>
@@ -128,12 +135,12 @@ export const ImagesSection = ({ results, expanded, setExpanded }: ImagesSectionP
           </details>
         )}
         {largeImages.length > 0 && (
-          <details className="p-3 bg-purple-50 border border-purple-200 rounded-lg">
-            <summary className="cursor-pointer text-sm font-medium text-purple-800">Large image files ({largeImages.length})</summary>
-            <div className="mt-2 text-xs text-purple-700">Checked {results.images.imageSizeAnalysis?.checked || 0} image URLs.</div>
-            <div className="mt-2 max-h-40 overflow-auto text-xs text-purple-700 space-y-1">
+          <details open className="p-3 bg-red-50 border border-red-200 rounded-lg md:col-span-2">
+            <summary className="cursor-pointer text-sm font-medium text-red-800">⚠ {analysis?.largeCount ?? largeImages.length} image file(s) over 500 KB</summary>
+            <div className="mt-2 text-xs text-red-700">Measured {analysis?.checked || 0} of {analysis?.candidates ?? analysis?.checked ?? 0} image URLs. Compress them (WebP or AVIF) and give phones smaller files with srcset.</div>
+            <div className="mt-2 max-h-40 overflow-auto text-xs text-red-800 space-y-1">
               {largeImages.map((img, i) => (
-                <div key={`${img.src}-large-${i}`} className="truncate">• {img.src} ({img.size})</div>
+                <div key={`${img.src}-large-${i}`} className="break-all">• <strong>{img.size}</strong> {img.src}</div>
               ))}
             </div>
           </details>

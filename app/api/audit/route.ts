@@ -1,6 +1,7 @@
 // app/api/audit/route.ts
 
 import { withRequestBudget } from '@/lib/security/requestBudget';
+import { checkStylesheets } from '@/lib/fetch/stylesheets';
 import { NextRequest, NextResponse } from 'next/server';
 import { finalizeAudit, verificationCheck as check } from '@/lib/audit/verification';
 import { APP_VERSION } from '@/lib/audit/version';
@@ -46,7 +47,7 @@ const issue = (id: string, severity: Severity, category: string, text: string, l
 const settled = <T,>(r: PromiseSettledResult<T>): T | null => (r.status === 'fulfilled' ? r.value : null);
 
 export async function POST(request: NextRequest) {
-  return withRequestBudget(140, 90000, () => handlePost(request));
+  return withRequestBudget(195, 90000, () => handlePost(request));
 }
 
 async function handlePost(request: NextRequest) {
@@ -201,22 +202,42 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
     const step = Math.max(1, Math.floor(own.length / 10));
     return own.filter((_, i) => i % step === 0).slice(0, 10).map((l) => ({ href: l.resolved!, text: l.text }));
   })();
-  const [internalR, externalR, sslR, wwwR, httpsR, imagesR, faviconR, sitemapSampleR, hreflangR, canonicalR, llmsLinksR] = await Promise.allSettled([
+  const [internalR, externalR, sslR, wwwR, httpsR, imagesR, faviconR, sitemapSampleR, hreflangR, canonicalR, llmsLinksR, cssR] = await Promise.allSettled([
     checkLinks(linkTargets, 5),
     checkLinks(externalTargets, 3),
     isHttps ? checkSSLCertificate(finalUrl) : Promise.resolve(null),
     checkWwwRedirect(finalUrl),
     isHttps ? checkHttpsRedirect(finalUrl) : Promise.resolve(null),
-    result.images.imageUrls?.length ? checkImageSize(result.images.imageUrls.slice(0, 10), 3) : Promise.resolve(null),
+    result.images.imageUrls?.length ? checkImageSize(result.images.imageUrls.slice(0, 40), 6) : Promise.resolve(null),
     tech.favicon ? Promise.resolve(true) : hasFaviconIco(base),
     sitemapResult?.found ? validateSitemapSample(sitemapResult, 20) : Promise.resolve(null),
     result.international.hreflangs.length > 0 ? checkHreflangCluster(result.international.hreflangs, pageUrls) : Promise.resolve(null),
     canonicalTargetUrl ? checkCanonicalTarget(canonicalTargetUrl, finalUrl, robots) : Promise.resolve(null),
     llmsSample.length ? checkLinks(llmsSample, 5) : Promise.resolve(null),
+    checkStylesheets(html, finalUrl),
   ]);
 
   // ---- llms.txt: format and links (a proposal no search engine ranks on; recommendations only)
   const llmsLinks = settled(llmsLinksR);
+
+  // ---- CSS validation
+  const css = settled(cssR);
+  if (css) {
+    result.css = css;
+    const t = css.totals;
+    const real = t.parseErrors + t.unknownProperties + t.invalidValues;
+    if (real > 0) {
+      const ex = css.problems.slice(0, 6).map((p) => `• ${p.message}${p.line ? ` (line ${p.line})` : ''} in ${p.source.replace(/^https?:\/\/[^/]+/, '')}: ${p.snippet}`).join('\n');
+      issues.push({ ...issue('css-errors', 'low', 'Technical', `${real} CSS error(s) in ${css.files.filter((f) => f.errors).length} stylesheet(s)`, 'Stylesheets',
+        'Fix or remove the declarations: browsers ignore them, so the intended styling is not applied',
+        `Checked ${css.fetched} of ${css.linked} linked stylesheets and ${css.inlineBlocks} <style> block(s) against the CSS specifications. ${t.parseErrors} syntax error(s), ${t.unknownProperties} unknown propert${t.unknownProperties === 1 ? 'y' : 'ies'}, ${t.invalidValues} invalid value(s). CSS errors do not affect rankings directly; they matter when they break the layout.\n${ex}`), status: 'warning' as const });
+    }
+    const wrongType = (css.failed || []).filter((f) => /not text\/css/.test(f.reason));
+    if (wrongType.length) {
+      issues.push(issue('css-wrong-type', 'medium', 'Technical', `${wrongType.length} stylesheet(s) served with the wrong content type`, 'Stylesheets',
+        'Serve .css files as text/css', wrongType.map((f) => `• ${f.url}: ${f.reason}`).join('\n')));
+    }
+  }
   if (llmsLinks) {
     tech.llmsTxt.linkCheck = {
       checked: llmsLinks.length,
@@ -342,9 +363,9 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
   if (images) {
     result.images.imageSizeAnalysis = images;
     if (images.largeCount > 0) {
-      issues.push(issue('large-images', 'medium', 'Images', `${images.largeCount} image(s) larger than 500KB`, '<img src>',
-        'Compress images or serve responsive sizes',
-        `Medium priority. Large images slow down page loading.\nExamples:\n${images.largeList.map((img) => `• ${img.src} (${img.size})`).join('\n')}`));
+      issues.push(issue('large-images', 'medium', 'Images', `${images.largeCount} image(s) larger than 500 KB`, '<img src>',
+        'Compress them (WebP/AVIF, quality 75-85) and serve smaller files to phones with srcset',
+        `Large files delay the page, above all on mobile data, and hurt LCP when the image is the main visual. Measured ${images.checked} of ${images.candidates} images:\n${images.largeList.slice(0, 8).map((img) => `• ${img.src} (${img.size})`).join('\n')}`));
     }
     if (images.oldFormatCount > 0) {
       issues.push(issue('old-image-formats', 'low', 'Images', `${images.oldFormatCount} image(s) not in WebP/AVIF`, '<img src>',

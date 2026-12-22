@@ -16,6 +16,12 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 - ✅ Core Web Vitals via PageSpeed Insights: real-user LCP, INP and CLS (Chrome UX Report, page or whole site), Lighthouse lab metrics and category scores, the LCP element and the top improvements, for mobile and desktop. Runs after a URL audit and is stored with it (signed separately, so shared reports keep it)
 - ✅ Browser-rendered check: after a URL audit the page is loaded in headless Chromium at Google's smartphone width (412px) and compared with the HTML the server sent: title, meta description, canonical, robots, H1, word count, internal links, hreflang and schema types, each difference explained (Google renders JavaScript late and not always; AI crawlers do not run it at all). Also checks the rendered mobile layout (wider than the screen, viewport tag, crowded tap targets under 24px by WCAG 2.5.8, text under 12px), script errors and failed requests, and shows the first screen. Every browser connection goes through a local proxy that refuses private addresses, so DNS rebinding cannot reach internal hosts (`lib/render/`)
 - ✅ Mobile-first checks in the browser: the page is also rendered as a desktop browser, in parallel, and compared with the mobile version Google indexes: text, H1, internal links, structured data, hreflang, canonical, robots, title, description and images that exist only on desktop. Detects separate mobile URLs (m.example.com) and checks the canonical and `rel="alternate" media` pair, and dynamic serving without `Vary: User-Agent`. Finds pop-ups covering the screen 2.5 s after load (newsletter, app install, cookie and legal banners told apart, scroll lock noted) and re-measures the layout at 360px. These measurements replace the HTML guesses in the issue list and the Mobile and Indexing scores
+- ✅ Sitemap crawler lists every URL from the sitemap (index files included, up to 5,000) and audits them in batches of 50: scan the first 50, then the next 50, with score or error per URL, filters and a link to each page's report. Long batches wait out the rate limit instead of failing
+- ✅ Links list one row per target with every anchor text (image links show the alt text), rel attributes (nofollow, sponsored, ugc, noopener) and target. Links to the www variant or another subdomain of the same site count as internal, not external
+- ✅ Image file sizes for up to 40 images per page (HEAD, with a one-byte range request when HEAD gives no length; lazy-loaded images read from data-src and similar), shown in the image inventory; files over 500 KB are flagged
+- ✅ Technology: server-side language with its evidence (X-Powered-By, Server, session cookies, file extensions, CMS), CMS generator, WordPress plugins and themes, Joomla extensions and Drupal modules with versions where the asset URLs carry them, and front-end libraries (jQuery, Bootstrap, Swiper, GSAP, …)
+- ✅ Social signals: the site's own profiles linked from the page, share buttons and share widgets, embedded social content, link-preview readiness, and profiles missing from the schema `sameAs`
+- ✅ CSS validation of up to 10 linked stylesheets and all `<style>` blocks against the CSS specifications' grammar (css-tree): syntax errors, unknown properties and invalid values, with file and line. Vendor prefixes, old IE hacks, `var()` values, `@supports` feature tests and `@font-face` descriptors are handled, so only declarations browsers really drop are reported
 - ✅ Open Graph & Twitter Cards
 - ✅ Accessibility checks (ARIA, landmarks, contrast)
 - ✅ CMS & framework detection
@@ -33,7 +39,7 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 
 ## Requirements
 
-Node.js 22.22.2+ (22.x) or 24.15.0+ (24.x). Version 1.3.0 uses patched jsdom 31 and parse5 8.
+Node.js 22.22.2+ (22.x) or 24.15.0+ (24.x). Version 1.4.0 uses patched jsdom 31 and parse5 8.
 
 ## Configuration
 
@@ -59,7 +65,7 @@ The tool fetches URLs chosen by its users, so every outbound request goes throug
 - re-checks every redirect hop;
 - enforces an overall deadline and a body size limit.
 
-API routes are rate limited per client IP; Redis shares limits across instances when configured. Audit, crawl, sitemap and PageSpeed additionally share a global 60 calls/minute limit. Outbound HTTP/TLS budgets per request: audit 140 hops / 90s, crawl 100 hops / 90s, sitemap 45 hops / 60s. Redirects and fallbacks consume budget. Limits leave checks unverified, not passed.
+API routes are rate limited per client IP; Redis shares limits across instances when configured. Audit, crawl, sitemap and PageSpeed additionally share a global 60 calls/minute limit. Outbound HTTP/TLS budgets per request: audit 195 hops / 90s, crawl 100 hops / 90s, sitemap 45 hops / 60s. Redirects and fallbacks consume budget. Limits leave checks unverified, not passed.
 
 CI runs `node scripts/audit.mjs`: `npm audit` on production dependencies that fails on high or critical advisories. An advisory can be accepted only through `.github/audit-allowlist.json`, with a reason and an expiry date; once the date passes, CI fails again until someone re-checks it.
 
@@ -94,7 +100,7 @@ npm start
 
 ---
 
-## Audit semantics (v1.3.0)
+## Audit semantics (v1.4.0)
 
 - The interface, API health and newly exported reports use the package version.
 - Reports distinguish passed, failed, warning, not-tested and not-applicable. Advisory findings do not reduce the SEO score. The score is not a Google ranking metric and cannot measure an incomplete audit's quality.

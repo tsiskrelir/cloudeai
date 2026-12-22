@@ -7,7 +7,7 @@ export const COLORS = {
   highlight: '#ff00ff',
 };
 
-export const ALL_SECTIONS = ['overview', 'issues', 'passed', 'sitemap', 'technical', 'content', 'security', 'international', 'links', 'images', 'schema', 'social', 'platform', 'accessibility', 'dom', 'pagespeed', 'rendered', 'performance', 'ai', 'geo', 'trust', 'mobile', 'robots', 'loaded-files'];
+export const ALL_SECTIONS = ['overview', 'issues', 'passed', 'sitemap', 'technical', 'content', 'security', 'international', 'links', 'images', 'schema', 'social', 'platform', 'css', 'accessibility', 'dom', 'pagespeed', 'rendered', 'performance', 'ai', 'geo', 'trust', 'mobile', 'robots', 'loaded-files'];
 
 // Severity helpers
 export const getScoreColor = (s: number) => s >= 90 ? '#10b981' : s >= 70 ? '#f59e0b' : s >= 50 ? '#f97316' : '#ef4444';

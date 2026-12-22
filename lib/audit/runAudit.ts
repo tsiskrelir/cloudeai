@@ -13,6 +13,7 @@ import { analyzeAccessibility } from './analyzers/accessibility';
 import { analyzePerformance } from './analyzers/performance';
 import { analyzeSecurity } from './analyzers/security';
 import { analyzePlatform } from './analyzers/platform';
+import { analyzeStack, analyzeSocialSignals } from './analyzers/stack';
 import { analyzeTrustSignals } from './analyzers/trust';
 import { analyzeMobile } from './analyzers/mobile';
 import { analyzeExternalResources } from './analyzers/externalResources';
@@ -96,6 +97,8 @@ function analyzeDocument(doc: Document, html: string, sourceUrl: string, options
       passedChecks: passed.length,
     },
     technical, international, content: contentData, links, images, schema, social, accessibility, dom: domData, performance, security, platform, trustSignals, mobile, externalResources, urlStructure, geo,
+    techStack: analyzeStack(doc, html, options?.headers, platform, sourceUrl),
+    socialSignals: analyzeSocialSignals(doc, html, social),
     pageType,
     issues, passed,
   });

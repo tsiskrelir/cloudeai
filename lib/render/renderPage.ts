@@ -173,7 +173,7 @@ function renderCheck(r: RenderedAudit): VerificationCheck {
   const found = [...problems, ...warnings].join('; ');
   const status = problems.length ? 'failed' : warnings.length ? 'warning' : 'passed';
   const desktop = r.parity ? ` Compared with the desktop version (${r.parity.serving === 'separate-urls' ? 'separate mobile URL' : r.parity.serving === 'dynamic' ? 'different HTML per device' : 'same HTML, responsive'}).` : r.desktop?.error ? ' Desktop version not compared.' : '';
-  return { id: 'mobile-render', label, status, evidence: `Rendered in Chromium at ${VIEWPORT.width}px and ${NARROW.width}px.${desktop} ${found ? found[0].toUpperCase() + found.slice(1) + '.' : 'No layout overflow or pop-ups; content, links and head tags match the HTML and the desktop version.'}` };
+  return { id: 'mobile-render', label, status, evidence: `Rendered in Chromium at ${VIEWPORT.width}px and ${NARROW.width}px.${desktop} ${found ? found[0].toUpperCase() + found.slice(1) + '.' : `No layout overflow or pop-ups; content, links and head tags match the HTML${r.parity ? ' and the desktop version' : ''}.`}` };
 }
 
 type Page = Awaited<ReturnType<Browser['newPage']>>;
@@ -265,6 +265,8 @@ export async function renderPage(url: string): Promise<RenderedAudit> {
     out.failedRequests = failedUrls;
 
     const d = await desktopRun;
+    // A block or error page for the desktop browser says nothing about the desktop version.
+    if (d.desktop.status && d.desktop.status >= 400) d.desktop = { finalUrl: d.desktop.finalUrl, status: d.desktop.status, error: `The desktop browser got HTTP ${d.desktop.status} (often bot protection), so the versions were not compared.` };
     out.desktop = d.desktop;
     if (d.desktop.snapshot && out.rendered && d.desktop.finalUrl) {
       out.parity = compareMobileDesktop(out.rendered, d.desktop.snapshot, { mobile: out.finalUrl, desktop: d.desktop.finalUrl }, {

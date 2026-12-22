@@ -5,6 +5,7 @@ import { Icons } from './Icons';
 import { COLORS, safeHref } from './constants';
 import { Section } from './Section';
 import type { AuditResult } from './types';
+import type { LinkItem } from '@/lib/audit/types';
 
 interface LinksSectionProps {
   results: AuditResult;
@@ -38,44 +39,12 @@ export const LinksSection = ({ results, expanded, setExpanded }: LinksSectionPro
 
       {/* Internal Links */}
       {results.links.internalUrls && results.links.internalUrls.length > 0 && (
-        <div className="mt-4">
-          <details className="group">
-            <summary className="cursor-pointer font-medium text-green-800 hover:text-green-600">
-              Internal Links ({results.links.internalUrls.length}) <span className="text-gray-400 text-sm">click to expand</span>
-            </summary>
-            <div className="mt-2 p-4 bg-green-50 border border-green-200 rounded-lg max-h-64 overflow-auto">
-              <div className="space-y-1">
-                {results.links.internalUrls.map((link, i) => (
-                  <div key={i} className="text-sm">
-                    <a href={safeHref(link.href, results.url)} target="_blank" rel="noopener noreferrer" className="text-green-700 hover:underline break-all">{link.href}</a>
-                    {link.text && <span className="text-gray-500 ml-2">({link.text})</span>}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </details>
-        </div>
+        <LinkList title="Internal links" tone="green" links={results.links.internalUrls} baseUrl={results.url} total={results.links.internalTargetCount} />
       )}
 
       {/* External Links */}
       {results.links.externalUrls && results.links.externalUrls.length > 0 && (
-        <div className="mt-4">
-          <details className="group">
-            <summary className="cursor-pointer font-medium hover:text-blue-600" style={{ color: COLORS.primary }}>
-              External Links ({results.links.externalUrls.length}) <span className="text-gray-400 text-sm">click to expand</span>
-            </summary>
-            <div className="mt-2 p-4 border rounded-lg max-h-64 overflow-auto" style={{ backgroundColor: `${COLORS.secondary}10`, borderColor: `${COLORS.secondary}30` }}>
-              <div className="space-y-1">
-                {results.links.externalUrls.map((link, i) => (
-                  <div key={i} className="text-sm">
-                    <a href={safeHref(link.href, results.url)} target="_blank" rel="noopener noreferrer" className="hover:underline break-all" style={{ color: COLORS.primary }}>{link.href}</a>
-                    {link.text && <span className="text-gray-500 ml-2">({link.text})</span>}
-                  </div>
-                ))}
-              </div>
-            </div>
-          </details>
-        </div>
+        <LinkList title="External links" tone="blue" links={results.links.externalUrls} baseUrl={results.url} total={results.links.externalTargetCount} />
       )}
 
       {/* Redirected Links (301/302) */}
@@ -150,5 +119,50 @@ export const LinksSection = ({ results, expanded, setExpanded }: LinksSectionPro
         </div>
       )}
     </Section>
+  );
+};
+
+const REL_STYLE: Record<string, string> = {
+  nofollow: 'bg-gray-200 text-gray-800', sponsored: 'bg-purple-100 text-purple-800', ugc: 'bg-indigo-100 text-indigo-800',
+  noopener: 'bg-gray-100 text-gray-600', noreferrer: 'bg-gray-100 text-gray-600', external: 'bg-gray-100 text-gray-600',
+};
+
+/** One row per target URL: how often it is linked, with which anchor texts and attributes. */
+const LinkList = ({ title, tone, links, baseUrl, total }: { title: string; tone: 'green' | 'blue'; links: LinkItem[]; baseUrl: string; total?: number }) => {
+  const nofollow = links.filter((l) => /\b(nofollow|sponsored|ugc)\b/.test(l.rel || '')).length;
+  return (
+    <div className="mt-4">
+      <details className="group">
+        <summary className={`cursor-pointer font-medium ${tone === 'green' ? 'text-green-800 hover:text-green-600' : 'text-blue-900 hover:text-blue-700'}`}>
+          {title} ({links.length}{total && total > links.length ? ` of ${total}` : ''} URLs{nofollow ? `, ${nofollow} nofollow/sponsored/ugc` : ''}) <span className="text-gray-400 text-sm">click to expand</span>
+        </summary>
+        <div className={`mt-2 border rounded-lg max-h-96 overflow-auto ${tone === 'green' ? 'border-green-200' : 'border-blue-200'}`}>
+          <table className="w-full text-sm">
+            <thead className={`sticky top-0 text-left text-xs text-gray-600 ${tone === 'green' ? 'bg-green-50' : 'bg-blue-50'}`}>
+              <tr><th className="p-2">URL</th><th className="p-2">Anchor text</th><th className="p-2">Attributes</th><th className="p-2 text-right">Links</th></tr>
+            </thead>
+            <tbody className="divide-y divide-gray-100 bg-white">
+              {links.map((link) => (
+                <tr key={link.href} className="align-top">
+                  <td className="p-2 break-all max-w-md">
+                    <a href={safeHref(link.href, baseUrl)} target="_blank" rel="noopener noreferrer" className={`hover:underline ${tone === 'green' ? 'text-green-700' : 'text-blue-700'}`}>{link.href}</a>
+                    {link.otherHost && <span className="ml-1 text-xs text-gray-500">(other host, same site)</span>}
+                  </td>
+                  <td className="p-2 text-gray-700">{(link.anchors?.length ? link.anchors : [link.text]).filter(Boolean).map((a, i) => <div key={i} className={a.startsWith('[') ? 'italic text-gray-500' : ''}>{a}</div>)}{!link.text && !link.anchors?.length && <span className="italic text-red-600">no anchor text</span>}</td>
+                  <td className="p-2">
+                    <div className="flex flex-wrap gap-1">
+                      {(link.rel || '').split(' ').filter(Boolean).map((r) => <span key={r} className={`px-1.5 py-0.5 rounded text-xs ${REL_STYLE[r] || 'bg-gray-100 text-gray-600'}`}>{r}</span>)}
+                      {link.target && <span className="px-1.5 py-0.5 rounded text-xs bg-amber-50 text-amber-800">target={link.target}</span>}
+                      {!link.rel && !link.target && <span className="text-xs text-gray-400">follow</span>}
+                    </div>
+                  </td>
+                  <td className="p-2 text-right text-gray-600">{link.count ?? 1}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+    </div>
   );
 };

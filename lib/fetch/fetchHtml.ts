@@ -214,72 +214,64 @@ export function securityHeadersFrom(headers: IncomingHttpHeaders, isHttps: boole
   return { headers: found, score, issues };
 }
 
+export const LARGE_IMAGE_BYTES = 500 * 1024;
+
+/** File size from response headers: Content-Length, or the total in Content-Range of a ranged answer. */
+function sizeFromHeaders(headers: IncomingHttpHeaders): number | null {
+  const range = String(headers['content-range'] || '').match(/\/(\d+)\s*$/);
+  if (range) return Number(range[1]);
+  const len = Number(headers['content-length']);
+  return Number.isFinite(len) && headers['content-length'] !== undefined ? len : null;
+}
+
 export async function checkImageSize(
   images: { src: string; alt: string }[],
-  concurrency = 3
+  concurrency = 6
 ): Promise<{
   checked: number;
   largeCount: number;
   oldFormatCount: number;
   largeList: { src: string; size: string; type: string | null }[];
   oldFormatList: { src: string; type: string | null }[];
+  sizes: { src: string; bytes: number; type: string | null }[];
+  candidates: number;
 }> {
-  const largeList: { src: string; size: string; type: string | null }[] = [];
-  const oldFormatList: { src: string; type: string | null }[] = [];
-  let checked = 0;
-
-  const LARGE_SIZE_THRESHOLD = 500 * 1024; // 500KB
+  const sizes: { src: string; bytes: number; type: string | null }[] = [];
   const oldFormats = ['image/jpeg', 'image/png', 'image/gif', 'image/bmp'];
   // Converting icons and flags gains nothing measurable.
   const OLD_FORMAT_MIN_BYTES = 10 * 1024;
   const unique = [...new Map(images.map((img) => [img.src, img])).values()];
 
   for (let i = 0; i < unique.length; i += concurrency) {
-    const batch = unique.slice(i, i + concurrency);
     await Promise.all(
-      batch.map(async (img) => {
+      unique.slice(i, i + concurrency).map(async (img) => {
         try {
-          const res = await requestUrl({
-            url: img.src,
-            method: 'HEAD',
-            timeout: 5000,
-            readBody: false,
-          });
-
-          if (res.status === 200 && /^image\//i.test(String(res.headers['content-type'] || '')) && res.headers['content-length'] !== undefined && Number.isFinite(Number(res.headers['content-length']))) {
-            checked++;
-            const contentLength = parseInt(res.headers['content-length'] || '0', 10);
-            const contentType = res.headers['content-type'] || null;
-
-            if (contentLength > LARGE_SIZE_THRESHOLD) {
-              const sizeKB = Math.round(contentLength / 1024);
-              largeList.push({
-                src: img.src,
-                size: `${sizeKB}KB`,
-                type: contentType,
-              });
-            }
-
-            if (contentType && oldFormats.some(f => contentType.includes(f)) && contentLength >= OLD_FORMAT_MIN_BYTES) {
-              oldFormatList.push({
-                src: img.src,
-                type: contentType,
-              });
-            }
+          let res = await requestUrl({ url: img.src, method: 'HEAD', timeout: 5000, readBody: false });
+          let bytes = res.status === 200 ? sizeFromHeaders(res.headers) : null;
+          // Some servers and CDNs send no length for HEAD: ask for one byte and read the total from Content-Range.
+          if (bytes === null && (res.status === 200 || res.status === 405 || res.status === 403)) {
+            res = await requestUrl({ url: img.src, method: 'GET', timeout: 5000, readBody: false, headers: { Range: 'bytes=0-0' } });
+            bytes = res.status === 206 || res.status === 200 ? sizeFromHeaders(res.headers) : null;
           }
+          const type = String(res.headers['content-type'] || '') || null;
+          if (bytes !== null && (!type || /^image\//i.test(type))) sizes.push({ src: img.src, bytes, type });
         } catch {
-          // Ignore errors
+          // Not measurable: left out, never counted as small.
         }
       })
     );
   }
 
+  const large = sizes.filter((x) => x.bytes > LARGE_IMAGE_BYTES).sort((a, b) => b.bytes - a.bytes);
+  const old = sizes.filter((x) => x.type && oldFormats.some((f) => x.type!.includes(f)) && x.bytes >= OLD_FORMAT_MIN_BYTES);
   return {
-    checked,
-    largeCount: largeList.length,
-    oldFormatCount: oldFormatList.length,
-    largeList: largeList.slice(0, 10),
-    oldFormatList: oldFormatList.slice(0, 10),
+    checked: sizes.length,
+    largeCount: large.length,
+    oldFormatCount: old.length,
+    largeList: large.slice(0, 20).map((x) => ({ src: x.src, size: `${Math.round(x.bytes / 1024)}KB`, type: x.type })),
+    oldFormatList: old.slice(0, 20).map((x) => ({ src: x.src, type: x.type })),
+    sizes,
+    candidates: images.length,
   };
 }
 
