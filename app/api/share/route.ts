@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { rateLimit } from '@/lib/security/rateLimit';
 import { readJsonBody, BodyError } from '@/lib/security/body';
-import { verifyResult } from '@/lib/security/signature';
+import { verifyResult, verifyAttachments } from '@/lib/security/signature';
 import { saveShare, loadShare } from '@/lib/storage/shareStore';
 
 const MAX_PAYLOAD_BYTES = 1024 * 1024; // 1MB per shared audit
@@ -36,6 +36,9 @@ export async function POST(request: NextRequest) {
         { status: 400 }
       );
     }
+
+    // PageSpeed and rendering results are signed on their own; unsigned ones are dropped.
+    verifyAttachments(audit as Record<string, unknown>);
 
     const id = crypto.randomBytes(12).toString('hex');
     await saveShare(id, audit);

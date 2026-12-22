@@ -20,7 +20,9 @@ const GOOD_PAGES: { file: string; url: string; acceptable: string[] }[] = [
   {
     file: 'good-fr.html',
     url: 'https://maison-dupont.fr/',
-    acceptable: [],
+    // True recommendations for a home page (unscored): the Bakery markup has no
+    // logo or image, and there is no WebSite markup for Google's site name.
+    acceptable: ['page-type-organization-markup', 'page-type-website-markup'],
   },
   {
     file: 'external-css.html',

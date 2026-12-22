@@ -29,16 +29,6 @@ export const headerValue = (headers: AuditOptions['headers'], name: string): str
   return Array.isArray(v) ? v.join(', ') : v;
 };
 
-export function getCanonicalLinks(doc: Document): HTMLLinkElement[] {
-  const links = Array.from(doc.querySelectorAll<HTMLLinkElement>('head link[rel]'));
-  return links.filter((link) => {
-    const rel = link.getAttribute('rel');
-    if (!rel) return false;
-    return rel
-      .split(/\s+/)
-      .some((token) => token.toLowerCase() === 'canonical');
-  });
-}
 
 /**
  * URL identity, not canonicalisation: keep scheme, port, host, path case,

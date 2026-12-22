@@ -16,7 +16,7 @@ export function collectPassed(data: PageAnalysis): string[] {
   if (social.isComplete) passed.push('Open Graph complete ✓');
   if (social.twitter.card) passed.push('Twitter Card ✓');
   if (accessibility.hasLangAttribute) passed.push(`lang: ${technical.language} ✓`);
-  if (technical.canonical.valid && technical.canonical.count === 1) passed.push('Single valid canonical declaration ✓');
+  if (technical.canonical.valid && (technical.canonical.distinctCount ?? 1) === 1 && technical.canonical.count <= 1 && !technical.canonical.bodyCount) passed.push(`Single valid canonical declaration${technical.canonical.source === 'header' ? ' (HTTP Link header)' : ''} ✓`);
   if (technical.viewport.isMobileOptimized) passed.push('Viewport ✓');
   if (technical.favicon) passed.push('Favicon ✓');
   if (technical.appleTouchIcon) passed.push('Apple Touch Icon ✓');

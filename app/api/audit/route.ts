@@ -22,6 +22,8 @@ import {
 } from '@/lib/fetch/fetchHtml';
 import { loadSitemaps, sitemapContains, validateSitemapSample, normalizeForMatch } from '@/lib/fetch/sitemap';
 import { parseRobotsTxt } from '@/lib/checks/robots';
+import { checkCanonicalTarget } from '@/lib/fetch/canonicalTarget';
+import { canonicalTargetIssues } from '@/lib/checks/canonical';
 import { checkHreflangCluster, codesForPage } from '@/lib/fetch/hreflangCluster';
 import { hreflangClusterIssues } from '@/lib/audit/hreflangIssues';
 import { requestUrl } from '@/lib/fetch/request';
@@ -153,10 +155,12 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
   // ---- independent network checks, each allowed to fail on its own
   const linkTargets = dedupeLinks([...(result.links.paginationUrls || []), ...(result.links.internalUrls || [])]).slice(0, 20);
   const externalTargets = dedupeLinks(result.links.externalUrls || []).slice(0, 15);
-  const canonicalAbs = absolute(tech.canonical.href, finalUrl);
+  const canonicalAbs = tech.canonical.resolved ?? absolute(tech.canonical.href, finalUrl);
+  // Fetch the canonical only when it is another URL: this page itself was just fetched.
+  const canonicalTargetUrl = canonicalAbs && tech.canonical.isSelf === false && (tech.canonical.distinctCount ?? 1) === 1 ? canonicalAbs : null;
   // The fetched URL and the canonical it declares: return links to either count (see analyzeInternational).
   const pageUrls = [finalUrl, canonicalAbs];
-  const [internalR, externalR, sslR, wwwR, httpsR, imagesR, faviconR, sitemapSampleR, hreflangR] = await Promise.allSettled([
+  const [internalR, externalR, sslR, wwwR, httpsR, imagesR, faviconR, sitemapSampleR, hreflangR, canonicalR] = await Promise.allSettled([
     checkLinks(linkTargets, 5),
     checkLinks(externalTargets, 3),
     isHttps ? checkSSLCertificate(finalUrl) : Promise.resolve(null),
@@ -166,7 +170,17 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
     tech.favicon ? Promise.resolve(true) : hasFaviconIco(base),
     sitemapResult?.found ? validateSitemapSample(sitemapResult, 20) : Promise.resolve(null),
     result.international.hreflangs.length > 0 ? checkHreflangCluster(result.international.hreflangs, pageUrls) : Promise.resolve(null),
+    canonicalTargetUrl ? checkCanonicalTarget(canonicalTargetUrl, finalUrl, robots) : Promise.resolve(null),
   ]);
+
+  // ---- canonical: can Google use the URL this page points to?
+  const canonicalTarget = settled(canonicalR);
+  if (canonicalTarget) {
+    tech.canonical.target = canonicalTarget;
+    const found = canonicalTargetIssues(canonicalTarget);
+    issues.push(...found.issues);
+    result.passed.push(...found.passed);
+  }
 
   // ---- favicon: browsers fall back to /favicon.ico
   if (settled(faviconR) && !tech.favicon) {
@@ -347,6 +361,8 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
     check('headers', 'HTTP security headers', sec.issues.length ? 'warning' : 'passed', sec.issues.join('; ') || 'Configured security headers present.'),
     check('image-http', 'Image response size and format', !imgTotal ? 'not-applicable' : images?.largeCount || images?.oldFormatCount ? 'warning' : images?.checked === imgTotal ? 'passed' : 'not-tested', `${images?.checked || 0} of ${imgTotal} URLs with verified image type and size; maximum 10 sampled.`),
     check('hreflang-http', 'Hreflang reciprocal targets', !result.international.hreflangs.length ? 'not-applicable' : issues.some(i => i.id.startsWith('hreflang-') && i.status !== 'warning') ? 'failed' : clusterComplete && cluster!.alternates.every(a => a.returnLink && !a.noindex && !a.canonicalIsOther) ? 'passed' : 'not-tested', cluster ? `${cluster.checked} of ${cluster.total} alternate targets checked.` : 'No verified alternate responses.'),
+    check('canonical-http', 'Canonical target HTTP/indexability verification', !canonicalTargetUrl ? 'not-applicable' : !canonicalTarget || canonicalTarget.state === 'unverified' ? 'not-tested' : issues.some(i => /^canonical-(redirects|broken|target-noindex|blocked|not-html)$/.test(i.id)) ? 'failed' : canonicalTarget.canonicalIsOther ? 'warning' : 'passed',
+      !canonicalTargetUrl ? (tech.canonical.isSelf ? 'The canonical is this page.' : 'No single canonical to another URL.') : canonicalTarget ? `${canonicalTarget.url}: ${canonicalTarget.status ? `HTTP ${canonicalTarget.status}` : canonicalTarget.error || 'no response'}${canonicalTarget.location ? ` → ${canonicalTarget.location}` : ''}.` : 'Not checked.'),
     check('host-redirect', 'WWW and HTTPS redirect behavior', www?.bothAccessible || (https?.httpAccessible && !https.httpRedirectsToHttps) ? 'warning' : 'not-tested', 'A failed or inaccessible alternate host is not proof of a correct redirect.'),
   ];
   return finalizeAudit(result, network);

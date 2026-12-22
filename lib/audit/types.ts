@@ -1,4 +1,6 @@
 // lib/audit/types.ts
+import type { AiStyleData } from '../checks/aiStyle';
+import type { PageSpeedRun } from '../fetch/pagespeed';
 
 /* ============================================================================
  * CORE ENUMS & PRIMITIVES
@@ -37,11 +39,54 @@ export interface SiteTreeNode {
 export type CheckStatus = 'passed' | 'failed' | 'warning' | 'not-tested' | 'not-applicable';
 export interface VerificationCheck { id: string; label: string; status: CheckStatus; evidence: string }
 
+export type CategoryId = 'indexing' | 'onpage' | 'content' | 'structured' | 'links' | 'performance' | 'mobile' | 'international' | 'security' | 'ai';
+
+export interface CategoryScore {
+  id: CategoryId;
+  label: string;
+  /** 0-100, by the same rules as the overall score, applied to this area's issues. */
+  score: number;
+  /** Importance for this page type, 1 (minor) to 3 (major). */
+  weight: number;
+  /** False when the area does not apply (International without hreflang). */
+  applicable: boolean;
+  issues: number;
+  warnings: number;
+  /** How the figure was reached, in words. */
+  basis: string;
+}
+
+export type PageType = 'home' | 'article' | 'product' | 'category' | 'local-business' | 'service' | 'event' | 'contact' | 'about' | 'legal' | 'other';
+
+export interface PageTypeExpectation {
+  id: string;
+  label: string;
+  /** null: could not be judged. */
+  met: boolean | null;
+  detail?: string;
+}
+
+export interface PageTypeData {
+  type: PageType;
+  label: string;
+  confidence: 'high' | 'medium' | 'low';
+  /** What pointed to this type. */
+  evidence: string[];
+  /** Area weights for this type (overrides of the defaults). */
+  weights: Partial<Record<CategoryId, number>>;
+  /** What this kind of page should have, checked. */
+  expectations: PageTypeExpectation[];
+  /** One line on what matters most for this kind of page. */
+  focus: string;
+}
+
 export interface AuditIssue {
   readonly status?: 'warning' | 'failed';
   readonly id: string;
   readonly severity: Severity;
   readonly category: string;
+  /** Score area, when it cannot be told from id and category. */
+  readonly group?: CategoryId;
   readonly issue: string;
   readonly location: string;
   readonly fix: string;
@@ -70,16 +115,50 @@ export interface TextMeta {
   isOptimal: boolean;
 }
 
+export interface CanonicalTargetCheck {
+  url: string;
+  status: number;
+  /** ok: 2xx; redirect: 3xx; broken: 404/410; unverified: timeout, bot wall, 5xx. */
+  state: 'ok' | 'redirect' | 'broken' | 'unverified';
+  location?: string;
+  error?: string;
+  contentType?: string | null;
+  notHtml?: boolean;
+  noindex?: boolean;
+  /** The canonical the target itself declares. */
+  canonical?: string | null;
+  canonicalIsOther?: boolean;
+  blockedByRobots?: boolean;
+}
+
+export interface CanonicalData {
+  /** The canonical as written (HTML <head> first, else the HTTP Link header). */
+  href: string | null;
+  /** Number of canonical tags in <head>. */
+  count: number;
+  isCrossDomain: boolean;
+  valid?: boolean;
+  /** Absolute canonical URL, when valid. Missing in reports saved before v1.2. */
+  resolved?: string | null;
+  source?: 'html' | 'header' | null;
+  headerHref?: string | null;
+  /** Canonical tags outside <head>, which Google ignores. */
+  bodyCount?: number;
+  /** Different URLs declared across <head> and the Link header. */
+  distinctCount?: number;
+  /** True when the canonical is this URL; null when the page URL is unknown (pasted HTML). */
+  isSelf?: boolean | null;
+  relative?: boolean;
+  ogUrl?: string | null;
+  /** URL audits: the fetched canonical URL, when it is not this page. */
+  target?: CanonicalTargetCheck;
+}
+
 export interface TechnicalData {
   title: TextMeta;
   metaDesc: TextMeta;
 
-  canonical: {
-    href: string | null;
-    count: number;
-    isCrossDomain: boolean;
-    valid?: boolean;
-  };
+  canonical: CanonicalData;
 
   robots: {
     meta: string | null;
@@ -240,8 +319,11 @@ export interface ContentData {
   titleH1Duplicate: boolean;
   duplicateParagraphs: number;
 
+  /** AI-style figure (0 when not assessed); kept for saved reports. Prefer aiStyle. */
   aiScore: number;
   aiPhrases: string[];
+  /** Writing-style signals typical of model text. Missing in reports saved before v1.2. */
+  aiStyle?: AiStyleData;
 
   readability: ReadabilityData;
   keywordDensity: KeywordDensityItem[];
@@ -802,12 +884,71 @@ export interface GeoData {
   schemaPageMismatches: string[];
 }
 
+/** One field compared between the server HTML and the browser-rendered page. */
+export interface RenderDifference {
+  id: string;
+  label: string;
+  raw: string;
+  rendered: string;
+  /** What it means for search: 'high' when Google may miss or misread it without rendering. */
+  impact: 'high' | 'medium' | 'low';
+  note: string;
+}
+
+/** The page loaded in headless Chromium (mobile viewport), compared with the HTML the server sent. */
+export interface RenderedAudit {
+  url: string;
+  finalUrl?: string;
+  fetchedAt: string;
+  durationMs?: number;
+  status?: number | null;
+  error?: string;
+  raw?: RenderSnapshot;
+  rendered?: RenderSnapshot;
+  differences?: RenderDifference[];
+  /** Script errors thrown while the page loaded. */
+  jsErrors?: string[];
+  /** Requests the page made that failed (URL and reason). */
+  failedRequests?: string[];
+  /** Connections the proxy refused: private addresses, other ports, or over the size limit. */
+  refusedConnections?: number;
+  mobile?: { viewportWidth: number; documentWidth: number; horizontalOverflow: boolean; overflowElements?: string[]; viewportMeta: string | null; smallTapTargets: number; smallText: number; smallTextShare: number; tapTargetExamples: string[] };
+  /** Small JPEG of the mobile viewport, as a data URL. */
+  screenshot?: string;
+  /** Replaces the audit's 'mobile-render' verification check. */
+  check?: VerificationCheck;
+  signature?: string;
+}
+
+export interface RenderSnapshot {
+  title: string;
+  metaDescription: string;
+  canonical: string | null;
+  robots: string;
+  lang: string | null;
+  h1: string[];
+  wordCount: number;
+  internalLinks: number;
+  hreflangs: number;
+  schemaTypes: string[];
+}
+
 export interface AuditResult {
   version?: string;
   checks?: VerificationCheck[];
   url: string;
   /** Server HMAC over the result; required to create a share link. */
   signature?: string;
+  /** Detected kind of page and what it should have. Missing in reports saved before v1.2. */
+  pageType?: PageTypeData;
+  /** Scores per area. Missing in reports saved before v1.2; the browser recomputes them from issues. */
+  categoryScores?: CategoryScore[];
+  /** Weighted average of categoryScores by the page type's weights. */
+  profileScore?: number;
+  /** PageSpeed Insights runs, added after the audit; each signed on its own (not covered by `signature`). */
+  pageSpeed?: { mobile?: PageSpeedRun; desktop?: PageSpeedRun };
+  /** Browser-rendered check, added after the audit; signed on its own. */
+  rendered?: RenderedAudit;
   score: number;
   timestamp: string;
   fetchMethod: FetchMethod;

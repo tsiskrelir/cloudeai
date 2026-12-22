@@ -3,6 +3,7 @@ import type { AnalyzedContent } from '../shared';
 import { PATTERNS } from '../../checks/patterns';
 import { detectLanguage, contradictsDeclared, baseLang, dominantScript, expectedScript, scriptCounts } from '../../checks/language';
 import { calculateReadability, readabilitySupported } from '../../checks/readability';
+import { analyzeAiStyle } from '../../checks/aiStyle';
 
 function getReadableText(doc: Document): string {
   // Clone body to avoid modifying original
@@ -24,6 +25,48 @@ function getReadableText(doc: Document): string {
   text = text.replace(/function\s*\([^)]*\)/g, ''); // Remove function signatures
 
   return text;
+}
+
+const NON_CONTENT = 'nav, header, footer, aside, [role="navigation"], form, script, style, noscript, template, [hidden], [aria-hidden="true"]';
+const BLOCK_TAGS = 'p, li, blockquote, dd, div, section, article, main, td, th, table, ul, ol, dl, h1, h2, h3, h4, h5, h6, pre, figure, header, footer, nav, aside, form';
+const asSentence = (t: string) => (/[.!?…:;]$/.test(t) ? t : `${t}.`);
+const proseText = (el: Element) => (el.textContent || '').replace(/\s+/g, ' ').trim();
+
+/**
+ * Running text as paragraphs: menus, buttons and footers have no sentence
+ * punctuation and would read as one endless "sentence". Pages built from
+ * <div>s or <br> breaks instead of <p> fall back to text-only blocks.
+ */
+function getProseBlocks(doc: Document): { text: string }[] {
+  const fromParagraphs = Array.from(doc.querySelectorAll('p, li, blockquote, dd'))
+    .filter((el) => !el.closest(NON_CONTENT) && !el.querySelector('p, li'))
+    .map(proseText)
+    .filter((t) => t.split(' ').length >= 8);
+  const words = fromParagraphs.join(' ').split(' ').length;
+  if (words >= 150 || !doc.body) return fromParagraphs.map((t) => ({ text: asSentence(t) }));
+
+  // Inline text runs between block elements; two <br>s in a row also end a
+  // paragraph (hand-written pages, page builders that use <div> or <br>).
+  const blocks: string[] = [];
+  const isBlock = (n: Node): n is Element => n.nodeType === 1 && ((n as Element).matches(BLOCK_TAGS) || !!(n as Element).querySelector(BLOCK_TAGS));
+  const walk = (el: Element) => {
+    if (el.matches(NON_CONTENT)) return;
+    let run = '';
+    let breaks = 0;
+    const flush = () => { const t = run.replace(/\s+/g, ' ').trim(); if (t.split(' ').length >= 8) blocks.push(t); run = ''; };
+    el.childNodes.forEach((n) => {
+      if (isBlock(n)) { flush(); walk(n); breaks = 0; return; }
+      if (n.nodeType === 1 && (n as Element).tagName === 'BR') { breaks += 1; if (breaks >= 2) flush(); else run += ' '; return; }
+      if (n.nodeType === 3 && !(n.textContent || '').trim()) return;
+      if (n.nodeType === 1 && (n as Element).matches(NON_CONTENT)) return;
+      breaks = 0;
+      run += n.textContent || '';
+    });
+    flush();
+  };
+  walk(doc.body);
+  const fallback = blocks.filter((t, i) => blocks.indexOf(t) === i);
+  return (fallback.join(' ').split(' ').length > words ? fallback : fromParagraphs).map((t) => ({ text: asSentence(t) }));
 }
 
 export function analyzeContent(doc: Document, htmlLower: string, title: string, htmlLang: string | null): AnalyzedContent {
@@ -60,32 +103,15 @@ export function analyzeContent(doc: Document, htmlLower: string, title: string, 
     : readabilitySupported(detectedLanguage) ? detectedLanguage : null;
   // Readability is measured on running text only: menus, buttons and footers have no
   // sentence punctuation and would read as one endless "sentence".
-  const prose = Array.from(doc.querySelectorAll('p, li, blockquote, dd'))
-    .filter((el) => !el.closest('nav, header, footer, aside, [role="navigation"], form') && !el.querySelector('p, li'))
-    .map((el) => (el.textContent || '').replace(/\s+/g, ' ').trim())
-    .filter((t) => t.split(' ').length >= 8)
-    .map((t) => (/[.!?…:;]$/.test(t) ? t : `${t}.`))
-    .join(' ');
+  const proseBlocks = getProseBlocks(doc);
+  const prose = proseBlocks.map((b) => b.text).join(' ');
   const readability = calculateReadability(prose, readabilityLanguage);
 
-  // "AI phrase" density: informational only, and only for languages with a list.
-  let aiScore = 0;
-  const aiPhrases: string[] = [];
-  const contentLang = (declaredLanguage || (languageGuess.confident ? detectedLanguage : null))?.toLowerCase().split('-')[0];
-  const phraseList = contentLang === 'en' ? PATTERNS.AI_PHRASES : contentLang === 'de' ? PATTERNS.AI_PHRASES_DE : null;
-  if (phraseList && wordCount > 0) {
-    let hits = 0;
-    phraseList.forEach((phrase) => {
-      const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/'/g, "['’]");
-      const matches = bodyText.match(new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, 'giu'));
-      if (matches) {
-        hits += matches.length;
-        aiPhrases.push(`"${phrase}" (${matches.length}x)`);
-      }
-    });
-    // Phrases per 1,000 words; 10 or more per 1,000 words reads as 100.
-    aiScore = Math.min(100, Math.round((hits / wordCount) * 1000 * 10));
-  }
+  // AI-style signals: informational only, never scored.
+  const contentLang = (declaredLanguage && !declaredIsWrong ? declaredLanguage : null) || (languageGuess.confident ? detectedLanguage : null);
+  const aiStyle = analyzeAiStyle(proseBlocks, bodyText, contentLang);
+  const aiScore = aiStyle.score ?? 0;
+  const aiPhrases = aiStyle.phrases;
 
   // Title language: only flag a different writing system (Latin title on a
   // Cyrillic page, etc.). Brand names and loanwords make word-level checks unreliable.
@@ -146,6 +172,6 @@ export function analyzeContent(doc: Document, htmlLower: string, title: string, 
     .slice(0, 10)
     .map(([phrase, count]) => ({ phrase, count }));
 
-  return { headings, wordCount, characterCount, sentenceCount: sentences.length, paragraphCount: paragraphs.length, readingTime, titleH1Duplicate, duplicateParagraphs, aiScore, aiPhrases, readability, keywordDensity, longTailKeywords, detectedLanguage, languageConfident: languageGuess.confident, readabilityLanguage, titleLanguage, titleContentLangMismatch, languageGuess };
+  return { headings, wordCount, characterCount, sentenceCount: sentences.length, paragraphCount: paragraphs.length, readingTime, titleH1Duplicate, duplicateParagraphs, aiScore, aiPhrases, aiStyle, readability, keywordDensity, longTailKeywords, detectedLanguage, languageConfident: languageGuess.confident, readabilityLanguage, titleLanguage, titleContentLangMismatch, languageGuess };
 }
 

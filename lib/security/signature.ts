@@ -41,9 +41,17 @@ function getSecret(): string {
   return fallbackSecret;
 }
 
+/**
+ * Results that arrive after the audit and are attached to it in the browser
+ * (PageSpeed runs, the rendered-page check). Each carries its own signature,
+ * so they are left out of the audit's; see verifyAttachments.
+ */
+export const ATTACHMENT_KEYS = ['pageSpeed', 'rendered'] as const;
+
 function digest(payload: Record<string, unknown>): string {
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  const { signature: _ignored, ...rest } = payload;
+  const rest: Record<string, unknown> = { ...payload };
+  delete rest.signature;
+  for (const key of ATTACHMENT_KEYS) delete rest[key];
   return crypto.createHmac('sha256', getSecret()).update(JSON.stringify(rest)).digest('hex');
 }
 
@@ -59,4 +67,30 @@ export function verifyResult(payload: unknown): boolean {
   const expected = Buffer.from(digest(record), 'hex');
   const given = Buffer.from(record.signature, 'hex');
   return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+}
+
+const sameTarget = (a: unknown, b: unknown) => {
+  try {
+    const x = new URL(String(a));
+    const y = new URL(String(b));
+    return x.origin === y.origin && x.pathname.replace(/\/$/, '') === y.pathname.replace(/\/$/, '') && x.search === y.search;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Keeps only attachments that this server signed for the audited URL; drops
+ * the rest in place. An attachment is { mobile?, desktop? } for PageSpeed and
+ * a single signed object for the rendered-page check.
+ */
+export function verifyAttachments(audit: Record<string, unknown>): void {
+  const ok = (entry: unknown) => !!entry && typeof entry === 'object' && verifyResult(entry) && sameTarget((entry as { url?: unknown }).url, audit.url);
+  const ps = audit.pageSpeed;
+  if (ps && typeof ps === 'object' && !Array.isArray(ps)) {
+    const kept: Record<string, unknown> = {};
+    for (const strategy of ['mobile', 'desktop']) if (ok((ps as Record<string, unknown>)[strategy])) kept[strategy] = (ps as Record<string, unknown>)[strategy];
+    if (Object.keys(kept).length) audit.pageSpeed = kept; else delete audit.pageSpeed;
+  } else delete audit.pageSpeed;
+  if (!ok(audit.rendered)) delete audit.rendered;
 }

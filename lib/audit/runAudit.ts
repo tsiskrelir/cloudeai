@@ -17,6 +17,7 @@ import { analyzeTrustSignals } from './analyzers/trust';
 import { analyzeMobile } from './analyzers/mobile';
 import { analyzeExternalResources } from './analyzers/externalResources';
 import { collectIssues } from './issues';
+import { analyzePageType, pageTypeIssues, PROFILES } from './pageType';
 import { analyzeUrlStructure } from './analyzers/url';
 import { analyzeGeo } from './analyzers/geo';
 import { collectPassed } from './passed';
@@ -72,7 +73,9 @@ function analyzeDocument(doc: Document, html: string, sourceUrl: string, options
   const geo = analyzeGeo(doc, sourceUrl, technical.canonical.href, technical.language, platform.cms, options);
 
   const analysis: PageAnalysis = { technical, international, content, links, images, schema, social, accessibility, dom: domData, performance, security, platform, trustSignals, mobile, urlStructure, geo };
-  const issues = collectIssues(analysis);
+  const pageType = analyzePageType(doc, sourceUrl, { schema, social, trust: trustSignals, wordCount: content.wordCount, title: technical.title.value });
+  const relaxed = pageType.confidence === 'low' ? [] : PROFILES[pageType.type].relaxed ?? [];
+  const issues = [...collectIssues(analysis, sourceUrl).filter((i) => !relaxed.includes(i.id)), ...pageTypeIssues(pageType)];
   const passed = collectPassed(analysis);
   const score = calculateScore(issues, passed);
 
@@ -93,6 +96,7 @@ function analyzeDocument(doc: Document, html: string, sourceUrl: string, options
       passedChecks: passed.length,
     },
     technical, international, content: contentData, links, images, schema, social, accessibility, dom: domData, performance, security, platform, trustSignals, mobile, externalResources, urlStructure, geo,
+    pageType,
     issues, passed,
   });
 }

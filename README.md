@@ -10,12 +10,18 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 - ✅ Schema.org validation: errors (invalid JSON, invalid values, properties Google requires) vs. warnings (recommended), retired rich results and deprecated types, duplicate entities. Rules are dated in `lib/checks/schemaRules.ts`
 - ✅ AI search (GEO): AI crawler access per agent in robots.txt, snippet controls (nosnippet, max-snippet, X-Robots-Tag), business name consistency across schema, Open Graph and llms.txt
 - ✅ Cross-checks: robots.txt vs. author/about pages, structured data vs. the page it is on
+- ✅ Canonical: `<head>` and HTTP `Link` header, conflicting or duplicate tags, canonicals pushed into `<body>` by invalid head markup, tracking parameters, fragments, relative URLs, http on an https page, www variants, cross-domain, pagination to page 1, noindex conflicts, og:url mismatch. URL audits also fetch the canonical target: redirects, 404, noindex, robots.txt block, non-HTML, and canonical chains
 - ✅ Hreflang: on-page checks (x-default, self-reference, codes, conflicts; `<head>` and HTTP `Link` header), and for URL audits a return-link check that fetches up to 12 alternates and verifies each one loads without a redirect, is indexable and its own canonical, links back to this page, and uses the same language codes
+- ✅ AI-style signals (informational, not scored) in English, German, Spanish, Portuguese, Russian, Ukrainian and Georgian: sentence and paragraph rhythm, stock phrases, model-typical constructions and connector openings, each shown with what it measured. An estimate of style, not proof of authorship (`lib/checks/aiStyle.ts`)
+- ✅ Core Web Vitals via PageSpeed Insights: real-user LCP, INP and CLS (Chrome UX Report, page or whole site), Lighthouse lab metrics and category scores, the LCP element and the top improvements, for mobile and desktop. Runs after a URL audit and is stored with it (signed separately, so shared reports keep it)
+- ✅ Browser-rendered check: after a URL audit the page is loaded in headless Chromium at Google's smartphone width (412px) and compared with the HTML the server sent: title, meta description, canonical, robots, H1, word count, internal links, hreflang and schema types, each difference explained (Google renders JavaScript late and not always; AI crawlers do not run it at all). Also checks the rendered mobile layout (wider than the screen, viewport tag, crowded tap targets under 24px by WCAG 2.5.8, text under 12px), script errors and failed requests, and shows the first screen. Every browser connection goes through a local proxy that refuses private addresses, so DNS rebinding cannot reach internal hosts (`lib/render/`)
 - ✅ Open Graph & Twitter Cards
 - ✅ Accessibility checks (ARIA, landmarks, contrast)
 - ✅ CMS & framework detection
-- ✅ JSON/CSV export
+- ✅ Reports: PDF and a self-contained HTML file built from the audit data (`lib/report/`), both with the same content: score and page-type score, what to fix first, scores by area, page-type expectations, all issues by area, unscored recommendations, Core Web Vitals, the rendered-page comparison with a phone screenshot, key facts, canonical, AI-style signals, and what was not verified. The PDF embeds Noto Sans (Latin, Cyrillic, Georgian; `public/fonts`, SIL Open Font License), so Russian, Ukrainian and Georgian text prints. JSON and CSV export
 - ✅ Robots.txt and sitemap checks; llms.txt shown for information (it does not affect the score)
+
+**Page types and area scores:** each audit detects the kind of page (home, article, product, category, local business, service, tour or event, contact, about, legal) from structured data, the URL and the page, says how sure it is, and checks what that kind of page should have (an article's author and date, a product's price and availability in the markup, ...); unmet expectations are recommendations and never cost points. Issues are scored per area (indexing, titles and snippets, content, structured data, links and media, performance, mobile and accessibility, international, security, AI search and trust) by the same rules as the overall score; Performance also takes in PageSpeed results. A second figure weights the areas by what matters for the page type (`lib/audit/pageType.ts`, `lib/audit/categories.ts`).
 
 **Score:** starts at 100; each issue takes off points (critical 15, high 8, medium 4, low 1). A critical issue caps the score at 49, a high one at 79. Passed checks add nothing. The rules are in `lib/audit/score.ts` and shown in the report.
 
@@ -34,7 +40,9 @@ Set these environment variables in production (in the Vercel project settings, o
 | `SHARE_SECRET` | derived from the Redis token, else random per process | Long random string used to sign audit results. Share links only accept results signed by this server, so every server instance needs the same key. Generate one with `openssl rand -hex 32`. |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | – | Upstash Redis REST endpoint (set automatically when you connect *Upstash for Redis* to the Vercel project; `UPSTASH_REDIS_REST_URL`/`UPSTASH_REDIS_REST_TOKEN` work too). Stores share links and rate-limit counters for all instances. **Required on Vercel**: without it share links break and rate limits only count per instance. |
 | `TRUST_PROXY_HOPS` | `1` | Number of reverse proxies (Apache/nginx) in front of the app. Used to read the real client IP for rate limiting. Set to `0` if the app is exposed directly. |
-| `PAGESPEED_API_KEY` | – | Google PageSpeed Insights API key for `/api/pagespeed`. |
+| `RENDERING_DISABLED` | – | Set to `1` to turn off the browser-rendered check (`/api/render`). |
+| `CHROMIUM_EXECUTABLE_PATH` | – | Chrome or Chromium binary for the rendered check outside Vercel (on Vercel, `@sparticuz/chromium` provides it). E.g. `/usr/bin/google-chrome`. On a server without it, rendering answers 502 and the rest of the audit works. |
+| `PAGESPEED_API_KEY` | – | **Needed for Core Web Vitals.** Google PageSpeed Insights API key (free in Google Cloud: enable the PageSpeed Insights API, create an API key; 25,000 tests a day). Without it Google answers 429 because the shared anonymous quota is used up. |
 | `SHARE_STORE_DIR` | `./.shared-audits` | Where shared audits are stored when no Redis is configured (single-server setups). |
 | `SEO_AUDIT_ALLOW_PRIVATE_HOSTS` | – | **Development only.** `1` allows auditing localhost/private addresses. Never set this on a public server. |
 
@@ -101,6 +109,8 @@ Vercel runs the API as many short-lived instances that share no memory and no di
 4. **Smoke test.** `.github/workflows/smoke.yml` runs `scripts/smoke.mjs` after every successful production deployment, daily, and on demand: it waits for the new commit to be live, then checks the health endpoint, the home page, a real audit and a share link round trip. A failure makes GitHub notify you. It tests `https://cloudeai.vercel.app` by default; set the repository variable `SMOKE_BASE_URL` to change it. Run it by hand with `node scripts/smoke.mjs <url>`.
 
 For Vercel, select Node.js 24.x (or a supported 22.x patch). No `NODE_OPTIONS` are needed: Vercel runs functions with Node's require(esm) disabled, so `next.config.js` bundles jsdom (whose dependencies include ES-module-only packages) instead of loading it from `node_modules`. CI starts the production build with require(esm) disabled and audits a page (`scripts/check-build.mjs`), and the post-deploy smoke test checks the live site.
+
+The rendered check runs headless Chromium in the `/api/render` function (`@sparticuz/chromium`, about 75 MB, shipped only with that function through `outputFileTracingIncludes`). It takes 3-10 s for a page plus 2-5 s for a cold start, within its 60 s limit; Chromium wants about 1 GB of memory, which the default function size covers. CI renders a page through the production build with the runner's Chrome.
 
 ## Server Installation (Example)
 

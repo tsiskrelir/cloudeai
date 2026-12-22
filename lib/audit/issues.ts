@@ -3,6 +3,7 @@ import type { PageAnalysis } from './shared';
 import { contradictsDeclared, baseLang, langName } from '../checks/language';
 import type { LanguageGuess } from '../checks/language';
 import type { Severity, AuditIssue, SchemaItem } from './types';
+import { canonicalIssues } from '../checks/canonical';
 
 // Severity phrases in English
 const SEVERITY_PHRASES = {
@@ -17,7 +18,7 @@ const slug = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, '-').re
 
 const sameBase = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && baseLang(a) === baseLang(b);
 
-export function collectIssues(data: PageAnalysis): AuditIssue[] {
+export function collectIssues(data: PageAnalysis, sourceUrl = ''): AuditIssue[] {
   const issues: AuditIssue[] = [];
   const { technical, international, content, links, images, schema, social, accessibility, dom, performance, security, platform, mobile, geo, urlStructure } = data;
 
@@ -32,10 +33,7 @@ export function collectIssues(data: PageAnalysis): AuditIssue[] {
   else if (technical.metaDesc.length > 160) issues.push({ id: 'meta-desc-long', severity: 'low', status: 'warning', category: 'Technical', issue: `Meta description may be truncated (${technical.metaDesc.length} chars)`, location: `<meta name="description" content="${technical.metaDesc.value.substring(0, 80)}...">`, fix: 'Keep under 160 chars', details: `${SEVERITY_PHRASES.low} Google may truncate or rewrite snippets depending on the search and device. Put key information at the beginning.` });
 
   // Canonical
-  if (technical.canonical.count === 0) issues.push({ id: 'no-canonical', severity: 'low', status: 'warning', category: 'Technical', issue: 'Missing canonical tag', location: '<head>', fix: 'Add <link rel="canonical" href="...">', details: `${SEVERITY_PHRASES.medium} Canonical tag tells Google which is the main version of the page. This prevents duplicate content issues.` });
-  else if (technical.canonical.count > 1) issues.push({ id: 'multi-canonical', severity: 'high', category: 'Technical', issue: `Multiple canonicals found (${technical.canonical.count})`, location: '<head>', fix: 'Keep only one canonical tag', details: `${SEVERITY_PHRASES.high} Multiple canonical tags confuse Google. There should be only one canonical per page.` });
-  else if (technical.canonical.valid === false) issues.push({ id: 'invalid-canonical', severity: 'high', category: 'Technical', issue: 'Invalid or empty canonical URL', location: '<head>', fix: 'Declare one valid HTTP(S) canonical URL.' });
-  else if (technical.canonical.isCrossDomain) issues.push({ id: 'cross-domain-canonical', severity: 'low', status: 'warning', category: 'Technical', issue: 'Cross-domain canonical detected', location: `<link rel="canonical" href="${technical.canonical.href}">`, fix: 'Verify this is intentional', details: `${SEVERITY_PHRASES.high} Canonical points to another domain: ${technical.canonical.href}. Cross-domain canonicalisation can be intentional; Google may choose a different canonical.` });
+  issues.push(...canonicalIssues(technical.canonical, { sourceUrl, noindex: technical.robots.hasNoindex }));
 
   // Viewport
   if (!technical.viewport.content) issues.push({ id: 'no-viewport', severity: 'high', category: 'Mobile', issue: 'Missing viewport meta tag', location: '<head>', fix: 'Add <meta name="viewport" content="width=device-width, initial-scale=1">', details: `${SEVERITY_PHRASES.critical} Viewport is required for mobile devices. Without it, the page will display incorrectly on mobile and Google's Mobile-First indexing will be affected.` });
@@ -100,8 +98,8 @@ export function collectIssues(data: PageAnalysis): AuditIssue[] {
   // Content & Readability
   if (content.wordCount < 300 && !platform.isCSR) issues.push({ id: 'thin-content', severity: 'low', status: 'warning', category: 'Content', issue: `Short content (${content.wordCount} words)`, location: '<body>', fix: 'Review whether the content satisfies the intended audience and search intent', details: `${SEVERITY_PHRASES.medium} Page has only ${content.wordCount} words. Word count alone does not establish content quality or ranking potential.` });
   if (content.readability.fleschScore > 0 && content.readability.fleschScore < 30) issues.push({ id: 'hard-to-read', severity: 'low', status: 'warning', category: 'Content', issue: `Hard to read (Flesch: ${content.readability.fleschScore})`, location: '<body>', fix: 'Use shorter sentences and simpler words', details: `${SEVERITY_PHRASES.low} Flesch score: ${content.readability.fleschScore}/100 (${content.readability.fleschGrade}). Average sentence length: ${content.readability.avgSentenceLength} words. Simplify the text.` });
-  // AI phrase density is shown in its own section as information, not as an issue:
-  // the phrases are ordinary English and say nothing reliable about who wrote the text.
+  // AI-style signals are shown in their own section as information, not as an issue:
+  // they are an estimate of style, not proof of authorship, and Google does not rank by it.
 
   // Hreflang
   if (international.hreflangs.length > 0) {

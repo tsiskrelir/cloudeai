@@ -7,6 +7,8 @@ import { COLORS, getScoreColor } from './constants';
 import { DonutChart, BarChart, PieChart } from './charts';
 import { Section } from './Section';
 import type { AuditResult } from './types';
+import { CategoryScores } from './CategoryScores';
+import { effectiveSummary } from '@/lib/audit/attachments';
 
 interface ScoreOverviewProps {
   results: AuditResult;
@@ -49,7 +51,7 @@ export const ScoreOverview = ({ results, expanded, setExpanded, exportData, expo
             <div className="text-sm text-gray-500 mt-1 truncate max-w-xs">{results.url}</div>
             <details className="mt-2 text-left max-w-xs">
               <summary className="text-xs text-gray-500 cursor-pointer hover:text-gray-700">How is this calculated?</summary>
-              <p className="mt-1 text-xs text-gray-600">{SCORE_RULES} Not measured here: Core Web Vitals from real users, JavaScript-rendered content, and other pages of the site.</p>
+              <p className="mt-1 text-xs text-gray-600">{SCORE_RULES} Core Web Vitals feed the Performance area below, not this score. Not measured: other pages of the site.</p>
             </details>
           </div>
         </div>
@@ -84,10 +86,12 @@ export const ScoreOverview = ({ results, expanded, setExpanded, exportData, expo
         </div>
       </div>
 
+      <CategoryScores results={results} />
+
       {/* Quick Stats */}
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3 mt-6">
-        <div className="p-3 rounded-lg text-center" style={{ backgroundColor: `${COLORS.primary}10` }}><div className="text-2xl font-bold" style={{ color: COLORS.primary }}>{results.summary.totalChecks}</div><div className="text-xs text-gray-600">Checks</div></div>
-        <div className="p-3 bg-green-50 rounded-lg text-center"><div className="text-2xl font-bold text-green-700">{results.summary.passedChecks}</div><div className="text-xs text-green-600">Passed</div></div>
+        <div className="p-3 rounded-lg text-center" style={{ backgroundColor: `${COLORS.primary}10` }}><div className="text-2xl font-bold" style={{ color: COLORS.primary }}>{effectiveSummary(results).totalChecks}</div><div className="text-xs text-gray-600">Checks</div></div>
+        <div className="p-3 bg-green-50 rounded-lg text-center"><div className="text-2xl font-bold text-green-700">{effectiveSummary(results).passedChecks}</div><div className="text-xs text-green-600">Passed</div></div>
         <div className="p-3 bg-red-50 rounded-lg text-center"><div className="text-2xl font-bold text-red-700">{results.issues.filter(i => i.status !== 'warning').length}</div><div className="text-xs text-red-600">Issues</div></div>
         <div className="p-3 rounded-lg text-center" style={{ backgroundColor: `${COLORS.secondary}15` }}><div className="text-2xl font-bold" style={{ color: COLORS.primary }}>{results.content.wordCount}</div><div className="text-xs text-gray-600">Words</div></div>
         <div className="p-3 rounded-lg text-center" style={{ backgroundColor: `${COLORS.highlight}10` }}><div className="text-2xl font-bold" style={{ color: COLORS.highlight }}>{results.images.total}</div><div className="text-xs text-gray-600">Images</div></div>
@@ -95,7 +99,7 @@ export const ScoreOverview = ({ results, expanded, setExpanded, exportData, expo
         <div className="p-3 bg-teal-50 rounded-lg text-center"><div className="text-2xl font-bold text-teal-700">{results.content.readability?.fleschScore ? results.content.readability.fleschScore.toFixed(1) : '—'}</div><div className="text-xs text-teal-600">Flesch Score</div></div>
       </div>
 
-      {results.checks && <div className="mt-3 text-sm text-gray-700 bg-gray-50 rounded p-3">Report v{results.version} · {results.summary.warnings} warnings · {results.summary.notTestedChecks} not tested · {results.summary.notApplicableChecks} not applicable. The score is not a measure of search rankings or completeness.</div>}
+      {results.checks && <div className="mt-3 text-sm text-gray-700 bg-gray-50 rounded p-3">Report v{results.version} · {effectiveSummary(results).warnings} warnings · {effectiveSummary(results).notTestedChecks} not tested · {effectiveSummary(results).notApplicableChecks} not applicable. The score is not a measure of search rankings or completeness.</div>}
       {/* Export Buttons */}
       <div className="flex flex-wrap gap-2 mt-6">
         <button onClick={() => exportData('json')} className="px-4 py-2 bg-gray-100 hover:bg-gray-200 rounded-lg flex items-center gap-2 text-sm"><Icons.Download /> Export JSON</button>

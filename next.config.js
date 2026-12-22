@@ -9,6 +9,12 @@ const nextConfig = {
   // ERR_REQUIRE_ESM. Bundled, the ESM/CommonJS mix is resolved at build time.
   // scripts/check-build.mjs (CI) verifies the build under Vercel's conditions.
   transpilePackages: ['jsdom'],
+  // puppeteer-core and @sparticuz/chromium stay external (Next's default) and
+  // are loaded with import(). Chromium's compressed binary is read from disk at
+  // runtime, so file tracing has to be told to ship it with the render function.
+  outputFileTracingIncludes: {
+    '/api/render': ['./node_modules/@sparticuz/chromium/bin/**'],
+  },
   async headers() {
     return [
       {
