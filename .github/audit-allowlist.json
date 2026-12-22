@@ -1,0 +1,8 @@
+[
+  {
+    "id": "GHSA-wp8c-jm64-5g84",
+    "package": "parse5",
+    "reason": "parse5 7.3.0 via jsdom 26. The trigger (unpaired UTF-16 surrogates) is removed by String.prototype.toWellFormed() before every parse (lib/audit/runAudit.ts, lib/fetch/crawler.ts). The patched parse5 8.1.1 is ESM-only and cannot be required by jsdom 26 on Vercel.",
+    "expires": "2027-03-31"
+  }
+]

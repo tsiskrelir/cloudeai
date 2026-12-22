@@ -161,6 +161,13 @@ describe('GEO and cross-checks', () => {
   });
 });
 
+describe('parser robustness', () => {
+  it('audits HTML with unpaired surrogates instead of crashing (GHSA-wp8c-jm64-5g84)', async () => {
+    const r = await runAudit(page('', '<p>broken \uDC00\uDC00 text and a lone \uD800 high surrogate</p>'), 'https://example.org/en/page/');
+    expect(r.content.wordCount).toBeGreaterThan(0);
+  });
+});
+
 describe('score', () => {
   const issue = (severity: AuditIssue['severity']): AuditIssue => ({ id: severity, severity, category: 'x', issue: 'x', location: 'x', fix: 'x', details: 'x' });
   it('passed checks no longer lift the score, and serious issues cap it', () => {
