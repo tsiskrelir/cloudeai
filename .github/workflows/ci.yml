@@ -29,8 +29,11 @@ jobs:
     - run: npm run build
     # Vercel's function runtime cannot require() ES modules. jsdom is loaded with
     # require(), so its whole dependency tree must be CommonJS.
-    - name: Server dependencies load without require(esm)
-      run: node --no-experimental-require-module -e "require('jsdom')"
+    # Vercel runs functions with require(esm) disabled. Start the production
+    # build that way and audit a pasted page, so a dependency that only loads
+    # with require(esm) fails here and not in production.
+    - name: Production build works without require(esm)
+      run: node scripts/check-build.mjs
     # Fails on high/critical advisories unless .github/audit-allowlist.json lists
     # them with a reason and an expiry date.
     - name: Check production dependencies for known vulnerabilities

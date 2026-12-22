@@ -129,6 +129,25 @@ describe('hreflang return links', () => {
     expect(plain.alternates.find((a) => a.href === DE)?.returnLink).toBe(false);
   });
 
+  it('judges a tracking variant by its canonical, as Google does', async () => {
+    const head = set([['en', EN], ['de', DE], ['x-default', EN]]) + `<link rel="canonical" href="${EN}">`;
+    const r = await runAudit(html(head), `${EN}?utm_source=newsletter`);
+    expect([r.international.hasSelfReference, r.international.langMatchesHreflang]).toEqual([true, true]);
+    expect(r.issues.map((i) => i.id)).not.toEqual(expect.arrayContaining(['no-self-hreflang']));
+    expect(r.issues.map((i) => i.id)).not.toContain('lang-mismatch');
+
+    const fetcher = site({ [DE]: { body: html(set([['en', EN], ['de', DE]]), 'de') } });
+    const cluster = await checkHreflangCluster([{ hreflang: 'en', href: EN }, { hreflang: 'de', href: DE }, { hreflang: 'x-default', href: EN }], [`${EN}?utm_source=newsletter`, EN], { fetcher });
+    // The canonical (this page) is not fetched as an alternate, and DE's link to it counts as a return link.
+    expect(cluster.alternates.map((a) => [a.href, a.returnLink])).toEqual([[DE, true]]);
+  });
+
+  it('does not take the canonical of pasted HTML as the page identity', async () => {
+    const head = set([['en', EN], ['de', DE]]) + `<link rel="canonical" href="${EN}">`;
+    const r = await runAudit(html(head), 'pasted-html');
+    expect(r.international.hasSelfReference).toBe(false);
+  });
+
   it('caps the number of fetched alternates', async () => {
     const many = Array.from({ length: 20 }, (_, i) => ({ hreflang: `x${i}`, href: `https://example.org/l${i}/` }));
     let calls = 0;

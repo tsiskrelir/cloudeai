@@ -13,21 +13,28 @@ export function analyzeInternational(doc: Document, sourceUrl: string, canonical
   ];
   const hasXDefault = hreflangs.some((h) => h.hreflang.toLowerCase() === 'x-default');
   const sourceUrlNormalized = normalizeUrlForComparison(sourceUrl);
-  const hasSelfReference = !!sourceUrlNormalized && hreflangs.some((h) => normalizeUrlForComparison(h.href) === sourceUrlNormalized);
   let canonicalNormalized = '';
   try { if (canonicalHref) canonicalNormalized = normalizeUrlForComparison(new URL(canonicalHref, doc.baseURI).href); } catch {}
   const canonicalInHreflang = !canonicalHref || (!!canonicalNormalized && hreflangs.some((h) => normalizeUrlForComparison(h.href) === canonicalNormalized));
 
+  // URLs that are "this page" for hreflang. Google indexes the canonical and
+  // reads hreflang there, so a fetched variant (?utm_source=..., missing
+  // trailing slash) is judged by its canonical's entry. Only for a real source
+  // URL: in pasted HTML the canonical does not prove where the HTML came from.
+  const selfUrls = new Set([sourceUrlNormalized, sourceUrlNormalized ? canonicalNormalized : ''].filter(Boolean));
+  const isSelf = (href: string) => selfUrls.has(normalizeUrlForComparison(href));
+  const hasSelfReference = hreflangs.some((h) => isSelf(h.href));
+
   let langMatchesHreflang = true;
   if (sourceUrlNormalized && htmlLang && hreflangs.length > 0) {
     const langCode = htmlLang.toLowerCase().split('-')[0];
-    langMatchesHreflang = hreflangs.some((h) => h.hreflang?.toLowerCase().split('-')[0] === langCode && normalizeUrlForComparison(h.href) === sourceUrlNormalized);
+    langMatchesHreflang = hreflangs.some((h) => h.hreflang?.toLowerCase().split('-')[0] === langCode && isSelf(h.href));
   }
 
   // Does the content clearly contradict the language this page's own hreflang declares?
   let contentMatchesHreflang = true;
   let selfHreflangLang: string | null = null;
-  const selfHreflang = hreflangs.find((h) => h.hreflang.toLowerCase() !== 'x-default' && normalizeUrlForComparison(h.href) === sourceUrlNormalized);
+  const selfHreflang = hreflangs.find((h) => h.hreflang.toLowerCase() !== 'x-default' && isSelf(h.href));
   if (selfHreflang) {
     selfHreflangLang = baseLang(selfHreflang.hreflang);
     contentMatchesHreflang = !contradictsDeclared(selfHreflangLang, languageGuess);

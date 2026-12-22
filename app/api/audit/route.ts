@@ -154,7 +154,8 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
   const linkTargets = dedupeLinks([...(result.links.paginationUrls || []), ...(result.links.internalUrls || [])]).slice(0, 20);
   const externalTargets = dedupeLinks(result.links.externalUrls || []).slice(0, 15);
   const canonicalAbs = absolute(tech.canonical.href, finalUrl);
-  const pageUrls = [finalUrl];
+  // The fetched URL and the canonical it declares: return links to either count (see analyzeInternational).
+  const pageUrls = [finalUrl, canonicalAbs];
   const [internalR, externalR, sslR, wwwR, httpsR, imagesR, faviconR, sitemapSampleR, hreflangR] = await Promise.allSettled([
     checkLinks(linkTargets, 5),
     checkLinks(externalTargets, 3),
