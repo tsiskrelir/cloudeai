@@ -6,6 +6,7 @@
 import type { AuditIssue, AuditResult, CategoryScore, CheckStatus, RenderDifference, Severity, VerificationCheck } from '../audit/types';
 import { categoryOf, computeCategoryScores, profileScore, CATEGORY_LABELS } from '../audit/categories';
 import { effectiveChecks, effectiveSummary } from '../audit/attachments';
+import { effectiveIssues } from '../audit/renderIssues';
 import { SCORE_RULES } from '../audit/score';
 
 export const SEVERITY_ORDER: Severity[] = ['critical', 'high', 'medium', 'low'];
@@ -75,7 +76,8 @@ const when = (iso: string) => {
 export function buildReportModel(result: AuditResult): ReportModel {
   const categories = computeCategoryScores(result);
   const weightOf = new Map(categories.map((c) => [c.label, c.weight]));
-  const scored = result.issues.filter((i) => i.status !== 'warning');
+  const issues = effectiveIssues(result);
+  const scored = issues.filter((i) => i.status !== 'warning');
   const rank = (i: ReportIssue) => SEVERITY_POINTS[i.severity] * 10 + (weightOf.get(i.area) ?? 2);
   const all = scored.map(toReportIssue).sort((a, b) => rank(b) - rank(a));
 
@@ -151,6 +153,9 @@ export function buildReportModel(result: AuditResult): ReportModel {
         { label: 'Viewport meta', value: m.viewportMeta || 'Missing', rating: m.viewportMeta ? 'good' : 'poor' },
         { label: 'Crowded tap targets', value: String(m.smallTapTargets), rating: m.smallTapTargets > 3 ? 'needs-improvement' : 'good' },
         { label: 'Text under 12px', value: `${m.smallTextShare}%`, rating: m.smallTextShare > 25 ? 'needs-improvement' : 'good' },
+        ...(m.narrow ? [{ label: 'At 360px', value: m.narrow.horizontalOverflow ? `${m.narrow.documentWidth}px wide` : 'Fits', rating: m.narrow.horizontalOverflow ? 'needs-improvement' as const : 'good' as const }] : []),
+        { label: 'Pop-ups on arrival', value: m.interstitial ? `${m.interstitial.kind === 'cookie' ? 'Cookie banner' : m.interstitial.kind === 'app' ? 'App prompt' : m.interstitial.kind === 'legal' ? 'Legal notice' : 'Pop-up'}, ${m.interstitial.coverage}% of the screen` : 'None seen', rating: !m.interstitial ? 'good' : m.interstitial.coverage >= 50 && (m.interstitial.kind === 'popup' || m.interstitial.kind === 'app') ? 'poor' : 'needs-improvement' },
+        ...(rd.parity ? [{ label: 'Mobile vs desktop', value: rd.parity.differences.length ? `${rd.parity.differences.length} difference(s)` : 'Same content', rating: rd.parity.differences.some((d) => d.impact === 'high') ? 'poor' as const : rd.parity.differences.length ? 'needs-improvement' as const : 'good' as const }] : []),
       ] : [],
       jsErrors: rd.jsErrors?.length ?? 0,
       ...(rd.screenshot ? { screenshot: rd.screenshot } : {}),
@@ -183,7 +188,7 @@ export function buildReportModel(result: AuditResult): ReportModel {
     categories,
     priorities: all.slice(0, 8),
     issuesByArea,
-    recommendations: result.issues.filter((i) => i.status === 'warning').map(toReportIssue),
+    recommendations: issues.filter((i) => i.status === 'warning').map(toReportIssue),
     coverage: {
       counts,
       notTested: checks.filter((x) => x.status === 'not-tested'),

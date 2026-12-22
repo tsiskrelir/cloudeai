@@ -9,6 +9,7 @@ import { Section } from './Section';
 import type { AuditResult } from './types';
 import { CategoryScores } from './CategoryScores';
 import { effectiveSummary } from '@/lib/audit/attachments';
+import { effectiveIssues } from '@/lib/audit/renderIssues';
 
 interface ScoreOverviewProps {
   results: AuditResult;
@@ -92,7 +93,7 @@ export const ScoreOverview = ({ results, expanded, setExpanded, exportData, expo
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3 mt-6">
         <div className="p-3 rounded-lg text-center" style={{ backgroundColor: `${COLORS.primary}10` }}><div className="text-2xl font-bold" style={{ color: COLORS.primary }}>{effectiveSummary(results).totalChecks}</div><div className="text-xs text-gray-600">Checks</div></div>
         <div className="p-3 bg-green-50 rounded-lg text-center"><div className="text-2xl font-bold text-green-700">{effectiveSummary(results).passedChecks}</div><div className="text-xs text-green-600">Passed</div></div>
-        <div className="p-3 bg-red-50 rounded-lg text-center"><div className="text-2xl font-bold text-red-700">{results.issues.filter(i => i.status !== 'warning').length}</div><div className="text-xs text-red-600">Issues</div></div>
+        <div className="p-3 bg-red-50 rounded-lg text-center"><div className="text-2xl font-bold text-red-700">{effectiveIssues(results).filter(i => i.status !== 'warning').length}</div><div className="text-xs text-red-600">Issues</div></div>
         <div className="p-3 rounded-lg text-center" style={{ backgroundColor: `${COLORS.secondary}15` }}><div className="text-2xl font-bold" style={{ color: COLORS.primary }}>{results.content.wordCount}</div><div className="text-xs text-gray-600">Words</div></div>
         <div className="p-3 rounded-lg text-center" style={{ backgroundColor: `${COLORS.highlight}10` }}><div className="text-2xl font-bold" style={{ color: COLORS.highlight }}>{results.images.total}</div><div className="text-xs text-gray-600">Images</div></div>
         <div className="p-3 bg-amber-50 rounded-lg text-center"><div className="text-2xl font-bold text-amber-700">{results.schema.count}</div><div className="text-xs text-amber-600">Schema</div></div>

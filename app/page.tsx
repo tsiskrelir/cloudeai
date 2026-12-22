@@ -5,6 +5,7 @@ import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { PageSpeedSection } from './components/PageSpeedSection';
 import { RenderedSection } from './components/RenderedSection';
 import { effectiveChecks } from '@/lib/audit/attachments';
+import { effectiveIssues } from '@/lib/audit/renderIssues';
 import { buildReportModel } from '@/lib/report/model';
 import { reportToHtml } from '@/lib/report/html';
 import { toCsv, parseUrlList, hostOf, readJson, apiError, reportFilename } from './components/utils';
@@ -205,7 +206,7 @@ export default function SEOChecker() {
       a.download = reportFilename(results, 'json'); a.click();
     } else if (format === 'csv') {
       const rows = [['Category', 'Issue', 'Severity', 'Location', 'Fix', 'Verification status', 'Audit URL', 'Version']];
-      results.issues.forEach(i => rows.push([i.category, i.issue, i.severity, i.location, i.fix, i.status || 'failed', results.url, results.version || 'legacy']));
+      effectiveIssues(results).forEach(i => rows.push([i.category, i.issue, i.severity, i.location, i.fix, i.status || 'failed', results.url, results.version || 'legacy']));
       effectiveChecks(results).filter(c => !c.id.startsWith('finding-')).forEach(c => rows.push(['Verification', c.label, '', '', c.evidence, c.status, results.url, results.version || 'legacy']));
       const csv = toCsv(rows);
       const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });

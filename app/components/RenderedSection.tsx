@@ -20,6 +20,13 @@ const IMPACT = {
   low: 'bg-gray-50 border-gray-200 text-gray-700',
 } as const;
 
+const INTERSTITIAL = { popup: 'Pop-up', app: 'App install prompt', cookie: 'Cookie/consent banner', legal: 'Legal notice' } as const;
+const SERVING = {
+  responsive: 'This site sends the same HTML to phones and desktops (responsive design).',
+  dynamic: 'This site sends different HTML to phones and desktops (dynamic serving).',
+  'separate-urls': 'Phones are sent to a separate mobile URL.',
+} as const;
+
 const ROWS: { key: keyof RenderSnapshot; label: string; show?: (v: RenderSnapshot[keyof RenderSnapshot]) => string }[] = [
   { key: 'title', label: 'Title' },
   { key: 'metaDescription', label: 'Meta description' },
@@ -77,7 +84,7 @@ export const RenderedSection = ({ results, expanded, setExpanded, onAttach, auto
             <button onClick={() => void start()} disabled={loading} className="px-4 py-2 rounded-lg text-sm bg-gray-900 text-white disabled:opacity-60 flex items-center gap-2">
               {loading && <Icons.Loader />}{loading ? 'Rendering…' : r ? 'Render again' : 'Render in browser'}
             </button>
-            <span className="text-xs text-gray-500">Headless Chromium, 412px phone screen, like Google&apos;s smartphone crawler.{r ? ` Rendered ${new Date(r.fetchedAt).toLocaleString()} in ${((r.durationMs || 0) / 1000).toFixed(1)} s.` : ''}</span>
+            <span className="text-xs text-gray-500">Headless Chromium at 412px like Google&apos;s smartphone crawler, plus 360px and a desktop version for comparison.{r ? ` Rendered ${new Date(r.fetchedAt).toLocaleString()} in ${((r.durationMs || 0) / 1000).toFixed(1)} s.` : ''}</span>
           </div>
         )}
         {error && <div className="p-3 rounded-lg border border-red-200 bg-red-50 text-sm text-red-800">{error}</div>}
@@ -109,9 +116,35 @@ export const RenderedSection = ({ results, expanded, setExpanded, onAttach, auto
                     <li className={m.viewportMeta ? 'text-gray-700' : 'text-red-700'}>Viewport meta: {m.viewportMeta || 'missing'}</li>
                     <li className={m.smallTapTargets > 3 ? 'text-amber-800' : 'text-gray-700'}>Crowded tap targets under 24px: {m.smallTapTargets}{m.tapTargetExamples.length ? ` (${m.tapTargetExamples.join('; ')})` : ''}</li>
                     <li className={m.smallTextShare > 25 ? 'text-amber-800' : 'text-gray-700'}>Text under 12px: {m.smallTextShare}% of the visible text</li>
+                    {m.narrow && <li className={m.narrow.horizontalOverflow && !m.horizontalOverflow ? 'text-amber-800' : 'text-gray-700'}>On a 360px phone: {m.narrow.horizontalOverflow ? `${m.narrow.documentWidth}px wide${m.narrow.overflowElements?.length ? ` (${m.narrow.overflowElements.join(', ')})` : ''}` : 'fits'}</li>}
+                    <li className={!m.interstitial ? 'text-gray-700' : (m.interstitial.kind === 'popup' || m.interstitial.kind === 'app') && m.interstitial.coverage >= 50 ? 'text-red-700' : 'text-amber-800'}>
+                      Pop-ups 2.5 s after load: {m.interstitial ? `${INTERSTITIAL[m.interstitial.kind]} covering ${m.interstitial.coverage}% of the screen${m.interstitial.scrollLocked ? ', page scroll locked' : ''}${m.interstitial.text ? ` ("${m.interstitial.text.slice(0, 60)}")` : ''}` : 'none'}
+                    </li>
                   </ul>
                 </div>
               )}
+
+              {r.parity ? (
+                <div>
+                  <h3 className="font-semibold text-gray-800 mb-1">Mobile version vs desktop version</h3>
+                  <p className="text-xs text-gray-500 mb-2">Google indexes the mobile version only. {SERVING[r.parity.serving]}</p>
+                  {r.parity.differences.length ? (
+                    <div className="space-y-2">
+                      {r.parity.differences.map((d) => (
+                        <div key={d.id} className={`p-3 rounded-lg border text-sm ${IMPACT[d.impact]}`}>
+                          <div className="font-medium">{d.label} <span className="text-xs font-normal opacity-75">· {d.impact} impact</span></div>
+                          <div className="mt-1 text-xs grid grid-cols-[90px_1fr] gap-x-2"><span className="opacity-70">Mobile</span><span className="break-all">{d.mobile}</span><span className="opacity-70">Desktop</span><span className="break-all">{d.desktop}</span></div>
+                          <p className="mt-1">{d.note}</p>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="p-3 rounded-lg border border-green-200 bg-green-50 text-sm text-green-800">Text, headings, links, structured data, hreflang and meta tags are the same on mobile and desktop ({r.rendered.wordCount} words, {r.rendered.internalLinks} internal links on mobile).</div>
+                  )}
+                </div>
+              ) : r.desktop?.error ? (
+                <p className="text-xs text-gray-500">Desktop version not compared: {r.desktop.error}</p>
+              ) : null}
 
               {((r.jsErrors?.length ?? 0) > 0 || (r.failedRequests?.length ?? 0) > 0) && (
                 <details>

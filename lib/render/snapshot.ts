@@ -51,6 +51,9 @@ export const SNAPSHOT_SOURCE = `
     internalLinks: internal.size,
     hreflangs: document.querySelectorAll('head link[rel~="alternate" i][hreflang]').length,
     schemaTypes: Array.from(types).sort(),
+    images: document.querySelectorAll('body img[src], body picture source[srcset]').length,
+    // Separate mobile URLs: the desktop page names its mobile twin with rel="alternate" media="...".
+    mobileAlternate: (function () { var l = document.querySelector('head link[rel~="alternate" i][media][href]'); if (!l) return null; try { return new URL(l.getAttribute('href') || '', pageUrl).href; } catch (e) { return null; } })(),
   };
 `;
 
@@ -115,4 +118,80 @@ export function compareSnapshots(raw: RenderSnapshot, rendered: RenderSnapshot):
     d('lang', 'lang attribute', raw.lang || '(none)', rendered.lang || '(none)', 'low', 'The page language changes after JavaScript.');
   }
   return out;
+}
+
+/** What differs between the page Google indexes (mobile) and the desktop page. */
+export interface ParityResult {
+  serving: 'responsive' | 'dynamic' | 'separate-urls';
+  differences: { id: string; label: string; mobile: string; desktop: string; impact: 'high' | 'medium' | 'low'; note: string }[];
+}
+
+const hostOf = (u: string | null | undefined) => { try { return u ? new URL(u).host.replace(/^www\./, '') : ''; } catch { return ''; } };
+
+/**
+ * Compare the page rendered as a phone with the page rendered as a desktop.
+ * Google indexes the mobile version only (mobile-first indexing), so what
+ * exists only on desktop is invisible to it.
+ */
+export function compareMobileDesktop(
+  mobile: RenderSnapshot, desktop: RenderSnapshot,
+  urls: { mobile: string; desktop: string },
+  raw?: { mobile?: RenderSnapshot; desktop?: RenderSnapshot; varyUserAgent?: boolean },
+): ParityResult {
+  const out: ParityResult['differences'] = [];
+  const d = (id: string, label: string, m: string, x: string, impact: 'high' | 'medium' | 'low', note: string) => out.push({ id, label, mobile: m, desktop: x, impact, note });
+  const separate = new URL(urls.mobile).host !== new URL(urls.desktop).host;
+  const rm = raw?.mobile, rd = raw?.desktop;
+  const dynamic = !separate && !!rm && !!rd && (rm.title !== rd.title || Math.abs(rm.wordCount - rd.wordCount) > Math.max(50, rd.wordCount * 0.15) || Math.abs(rm.internalLinks - rd.internalLinks) > Math.max(10, rd.internalLinks * 0.2));
+  const serving: ParityResult['serving'] = separate ? 'separate-urls' : dynamic ? 'dynamic' : 'responsive';
+
+  if (separate) {
+    // Separate mobile URLs (m.example.com): each version must point to the other.
+    if (hostOf(mobile.canonical) !== hostOf(urls.desktop)) {
+      d('separate-canonical', 'Mobile page canonical', short(mobile.canonical), short(urls.desktop), 'high', 'Phones are sent to a separate mobile URL. Its canonical should point to the desktop URL, or Google may index both as duplicates.');
+    }
+    if (!desktop.mobileAlternate || hostOf(desktop.mobileAlternate) !== hostOf(urls.mobile)) {
+      d('separate-alternate', 'Desktop rel="alternate" media', short(desktop.mobileAlternate), short(urls.mobile), 'medium', 'The desktop page should name its mobile URL with <link rel="alternate" media="only screen and (max-width: 640px)" href="…">, so Google pairs the two.');
+    }
+  } else {
+    if (noindex(mobile.robots) !== noindex(desktop.robots)) {
+      d('robots', 'Robots meta', short(mobile.robots), short(desktop.robots), 'high', noindex(mobile.robots) ? 'Only the mobile version says noindex, and Google indexes the mobile version: the page drops out of search.' : 'Only the desktop version says noindex. Google indexes the mobile version, so the noindex is ignored.');
+    }
+    if ((mobile.canonical || '') !== (desktop.canonical || '')) {
+      d('canonical', 'Canonical', short(mobile.canonical), short(desktop.canonical), 'high', 'Mobile and desktop name different canonicals. Google uses the mobile one.');
+    }
+  }
+  if (mobile.title !== desktop.title) {
+    d('title', 'Title', short(mobile.title), short(desktop.title), mobile.title ? 'medium' : 'high', 'The titles differ; Google takes the mobile one.');
+  }
+  if (mobile.metaDescription !== desktop.metaDescription) {
+    d('meta-description', 'Meta description', short(mobile.metaDescription), short(desktop.metaDescription), 'low', 'The descriptions differ; snippets come from the mobile version.');
+  }
+  if (desktop.h1.length && !mobile.h1.length) {
+    d('h1', 'H1', '(none)', short(desktop.h1.join(' | ')), 'high', 'The main heading exists only on desktop.');
+  }
+  if (desktop.wordCount >= 150 && mobile.wordCount < desktop.wordCount * 0.8 && desktop.wordCount - mobile.wordCount >= 100) {
+    d('content', 'Text content', `${mobile.wordCount} words`, `${desktop.wordCount} words`, 'high', `About ${desktop.wordCount - mobile.wordCount} words exist only on desktop. Google indexes the mobile version, so that text does not count. Text hidden in tabs or accordions is fine as long as it is in the mobile HTML.`);
+  }
+  if (desktop.internalLinks - mobile.internalLinks >= 10 && mobile.internalLinks < desktop.internalLinks * 0.7) {
+    d('links', 'Internal links', String(mobile.internalLinks), String(desktop.internalLinks), 'medium', 'Many internal links exist only on desktop. Google discovers pages and passes link value through the mobile version.');
+  }
+  const missingSchema = desktop.schemaTypes.filter((t) => !mobile.schemaTypes.includes(t));
+  if (missingSchema.length) {
+    d('schema', 'Structured data', mobile.schemaTypes.join(', ') || '(none)', desktop.schemaTypes.join(', '), 'high', `Only on desktop: ${missingSchema.join(', ')}. Google reads structured data from the mobile version, so these rich results are lost.`);
+  }
+  if (mobile.hreflangs < desktop.hreflangs) {
+    d('hreflang', 'Hreflang tags', String(mobile.hreflangs), String(desktop.hreflangs), 'medium', 'Some hreflang tags exist only on desktop; Google reads them from the mobile version.');
+  }
+  const mi = mobile.images ?? 0, di = desktop.images ?? 0;
+  if (di - mi >= 5 && mi < di * 0.7) {
+    d('images', 'Images', String(mi), String(di), 'low', 'Some images exist only on desktop. Google Images indexes the mobile version. Lazy-loaded images count as long as the <img> is in the mobile HTML.');
+  }
+  if ((mobile.lang || '') !== (desktop.lang || '')) {
+    d('lang', 'lang attribute', mobile.lang || '(none)', desktop.lang || '(none)', 'low', 'The page language differs between mobile and desktop.');
+  }
+  if (serving === 'dynamic' && raw && raw.varyUserAgent === false) {
+    d('vary', 'Vary: User-Agent', 'missing', 'missing', 'low', 'The server sends different HTML to phones and desktops (dynamic serving). Send "Vary: User-Agent" so caches and CDNs do not give phones the desktop HTML or the other way round.');
+  }
+  return { serving, differences: out };
 }

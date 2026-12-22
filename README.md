@@ -15,6 +15,7 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 - ✅ AI-style signals (informational, not scored) in English, German, Spanish, Portuguese, Russian, Ukrainian and Georgian: sentence and paragraph rhythm, stock phrases, model-typical constructions and connector openings, each shown with what it measured. An estimate of style, not proof of authorship (`lib/checks/aiStyle.ts`)
 - ✅ Core Web Vitals via PageSpeed Insights: real-user LCP, INP and CLS (Chrome UX Report, page or whole site), Lighthouse lab metrics and category scores, the LCP element and the top improvements, for mobile and desktop. Runs after a URL audit and is stored with it (signed separately, so shared reports keep it)
 - ✅ Browser-rendered check: after a URL audit the page is loaded in headless Chromium at Google's smartphone width (412px) and compared with the HTML the server sent: title, meta description, canonical, robots, H1, word count, internal links, hreflang and schema types, each difference explained (Google renders JavaScript late and not always; AI crawlers do not run it at all). Also checks the rendered mobile layout (wider than the screen, viewport tag, crowded tap targets under 24px by WCAG 2.5.8, text under 12px), script errors and failed requests, and shows the first screen. Every browser connection goes through a local proxy that refuses private addresses, so DNS rebinding cannot reach internal hosts (`lib/render/`)
+- ✅ Mobile-first checks in the browser: the page is also rendered as a desktop browser, in parallel, and compared with the mobile version Google indexes: text, H1, internal links, structured data, hreflang, canonical, robots, title, description and images that exist only on desktop. Detects separate mobile URLs (m.example.com) and checks the canonical and `rel="alternate" media` pair, and dynamic serving without `Vary: User-Agent`. Finds pop-ups covering the screen 2.5 s after load (newsletter, app install, cookie and legal banners told apart, scroll lock noted) and re-measures the layout at 360px. These measurements replace the HTML guesses in the issue list and the Mobile and Indexing scores
 - ✅ Open Graph & Twitter Cards
 - ✅ Accessibility checks (ARIA, landmarks, contrast)
 - ✅ CMS & framework detection
@@ -32,7 +33,7 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 
 ## Requirements
 
-Node.js 22.22.2+ (22.x) or 24.15.0+ (24.x). Version 1.2.0 uses patched jsdom 31 and parse5 8.
+Node.js 22.22.2+ (22.x) or 24.15.0+ (24.x). Version 1.3.0 uses patched jsdom 31 and parse5 8.
 
 ## Configuration
 
@@ -93,7 +94,7 @@ npm start
 
 ---
 
-## Audit semantics (v1.2.0)
+## Audit semantics (v1.3.0)
 
 - The interface, API health and newly exported reports use the package version.
 - Reports distinguish passed, failed, warning, not-tested and not-applicable. Advisory findings do not reduce the SEO score. The score is not a Google ranking metric and cannot measure an incomplete audit's quality.
