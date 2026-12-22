@@ -508,24 +508,59 @@ export const SecuritySection = ({ results, expanded, setExpanded }: SectionProps
 );
 
 /* ─── International / Hreflang ───────────────────────────────────────── */
+type AlternateCheck = NonNullable<AuditResult['international']['cluster']>['alternates'][number];
+
+/** Short verdict for one alternate URL, worst problem first. */
+function alternateStatus(a: AlternateCheck): { label: string; tone: 'ok' | 'bad' | 'warn' | 'muted'; title?: string } {
+  if (a.state === 'broken') return { label: a.status ? `HTTP ${a.status}` : 'Not reachable', tone: 'bad', title: a.error };
+  if (a.state === 'redirect') return { label: `Redirects (${a.status})`, tone: 'warn', title: a.location ? `→ ${a.location}` : undefined };
+  if (a.state === 'unverified') return { label: 'Not verified', tone: 'muted', title: a.error || 'Blocked or timed out' };
+  if (!a.returnLink) return { label: 'No return link', tone: 'bad', title: a.setSize ? `Has ${a.setSize} hreflang tag(s), none to this page` : 'Has no hreflang tags' };
+  if (a.noindex) return { label: 'noindex', tone: 'warn' };
+  if (a.canonicalIsOther) return { label: 'Canonical elsewhere', tone: 'warn', title: a.canonical ? `canonical → ${a.canonical}` : undefined };
+  return { label: 'Links back', tone: 'ok' };
+}
+
+const TONES = { ok: 'bg-green-100 text-green-800', bad: 'bg-red-100 text-red-800', warn: 'bg-yellow-100 text-yellow-800', muted: 'bg-gray-200 text-gray-600' } as const;
+
 export const InternationalSection = ({ results, expanded, setExpanded }: SectionProps) => {
-  if (results.international.hreflangs.length === 0) return null;
+  const intl = results.international;
+  if (intl.hreflangs.length === 0) return null;
+  const cluster = intl.cluster;
+  const resolveHref = (href: string) => { try { return new URL(href, results.url).href; } catch { return href; } };
+  const checkFor = (h: { hreflang: string; href: string }) => cluster?.alternates.find((a) => a.codes.includes(h.hreflang) && a.href === resolveHref(h.href));
+  const verified = cluster?.alternates.filter((a) => a.state === 'ok') ?? [];
+  const thisPage = new Set([results.url, results.technical.canonical.href].filter((u): u is string => !!u).map((u) => resolveHref(u).replace(/\/$/, '')));
   return (
-    <Section title="Hreflang / International" icon={Icons.Languages} id="international" expanded={expanded} setExpanded={setExpanded} badge={<span className="px-2 py-0.5 bg-blue-100 text-blue-700 rounded-full text-sm">{results.international.hreflangs.length} languages</span>}>
+    <Section title="Hreflang / International" icon={Icons.Languages} id="international" expanded={expanded} setExpanded={setExpanded} badge={<span className="px-2 py-0.5 bg-blue-100 text-blue-700 rounded-full text-sm">{intl.hreflangs.length} languages</span>}>
       <div className="mt-4 space-y-2">
-        {results.international.hreflangs.map((h, i) => (
-          <div key={i} className="flex items-center gap-3 p-2 bg-gray-50 rounded text-sm">
-            <span className="font-mono font-semibold text-gray-700 w-20">{h.hreflang}</span>
-            <span className="text-gray-600 truncate flex-1">{h.href}</span>
-          </div>
-        ))}
+        {intl.hreflangs.map((h, i) => {
+          const check = checkFor(h);
+          const status = check ? alternateStatus(check) : null;
+          return (
+            <div key={i} className="flex items-center gap-3 p-2 bg-gray-50 rounded text-sm">
+              <span className="font-mono font-semibold text-gray-700 w-20 shrink-0">{h.hreflang}</span>
+              <span className="text-gray-600 truncate flex-1" title={h.href}>{h.href}</span>
+              {h.source === 'header' && <span className="px-2 py-0.5 rounded text-xs bg-blue-50 text-blue-700" title="Sent in the HTTP Link header">Link header</span>}
+              {status && <span className={`px-2 py-0.5 rounded text-xs whitespace-nowrap ${TONES[status.tone]}`} title={status.title}>{status.label}</span>}
+              {!check && cluster && <span className="px-2 py-0.5 rounded text-xs text-gray-500 whitespace-nowrap">{thisPage.has(resolveHref(h.href).replace(/\/$/, '')) ? 'This page' : 'Not checked'}</span>}
+            </div>
+          );
+        })}
       </div>
       <div className="mt-4 flex flex-wrap gap-3">
-        <CheckBadge ok={results.international.hasXDefault} label="x-default" />
-        <CheckBadge ok={results.international.hasSelfReference} label="Self-reference" />
-        <CheckBadge ok={results.international.canonicalInHreflang || false} label="Canonical in hreflang" />
-        <CheckBadge ok={results.international.langMatchesHreflang || false} label="Lang matches hreflang" />
+        <CheckBadge ok={intl.hasXDefault} label="x-default" />
+        <CheckBadge ok={intl.hasSelfReference} label="Self-reference" />
+        <CheckBadge ok={intl.canonicalInHreflang || false} label="Canonical in hreflang" />
+        <CheckBadge ok={intl.langMatchesHreflang || false} label="Lang matches hreflang" />
+        {cluster && verified.length > 0 && <CheckBadge ok={verified.every((a) => a.returnLink)} label={`Return links (${verified.filter((a) => a.returnLink).length}/${verified.length})`} />}
       </div>
+      {cluster && (
+        <p className="mt-3 text-xs text-gray-500">
+          Fetched {cluster.checked} of {cluster.total} alternate URL(s) to check that each loads, is indexable and its own canonical, and lists this page in its hreflang set.
+          {cluster.checked < cluster.total && ' The rest were not checked.'}
+        </p>
+      )}
     </Section>
   );
 };

@@ -2,6 +2,7 @@
 import type { TechnicalData } from '../types';
 import { parseRobotsTxt, blocksEverything, isAllowed } from '../../checks/robots';
 import { AuditOptions, headerValue, getCanonicalLinks } from '../shared';
+import { xRobotsTagNoindex } from '../../checks/hreflang';
 
 export function analyzeTechnical(doc: Document, sourceUrl: string, htmlLower: string, options?: AuditOptions): TechnicalData {
   const title = doc.querySelector('title')?.textContent?.trim() || '';
@@ -29,19 +30,7 @@ export function analyzeTechnical(doc: Document, sourceUrl: string, htmlLower: st
 
   // X-Robots-Tag: "noindex" or "googlebot: noindex" applies to Google; "otherbot: noindex" does not.
   const xRobotsTag = headerValue(options?.headers, 'x-robots-tag');
-  let xRobotsNoindex = false;
-  if (xRobotsTag) {
-    let agent: string | null = null;
-    for (const token of xRobotsTag.toLowerCase().split(/\s*,\s*/)) {
-      const m = token.match(/^([a-z0-9_-]+)\s*:\s*(.*)$/);
-      let directive = token;
-      if (m && !/^(unavailable_after|max-snippet|max-image-preview|max-video-preview)$/.test(m[1])) {
-        agent = m[1];
-        directive = m[2];
-      }
-      if ((agent === null || agent === 'googlebot') && /^(noindex|none)$/.test(directive.trim())) xRobotsNoindex = true;
-    }
-  }
+  const xRobotsNoindex = xRobotsTagNoindex(xRobotsTag);
   const metaNoindex = /\b(noindex|none)\b/.test(robotsMeta || '') || /\b(noindex|none)\b/.test(googlebotMeta);
 
   const robots = robotsTxt ? parseRobotsTxt(robotsTxt) : null;
