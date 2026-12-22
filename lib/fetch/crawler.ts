@@ -344,7 +344,8 @@ export async function crawlSite(startUrl: string, options: CrawlOptions = {}): P
       const contentType = String(res.headers['content-type'] || '');
       if (contentType && !/html/i.test(contentType)) continue;
 
-      const dom = new JSDOM(res.body || '', { url });
+      // toWellFormed: unpaired surrogates crash parse5 7.x (see runAudit).
+      const dom = new JSDOM((res.body || '').toWellFormed(), { url });
       try {
         const doc = dom.window.document;
         const title = doc.querySelector('title')?.textContent?.trim() || '';

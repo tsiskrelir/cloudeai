@@ -25,7 +25,10 @@ import { calculateScore } from './score';
 export type { AuditOptions };
 export { calculateScore };
 
-export async function runAudit(html: string, sourceUrl: string, options?: AuditOptions): Promise<AuditResult> {
+export async function runAudit(rawHtml: string, sourceUrl: string, options?: AuditOptions): Promise<AuditResult> {
+  // Unpaired UTF-16 surrogates (possible in pasted HTML, never in decoded UTF-8)
+  // crash parse5 7.x (GHSA-wp8c-jm64-5g84); browsers show them as U+FFFD anyway.
+  const html = rawHtml.toWellFormed();
   let domUrl: string | undefined;
   try {
     const u = new URL(sourceUrl);
