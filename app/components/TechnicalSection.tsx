@@ -76,60 +76,9 @@ export const TechnicalSection = ({ results, expanded, setExpanded }: TechnicalSe
       </div>
     )}
 
-    {/* Robots.txt Validation */}
-    <div className="mt-4 p-4 bg-gray-50 rounded-lg">
-      <div className="text-sm font-medium text-gray-700 mb-3 flex items-center gap-2">
-        Robots.txt
-        <span className={`px-2 py-0.5 rounded-full text-xs ${results.technical.robotsTxt.found ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-700'}`}>
-          {results.technical.robotsTxt.found ? 'Found' : 'Missing or unverified'}
-        </span>
-      </div>
-      {results.technical.robotsTxt.found ? (
-        <>
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-            <CheckBadge ok={!results.technical.robotsTxt.blocksAll} label={results.technical.robotsTxt.blocksAll ? 'Blocks Googlebot from the whole site' : 'No site-wide Googlebot block found'} />
-            {!results.technical.robotsTxt.blocksAll && <CheckBadge ok={!results.technical.robotsTxt.blocksPage} label={results.technical.robotsTxt.blocksPage ? 'Blocks this page' : 'This page allowed'} />}
-            <CheckBadge ok={results.technical.robotsTxt.hasSitemap} label="Has sitemap reference" />
-            <span className="text-sm text-gray-600">Sitemap: {results.technical.sitemap.found ? 'Found' : 'Missing or unverified'}</span>
-          </div>
-          {results.technical.robotsTxt.content && (
-            <details className="mt-3">
-              <summary className="cursor-pointer text-sm text-gray-600 hover:text-gray-800">View robots.txt content</summary>
-              <pre className="mt-2 p-3 bg-gray-800 text-green-400 rounded text-xs overflow-auto max-h-48 whitespace-pre-wrap">{results.technical.robotsTxt.content}</pre>
-            </details>
-          )}
-        </>
-      ) : (
-        <div className="text-sm text-gray-500">
-          {results.technical.robotsTxt.state === 'missing' ? 'robots.txt returned 404/410. Optional file.' : 'robots.txt not verified (pasted HTML or unavailable).'}
-        </div>
-      )}
-    </div>
-
-    {/* LLMs.txt */}
-    <div className="mt-4 p-4 bg-gray-50 rounded-lg">
-      <div className="text-sm font-medium text-gray-700 mb-3 flex items-center gap-2">
-        LLMs.txt
-        <span className={`px-2 py-0.5 rounded-full text-xs ${results.technical.llmsTxt?.found ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
-          {results.technical.llmsTxt?.found ? 'Found' : 'Missing or unverified'}
-        </span>
-      </div>
-      {results.technical.llmsTxt?.found ? (
-        <>
-          <p className="text-xs text-gray-500 mb-3">Informational: Google does not use llms.txt and other AI engines give it little weight, so it does not affect the score. Its consistency with the rest of the site is checked under AI Search (GEO).</p>
-          {results.technical.llmsTxt.content && (
-            <details>
-              <summary className="cursor-pointer text-sm text-gray-600 hover:text-gray-800">View llms.txt content</summary>
-              <pre className="mt-2 p-3 bg-gray-800 text-green-400 rounded text-xs overflow-auto max-h-[500px] whitespace-pre-wrap">{results.technical.llmsTxt.content}</pre>
-            </details>
-          )}
-        </>
-      ) : (
-        <div className="text-sm text-gray-500">
-          llms.txt is optional; support varies and its absence is not a ranking defect. <a href="https://llmstxt.org/" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">Learn more</a>
-        </div>
-      )}
-    </div>
+    <RobotsPanel results={results} />
+    <LlmsPanel results={results} />
+    {results.technical.hosting && <HostingPanel hosting={results.technical.hosting} />}
   </Section>
 );
 
@@ -172,3 +121,123 @@ const CanonicalPanel = ({ results }: { results: AuditResult }) => {
     </div>
   );
 };
+
+const Badge = ({ tone, children }: { tone: 'green' | 'yellow' | 'red' | 'gray'; children: React.ReactNode }) => (
+  <span className={`px-2 py-0.5 rounded-full text-xs ${{ green: 'bg-green-100 text-green-700', yellow: 'bg-yellow-100 text-yellow-700', red: 'bg-red-100 text-red-700', gray: 'bg-gray-100 text-gray-600' }[tone]}`}>{children}</span>
+);
+
+const Findings = ({ errors = [], warnings = [], notes = [] }: { errors?: string[]; warnings?: string[]; notes?: string[] }) =>
+  errors.length + warnings.length + notes.length === 0 ? null : (
+    <ul className="mt-3 space-y-1">
+      {errors.map((e, i) => <li key={`e${i}`} className="text-sm p-2 rounded bg-red-50 text-red-700">{e}</li>)}
+      {warnings.map((w, i) => <li key={`w${i}`} className="text-sm p-2 rounded bg-yellow-50 text-yellow-800">{w}</li>)}
+      {notes.map((n, i) => <li key={`n${i}`} className="text-sm p-2 rounded bg-blue-50 text-blue-800">{n}</li>)}
+    </ul>
+  );
+
+const ROBOTS_STATE: Record<string, { tone: 'green' | 'yellow' | 'red' | 'gray'; label: string; text: string }> = {
+  found: { tone: 'green', label: 'Found', text: '' },
+  missing: { tone: 'gray', label: 'Not published', text: 'No robots.txt (HTTP 404/410). Google then crawls everything; the file is optional.' },
+  invalid: { tone: 'yellow', label: 'Not a robots.txt', text: 'The server answers with an HTML page instead of a text file (often a soft 404). Google reads it as an empty file: no rules.' },
+  'server-error': { tone: 'red', label: 'Server error', text: 'robots.txt returns a server error. Google then stops crawling the whole site; after about 30 days it uses the last good copy, or crawls without rules if it has none.' },
+  unverified: { tone: 'gray', label: 'Not verified', text: 'Could not be read (pasted HTML, a bot challenge, a timeout, or a 401/403/429 answer).' },
+};
+
+/** robots.txt: how the server answers, what Google reads from it, and syntax findings. */
+const RobotsPanel = ({ results }: { results: AuditResult }) => {
+  const r = results.technical.robotsTxt;
+  const st = ROBOTS_STATE[r.state ?? (r.found ? 'found' : 'unverified')] ?? ROBOTS_STATE.unverified;
+  return (
+    <div className="mt-4 p-4 bg-gray-50 rounded-lg">
+      <div className="text-sm font-medium text-gray-700 mb-3 flex items-center gap-2 flex-wrap">
+        Robots.txt
+        <Badge tone={st.tone}>{st.label}{r.status ? ` · HTTP ${r.status}` : ''}</Badge>
+        {r.truncated && <Badge tone="yellow">Over 500 KiB: Google ignores the rest</Badge>}
+        {(r.errors?.length || r.warnings?.length) ? <Badge tone="yellow">{(r.errors?.length ?? 0) + (r.warnings?.length ?? 0)} syntax finding(s)</Badge> : null}
+      </div>
+      {r.found ? (
+        <>
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+            <CheckBadge ok={!r.blocksAll} label={r.blocksAll ? 'Blocks Googlebot from the whole site' : 'No site-wide Googlebot block found'} />
+            {!r.blocksAll && <CheckBadge ok={!r.blocksPage} label={r.blocksPage ? 'Blocks this page' : 'This page allowed'} />}
+            <CheckBadge ok={r.hasSitemap} label="Has sitemap reference" />
+          </div>
+          <Findings errors={r.errors} warnings={r.warnings} notes={r.notes} />
+          {r.content && (
+            <details className="mt-3">
+              <summary className="cursor-pointer text-sm text-gray-600 hover:text-gray-800">View robots.txt content</summary>
+              <pre className="mt-2 p-3 bg-gray-800 text-green-400 rounded text-xs overflow-auto max-h-48 whitespace-pre-wrap">{r.content}</pre>
+            </details>
+          )}
+        </>
+      ) : (
+        <div className={`text-sm ${r.state === 'server-error' ? 'text-red-700' : 'text-gray-600'}`}>{st.text}</div>
+      )}
+    </div>
+  );
+};
+
+/** llms.txt: presence, format per llmstxt.org, and whether its links still work. */
+const LlmsPanel = ({ results }: { results: AuditResult }) => {
+  const l = results.technical.llmsTxt;
+  const v = l?.validation;
+  const lc = l?.linkCheck;
+  const problems = (v?.errors.length ?? 0) + (lc?.broken.length ?? 0);
+  return (
+    <div className="mt-4 p-4 bg-gray-50 rounded-lg">
+      <div className="text-sm font-medium text-gray-700 mb-3 flex items-center gap-2 flex-wrap">
+        LLMs.txt
+        <Badge tone={l?.found ? (problems ? 'yellow' : 'green') : l?.softMissing ? 'yellow' : 'gray'}>{l?.found ? (problems ? 'Found, with problems' : 'Found') : l?.softMissing ? 'HTML page, not a text file' : 'Not published'}</Badge>
+        {l?.fullTxt && <Badge tone="green">llms-full.txt too</Badge>}
+      </div>
+      {l?.found ? (
+        <>
+          <p className="text-xs text-gray-500 mb-3">A proposal (llmstxt.org) that some AI tools and agents read; no search engine is known to rank on it, so it does not affect the score.</p>
+          {v && (
+            <dl className="grid grid-cols-1 md:grid-cols-[10rem_1fr] gap-x-4 gap-y-1 text-sm">
+              <dt className="text-gray-500">Title</dt><dd>{v.title || <span className="text-red-700">missing</span>}</dd>
+              <dt className="text-gray-500">Summary</dt><dd>{v.summary || <span className="text-gray-400">none</span>}</dd>
+              <dt className="text-gray-500">Sections</dt><dd>{v.sections.length ? v.sections.slice(0, 8).map((s) => `${s.title} (${s.links})`).join(', ') + (v.sections.length > 8 ? ', …' : '') : 'none'}</dd>
+              <dt className="text-gray-500">Links</dt><dd>{v.linkCount}{v.markdownLinks ? `, ${v.markdownLinks} to Markdown versions` : ''}{v.otherHostLinks ? `, ${v.otherHostLinks} to other sites` : ''}</dd>
+              {lc && <><dt className="text-gray-500">Link check</dt><dd>{lc.checked} checked: {lc.broken.length} dead, {lc.redirects.length} redirecting</dd></>}
+              <dt className="text-gray-500">Size</dt><dd>{(v.bytes / 1024).toFixed(1)} KB{l.contentType ? ` · ${l.contentType}` : ''}</dd>
+            </dl>
+          )}
+          <Findings errors={[...(v?.errors ?? []), ...(lc?.broken ?? []).slice(0, 5).map((b) => `Dead link: ${b.url} (HTTP ${b.status})`)]} warnings={v?.warnings} />
+          {l.content && (
+            <details className="mt-3">
+              <summary className="cursor-pointer text-sm text-gray-600 hover:text-gray-800">View llms.txt content</summary>
+              <pre className="mt-2 p-3 bg-gray-800 text-green-400 rounded text-xs overflow-auto max-h-[500px] whitespace-pre-wrap">{l.content}</pre>
+            </details>
+          )}
+        </>
+      ) : (
+        <div className="text-sm text-gray-600">
+          {l?.softMissing ? 'The server answers /llms.txt with 200 and an HTML page. Serve plain text, or a 404 if there is no file. ' : 'llms.txt is optional; support varies and its absence is not a ranking defect. '}
+          <a href="https://llmstxt.org/" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">Learn more</a>
+        </div>
+      )}
+    </div>
+  );
+};
+
+/** Where the site runs: provider, CDN, network owner, addresses, DNS. Informational. */
+const HostingPanel = ({ hosting: h }: { hosting: NonNullable<AuditResult['technical']['hosting']> }) => (
+  <div className="mt-4 p-4 bg-gray-50 rounded-lg">
+    <div className="text-sm font-medium text-gray-700 mb-3 flex items-center gap-2 flex-wrap">
+      Hosting
+      {h.provider && <Badge tone="gray">{h.provider}</Badge>}
+      {h.edge.map((e) => <Badge key={e.name} tone="gray">{e.name}</Badge>)}
+    </div>
+    <dl className="grid grid-cols-1 md:grid-cols-[10rem_1fr] gap-x-4 gap-y-1 text-sm">
+      <dt className="text-gray-500">Hosting provider</dt><dd>{h.provider ?? (h.behindProxy ? 'Hidden behind the CDN' : 'Not recognised')}</dd>
+      {h.edge.length > 0 && <><dt className="text-gray-500">CDN / platform</dt><dd>{h.edge.map((e) => `${e.name} (${e.evidence})`).join(', ')}</dd></>}
+      {h.network && <><dt className="text-gray-500">Network owner</dt><dd>{[h.network.organization, h.network.name].filter(Boolean).join(' · ')}{h.network.country ? ` · ${h.network.country}` : ''}{h.network.registry ? ` (${h.network.registry})` : ''}</dd></>}
+      <dt className="text-gray-500">IP addresses</dt><dd className="font-mono text-xs break-all">{[...h.ipv4, ...h.ipv6].join(', ') || '—'}</dd>
+      {h.reverseDns && <><dt className="text-gray-500">Reverse DNS</dt><dd className="font-mono text-xs break-all">{h.reverseDns}</dd></>}
+      {(h.server || h.poweredBy) && <><dt className="text-gray-500">Server software</dt><dd>{[h.server, h.poweredBy].filter(Boolean).join(' · ')}</dd></>}
+      {h.nameServers.length > 0 && <><dt className="text-gray-500">Name servers</dt><dd className="font-mono text-xs break-all">{h.nameServers.join(', ')}{h.dnsProvider ? ` (${h.dnsProvider})` : ''}</dd></>}
+    </dl>
+    {h.notes.length > 0 && <ul className="mt-3 space-y-1">{h.notes.map((n, i) => <li key={i} className="text-xs text-gray-500">{n}</li>)}</ul>}
+  </div>
+);

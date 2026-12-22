@@ -14,7 +14,7 @@ export type PageAnalysis = Pick<
 
 export interface AuditOptions {
   robotsTxt?: string | null;
-  robotsTxtState?: 'found' | 'missing' | 'unverified';
+  robotsTxtState?: 'found' | 'missing' | 'invalid' | 'server-error' | 'unverified';
   sitemapFound?: boolean;
   llmsTxtFound?: boolean;
   /** Content of /llms.txt, when fetched. */

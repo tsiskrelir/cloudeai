@@ -19,7 +19,10 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 - ✅ Accessibility checks (ARIA, landmarks, contrast)
 - ✅ CMS & framework detection
 - ✅ Reports: PDF and a self-contained HTML file built from the audit data (`lib/report/`), both with the same content: score and page-type score, what to fix first, scores by area, page-type expectations, all issues by area, unscored recommendations, Core Web Vitals, the rendered-page comparison with a phone screenshot, key facts, canonical, AI-style signals, and what was not verified. The PDF embeds Noto Sans (Latin, Cyrillic, Georgian; `public/fonts`, SIL Open Font License), so Russian, Ukrainian and Georgian text prints. JSON and CSV export
-- ✅ Robots.txt and sitemap checks; llms.txt shown for information (it does not affect the score)
+- ✅ robots.txt read the way Google reads it (RFC 9309): exact user-agent token match with the Googlebot fallback for Googlebot-Image and the like, typos and missing colons accepted but reported, the 500 KiB limit, and every server answer told apart: 404 (no rules), 5xx (Google stops crawling the site), an HTML page instead of a text file, or a bot challenge (not verified). Syntax findings and non-Google directives (Content-Signal, Crawl-delay, Clean-param) are listed
+- ✅ Sitemap validation: index files followed within a 25-second budget; files checked for invalid XML (unescaped `&`), the 50,000-URL / 50 MB limit, the sitemaps.org namespace, empty files, relative or other-host or http URLs, duplicates and invalid or future `<lastmod>`; listed URLs blocked by robots.txt; a sitemap missing from robots.txt; and a sample of 20 listed pages fetched for 404, redirects, noindex and canonicals to another URL
+- ✅ llms.txt validated against llmstxt.org (H1 title, summary, `## Section` link lists, link syntax, relative links, missing notes, size), a sample of its links fetched, HTML soft-404s told apart from a real file, llms-full.txt noticed. Informational: it does not affect the score
+- ✅ Hosting: IP addresses, the network owner from RDAP (the registries' lookup service, through rdap.org), CDN or platform from response headers (Cloudflare, Vercel, Netlify, CloudFront, Fastly, Akamai, Hostinger and others), server software and name servers (system DNS, then Google Public DNS over HTTPS if NS queries are refused). Behind a CDN the origin host is not visible and the report says so
 
 **Page types and area scores:** each audit detects the kind of page (home, article, product, category, local business, service, tour or event, contact, about, legal) from structured data, the URL and the page, says how sure it is, and checks what that kind of page should have (an article's author and date, a product's price and availability in the markup, ...); unmet expectations are recommendations and never cost points. Issues are scored per area (indexing, titles and snippets, content, structured data, links and media, performance, mobile and accessibility, international, security, AI search and trust) by the same rules as the overall score; Performance also takes in PageSpeed results. A second figure weights the areas by what matters for the page type (`lib/audit/pageType.ts`, `lib/audit/categories.ts`).
 
@@ -29,7 +32,7 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 
 ## Requirements
 
-Node.js 22.22.2+ (22.x) or 24.15.0+ (24.x). Version 1.1.0 uses patched jsdom 31 and parse5 8.
+Node.js 22.22.2+ (22.x) or 24.15.0+ (24.x). Version 1.2.0 uses patched jsdom 31 and parse5 8.
 
 ## Configuration
 
@@ -90,7 +93,7 @@ npm start
 
 ---
 
-## Audit semantics (v1.1.0)
+## Audit semantics (v1.2.0)
 
 - The interface, API health and newly exported reports use the package version.
 - Reports distinguish passed, failed, warning, not-tested and not-applicable. Advisory findings do not reduce the SEO score. The score is not a Google ranking metric and cannot measure an incomplete audit's quality.
