@@ -167,9 +167,9 @@ export function analyzeImages(doc: Document): ImageData {
         src.startsWith('data:,') || src === 'about:blank' ||
         (src.startsWith('data:') && src.length < 50)) {
       brokenImages.push({ src: src || '(empty)', alt: (alt || '(no alt)').substring(0, 30) });
-    } else if (src.startsWith('http') && imageUrls.length < 15 && !imageUrls.some((u) => u.src === src)) {
+    } else {
       // Collect external image URLs for size checking
-      imageUrls.push({ src, alt: (alt || '(no alt)').substring(0, 30) });
+      try { const resolved = new URL(src, doc.baseURI); resolved.hash = ''; if (/^https?:$/.test(resolved.protocol) && !imageUrls.some(u => u.src === resolved.href)) imageUrls.push({ src: resolved.href, alt: (alt || '(no alt)').substring(0, 30) }); } catch {}
     }
 
     // Track images without alt attribute
@@ -201,6 +201,7 @@ export function analyzeImages(doc: Document): ImageData {
     modernFormats, srcsetCount,
     brokenCount: brokenImages.length,
     brokenList: brokenImages.slice(0, 10),
+    imageTargetCount: imageUrls.length,
     imageUrls: imageUrls.slice(0, 15), // For size checking
     imageList,
     pngList,
@@ -209,3 +210,4 @@ export function analyzeImages(doc: Document): ImageData {
     emptyAltList
   };
 }
+

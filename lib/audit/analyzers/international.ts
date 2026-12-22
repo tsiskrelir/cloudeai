@@ -8,19 +8,20 @@ import { hreflangsFromLinkHeader } from '../../checks/hreflang';
 export function analyzeInternational(doc: Document, sourceUrl: string, canonicalHref: string | null, htmlLang: string | null, languageGuess: LanguageGuess, linkHeader?: string | null): InternationalData {
   // Google reads hreflang from <head> and from the HTTP Link header; both count.
   const hreflangs: HreflangTag[] = [
-    ...Array.from(doc.querySelectorAll('link[rel~="alternate" i][hreflang]')).map((link) => ({ hreflang: (link.getAttribute('hreflang') || '').trim(), href: (link.getAttribute('href') || '').trim() })),
+    ...Array.from(doc.querySelectorAll('head link[rel~="alternate" i][hreflang]')).map((link) => ({ hreflang: (link.getAttribute('hreflang') || '').trim(), href: (link.getAttribute('href') || '').trim() })),
     ...hreflangsFromLinkHeader(linkHeader).map((h) => ({ ...h, source: 'header' as const })),
   ];
   const hasXDefault = hreflangs.some((h) => h.hreflang.toLowerCase() === 'x-default');
   const sourceUrlNormalized = normalizeUrlForComparison(sourceUrl);
-  const hasSelfReference = hreflangs.some((h) => normalizeUrlForComparison(h.href) === sourceUrlNormalized);
-  const canonicalNormalized = normalizeUrlForComparison(canonicalHref);
-  const canonicalInHreflang = !canonicalHref || hreflangs.some((h) => normalizeUrlForComparison(h.href) === canonicalNormalized);
+  const hasSelfReference = !!sourceUrlNormalized && hreflangs.some((h) => normalizeUrlForComparison(h.href) === sourceUrlNormalized);
+  let canonicalNormalized = '';
+  try { if (canonicalHref) canonicalNormalized = normalizeUrlForComparison(new URL(canonicalHref, doc.baseURI).href); } catch {}
+  const canonicalInHreflang = !canonicalHref || (!!canonicalNormalized && hreflangs.some((h) => normalizeUrlForComparison(h.href) === canonicalNormalized));
 
   let langMatchesHreflang = true;
-  if (htmlLang && hreflangs.length > 0) {
+  if (sourceUrlNormalized && htmlLang && hreflangs.length > 0) {
     const langCode = htmlLang.toLowerCase().split('-')[0];
-    langMatchesHreflang = hreflangs.some((h) => h.hreflang?.toLowerCase().split('-')[0] === langCode || h.hreflang.toLowerCase() === 'x-default');
+    langMatchesHreflang = hreflangs.some((h) => h.hreflang?.toLowerCase().split('-')[0] === langCode && normalizeUrlForComparison(h.href) === sourceUrlNormalized);
   }
 
   // Does the content clearly contradict the language this page's own hreflang declares?
@@ -72,3 +73,4 @@ export function analyzeInternational(doc: Document, sourceUrl: string, canonical
 
   return { hreflangs, hasXDefault, hasSelfReference, canonicalInHreflang, langMatchesHreflang, contentMatchesHreflang, selfHreflangLang, issues, duplicateHreflangs, nonCanonicalHreflangs };
 }
+

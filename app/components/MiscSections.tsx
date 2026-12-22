@@ -155,7 +155,7 @@ export const AccessibilitySection = ({ results, expanded, setExpanded }: Section
 export const MobileSection = ({ results, expanded, setExpanded }: SectionProps) => {
   if (!results.mobile) return null;
   return (
-    <Section title="Mobile Friendliness" icon={Icons.Globe} id="mobile" expanded={expanded} setExpanded={setExpanded} badge={<span className={`px-2 py-0.5 rounded-full text-sm ${results.mobile.score >= 80 ? 'bg-green-100 text-green-700' : results.mobile.score >= 50 ? 'bg-yellow-100 text-yellow-700' : 'bg-red-100 text-red-700'}`}>{results.mobile.score}/100</span>}>
+    <Section title="Mobile HTML Estimate" icon={Icons.Globe} id="mobile" expanded={expanded} setExpanded={setExpanded} badge={<span className={`px-2 py-0.5 rounded-full text-sm ${results.mobile.score >= 80 ? 'bg-green-100 text-green-700' : results.mobile.score >= 50 ? 'bg-yellow-100 text-yellow-700' : 'bg-red-100 text-red-700'}`}>{results.mobile.score}/100</span>}>
       <div className="mt-4">
         <div className="flex items-center gap-6 mb-6">
           <div className="relative">
@@ -891,3 +891,4 @@ export const GeoSection = ({ results, expanded, setExpanded }: SectionProps) => 
     </Section>
   );
 };
+

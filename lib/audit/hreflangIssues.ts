@@ -49,8 +49,9 @@ export function hreflangClusterIssues(cluster: HreflangClusterData, ownCodes: st
   }
 
   const verified = cluster.alternates.filter((a) => a.state === 'ok');
-  if (verified.length > 0 && f.noReturn.length === 0 && f.broken.length === 0 && f.redirects.length === 0) {
+  if (verified.length > 0 && verified.length === cluster.total && issues.length === 0 && f.unverified.length === 0) {
     passed.push(`Hreflang return links (${verified.length}/${cluster.total}) ✓`);
   }
   return { issues, passed };
 }
+

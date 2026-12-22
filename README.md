@@ -23,7 +23,7 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 
 ## Requirements
 
-Node.js 20.19 or newer (Next.js 16, React 19).
+Node.js 22.22.2+ (22.x) or 24.15.0+ (24.x). Version 1.1.0 uses patched jsdom 31 and parse5 8.
 
 ## Configuration
 
@@ -47,7 +47,7 @@ The tool fetches URLs chosen by its users, so every outbound request goes throug
 - re-checks every redirect hop;
 - enforces an overall deadline and a body size limit.
 
-All API routes are rate limited per client IP (in memory, per process).
+API routes are rate limited per client IP; Redis shares limits across instances when configured. Audit, crawl, sitemap and PageSpeed additionally share a global 60 calls/minute limit. Outbound HTTP/TLS budgets per request: audit 140 hops / 90s, crawl 100 hops / 90s, sitemap 45 hops / 60s. Redirects and fallbacks consume budget. Limits leave checks unverified, not passed.
 
 ## Local Development
 
@@ -80,6 +80,15 @@ npm start
 
 ---
 
+## Audit semantics (v1.1.0)
+
+- The interface, API health and newly exported reports use the package version.
+- Reports distinguish passed, failed, warning, not-tested and not-applicable. Advisory findings do not reduce the SEO score. The score is not a Google ranking metric and cannot measure an incomplete audit's quality.
+- Pasted HTML does not trigger live network requests. An explicitly supplied source URL is context; the canonical does not establish source identity. Without one, the report uses `pasted-html`.
+- URLs are compared by HTTP identity (scheme, host, port, case-sensitive path, trailing slash, query); only fragments are ignored. Redirect equivalence needs separate evidence.
+- Link and sitemap checks report sampled or unverified coverage; 429/403, transport failures and temporary server errors do not prove a dead URL. Sitemap and crawl limits suppress conclusive orphan claims.
+- Mobile, readability and performance observations from HTML are heuristics. Rendered browser checks, actual index status and PageSpeed are separately measured or not tested.
+
 ## Hosting on Vercel
 
 Vercel runs the API as many short-lived instances that share no memory and no disk, so:
@@ -89,7 +98,7 @@ Vercel runs the API as many short-lived instances that share no memory and no di
 3. **Check `/api/health`.** It reports `redis`, `shares`, `signing` and `rateLimit`, plus warnings for anything still per instance. It never shows secret values.
 4. **Smoke test.** `.github/workflows/smoke.yml` runs `scripts/smoke.mjs` after every successful production deployment, daily, and on demand: it waits for the new commit to be live, then checks the health endpoint, the home page, a real audit and a share link round trip. A failure makes GitHub notify you. It tests `https://cloudeai.vercel.app` by default; set the repository variable `SMOKE_BASE_URL` to change it. Run it by hand with `node scripts/smoke.mjs <url>`.
 
-Vercel's function runtime cannot `require()` ES modules, so every server dependency must load as CommonJS; CI checks this for jsdom.
+For Vercel, select Node.js 24.x (or a supported 22.x patch) and set `NODE_OPTIONS=--experimental-require-module` in Preview and Production before deployment. Vercel disables Node's require(esm) by default; patched jsdom requires it. CI checks the supported mode. Run the preview smoke test before promoting to production.
 
 ## Server Installation (Example)
 
@@ -251,3 +260,4 @@ sudo systemctl restart apache2
 ## License
 
 MIT
+

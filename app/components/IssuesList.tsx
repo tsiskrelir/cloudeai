@@ -148,7 +148,7 @@ export const IssuesList = ({ results, expanded, setExpanded, ignoredIssues, togg
                 {renderIssueBody(issue)}
               </div>
               <div className="flex flex-col items-end gap-2 shrink-0">
-                <span className="text-xs font-medium px-2 py-1 rounded bg-white/50 whitespace-nowrap">{getSeverityLabel(issue.severity)}</span>
+                <span className="text-xs font-medium px-2 py-1 rounded bg-white/50 whitespace-nowrap">{issue.status === 'warning' ? 'Advisory' : getSeverityLabel(issue.severity)}</span>
                 <button
                   onClick={() => toggleIgnoreIssue(issue.id)}
                   className="text-xs px-2 py-1 rounded bg-white/40 hover:bg-white/70 text-gray-500 hover:text-gray-800 transition-colors whitespace-nowrap"
@@ -194,3 +194,4 @@ export const IssuesList = ({ results, expanded, setExpanded, ignoredIssues, togg
     </Section>
   );
 };
+

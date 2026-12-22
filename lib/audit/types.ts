@@ -34,7 +34,11 @@ export interface SiteTreeNode {
  * AUDIT ISSUES
  * ========================================================================== */
 
+export type CheckStatus = 'passed' | 'failed' | 'warning' | 'not-tested' | 'not-applicable';
+export interface VerificationCheck { id: string; label: string; status: CheckStatus; evidence: string }
+
 export interface AuditIssue {
+  readonly status?: 'warning' | 'failed';
   readonly id: string;
   readonly severity: Severity;
   readonly category: string;
@@ -74,6 +78,7 @@ export interface TechnicalData {
     href: string | null;
     count: number;
     isCrossDomain: boolean;
+    valid?: boolean;
   };
 
   robots: {
@@ -84,6 +89,7 @@ export interface TechnicalData {
   };
 
   robotsTxt: {
+    state?: 'found' | 'missing' | 'unverified';
     found: boolean;
     content: string | null;
     blocksAll: boolean;
@@ -299,6 +305,8 @@ export interface LinkData {
   hasFooterLinks: boolean;
   hasNavLinks: boolean;
 
+  internalTargetCount?: number;
+  externalTargetCount?: number;
   internalUrls?: LinkItem[];
   externalUrls?: LinkItem[];
   paginationUrls?: LinkItem[];
@@ -351,6 +359,7 @@ export interface ImageData {
   brokenList?: ImageItem[];
 
   imageUrls?: ImageItem[];
+  imageTargetCount?: number;
   imageList?: ImageListItem[];
   pngList?: ImageListItem[];
 
@@ -577,6 +586,7 @@ export interface SecurityData {
 
   ssl?: {
     valid: boolean;
+    inconclusive?: boolean;
     issuer?: string;
     validFrom?: string;
     validTo?: string;
@@ -760,6 +770,10 @@ export interface AuditSummary {
 
   totalChecks: number;
   passedChecks: number;
+  warnings?: number;
+  failedChecks?: number;
+  notTestedChecks?: number;
+  notApplicableChecks?: number;
 }
 
 export interface AiCrawlerAccess {
@@ -789,6 +803,8 @@ export interface GeoData {
 }
 
 export interface AuditResult {
+  version?: string;
+  checks?: VerificationCheck[];
   url: string;
   /** Server HMAC over the result; required to create a share link. */
   signature?: string;
@@ -820,4 +836,5 @@ export interface AuditResult {
   issues: AuditIssue[];
   passed: string[];
 }
+
 

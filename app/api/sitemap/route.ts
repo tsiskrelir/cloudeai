@@ -1,5 +1,6 @@
 // app/api/sitemap/route.ts
 
+import { withRequestBudget } from '@/lib/security/requestBudget';
 import { NextRequest, NextResponse } from 'next/server';
 import { loadSitemaps } from '@/lib/fetch/sitemap';
 import { assertPublicDestination, assertSafeUrl } from '@/lib/security/netguard';
@@ -17,6 +18,10 @@ function isSafeHttpUrl(u: string): boolean {
 }
 
 export async function POST(req: NextRequest) {
+  return withRequestBudget(45, 60000, () => handlePost(req));
+}
+
+async function handlePost(req: NextRequest) {
   const limited = await rateLimit(req, 'sitemap', 10);
   if (limited) return limited;
 
@@ -52,3 +57,4 @@ export async function POST(req: NextRequest) {
     truncated: validUrls.length > MAX_URLS,
   });
 }
+

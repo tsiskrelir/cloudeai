@@ -1,4 +1,5 @@
 import { URL } from 'url';
+import { reserveOutboundRequest } from '../security/requestBudget';
 import tls from 'tls';
 import net from 'net';
 import type { IncomingHttpHeaders } from 'http';
@@ -33,15 +34,17 @@ export function validateUrl(url: string): { valid: boolean; error?: string } {
 // robots.txt
 // --------------------
 
-/** robots.txt body, or null when there is none (4xx) or it could not be read. */
-export async function fetchRobotsTxt(baseUrl: string): Promise<string | null> {
+export type TextFileResult = { state: 'found' | 'missing' | 'unverified'; content: string | null };
+/** Distinguish an absent file from a blocked, failed or invalid response. */
+export async function fetchRobotsTxt(baseUrl: string): Promise<TextFileResult> {
   try {
-    const res = await requestUrl({ url: new URL('/robots.txt', baseUrl).href, timeout: 8000 });
+    const res = await requestUrl({ url: new URL('/robots.txt', baseUrl).href, timeout: 8000, maxBodySize: 512 * 1024 });
     const ct = String(res.headers['content-type'] || '');
-    if (res.status === 200 && !ct.includes('html')) return res.body ?? '';
-    return null;
+    if (res.status === 200 && !ct.includes('html') && !/^\s*</.test(res.body || '')) return { state: 'found', content: res.body ?? '' };
+    if (res.status === 404 || res.status === 410) return { state: 'missing', content: null };
+    return { state: 'unverified', content: null };
   } catch {
-    return null;
+    return { state: 'unverified', content: null };
   }
 }
 
@@ -51,17 +54,15 @@ export async function fetchRobotsTxt(baseUrl: string): Promise<string | null> {
 
 export async function checkLlmsTxt(
   baseUrl: string
-): Promise<{ found: boolean; content?: string }> {
+): Promise<{ found: boolean; state: TextFileResult['state']; content?: string }> {
   try {
     // Always use root domain - parse URL and construct root
     const parsed = new URL(baseUrl);
     const rootUrl = `${parsed.protocol}//${parsed.host}/llms.txt`;
 
-    // Try with both http and https if needed
+    // Test the audited origin; an HTTP file is not proof of an HTTPS file.
     const urlsToTry = [rootUrl];
-    if (parsed.protocol === 'https:') {
-      urlsToTry.push(`http://${parsed.host}/llms.txt`);
-    }
+
 
     for (const url of urlsToTry) {
       try {
@@ -73,16 +74,17 @@ export async function checkLlmsTxt(
           const firstChar = bodyLower.charAt(0);
           // llms.txt should start with text, not HTML
           if (firstChar !== '<' && !bodyLower.startsWith('<!doctype') && !bodyLower.startsWith('<html')) {
-            return { found: true, content: res.body.substring(0, 10000) };
+            return { found: true, state: 'found', content: res.body.substring(0, 10000) };
           }
         }
+        if (res.status === 404 || res.status === 410) return { found: false, state: 'missing' };
       } catch {
         continue;
       }
     }
-    return { found: false };
+    return { found: false, state: 'unverified' };
   } catch {
-    return { found: false };
+    return { found: false, state: 'unverified' };
   }
 }
 
@@ -118,7 +120,7 @@ export async function checkLinks(links: { href: string; text: string }[], concur
         res = await requestUrl({ url: link.href, method: 'GET', timeout: 10000, followRedirects: false, readBody: false });
       }
       const s = res.status;
-      if (s >= 300 && s < 400) {
+      if ([301, 302, 303, 307, 308].includes(s) && res.headers.location) {
         const loc = res.headers.location || '';
         let location = loc;
         try {
@@ -128,13 +130,13 @@ export async function checkLinks(links: { href: string; text: string }[], concur
         }
         return { ...base, status: s, location, state: 'redirect' };
       }
-      if (s === 404 || s === 410 || (s >= 500 && s !== 503)) return { ...base, status: s, state: 'broken' };
+      if (s === 404 || s === 410) return { ...base, status: s, state: 'broken' };
       if (s >= 200 && s < 300) return { ...base, status: s, state: 'ok' };
       return { ...base, status: s, state: 'unverified', error: `HTTP ${s}` };
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Connection error';
       // DNS name gone or nothing listening: broken. Timeouts and resets: could be a slow or protective server.
-      const broken = /ENOTFOUND|ECONNREFUSED/.test(msg);
+      const broken = false;
       if (/Blocked/i.test(msg)) return { ...base, status: 0, state: 'unverified', error: msg };
       return { ...base, status: 0, state: broken ? 'broken' : 'unverified', error: msg };
     }
@@ -213,7 +215,7 @@ export async function checkImageSize(
             readBody: false,
           });
 
-          if (res.status === 200) {
+          if (res.status === 200 && /^image\//i.test(String(res.headers['content-type'] || '')) && res.headers['content-length'] !== undefined && Number.isFinite(Number(res.headers['content-length']))) {
             checked++;
             const contentLength = parseInt(res.headers['content-length'] || '0', 10);
             const contentType = res.headers['content-type'] || null;
@@ -281,6 +283,7 @@ export async function checkSSLCertificate(
       return { valid: false, error: 'Blocked: private or reserved address' };
     }
 
+    const remaining = reserveOutboundRequest();
     return new Promise((resolve) => {
       const socket = tls.connect(
         {
@@ -327,10 +330,11 @@ export async function checkSSLCertificate(
         }
       );
 
-      socket.setTimeout(8000, () => {
+      const timer = setTimeout(() => {
         socket.destroy();
         resolve({ valid: false, inconclusive: true, error: 'Connection timeout' });
-      });
+      }, Math.min(8000, remaining));
+      socket.once('close', () => clearTimeout(timer));
 
       socket.on('error', (err) => {
         socket.destroy();
@@ -345,6 +349,7 @@ export async function checkSSLCertificate(
   } catch (e) {
     return {
       valid: false,
+      inconclusive: true,
       error: e instanceof Error ? e.message : 'Error',
     };
   }
@@ -635,4 +640,5 @@ export function analyzeUrlSeoFriendliness(url: string): {
     };
   }
 }
+
 

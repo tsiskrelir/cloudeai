@@ -29,7 +29,7 @@ export const ScoreOverview = ({ results, expanded, setExpanded, exportData, expo
     <Section title="Overview" icon={Icons.Chart} id="overview" expanded={expanded} setExpanded={setExpanded}>
       {results.fetchMethod === 'html' && (
         <div className="mt-4 p-3 rounded-lg border border-yellow-300 bg-yellow-50 text-sm text-yellow-800">
-          This report was made from pasted HTML, not fetched from the live site. The URL shown is taken from the HTML itself and was not verified.
+          This report was made from pasted HTML, not fetched from the live site. The optional source URL is supplied by you, not inferred from the canonical. Network and rendered-page checks are not verified.
         </div>
       )}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mt-4">
@@ -56,7 +56,7 @@ export const ScoreOverview = ({ results, expanded, setExpanded, exportData, expo
 
         {/* Issues Bar Chart */}
         <div className="p-6 bg-gray-50 rounded-xl">
-          <h3 className="font-semibold text-gray-800 mb-4">Issues by Severity</h3>
+          <h3 className="font-semibold text-gray-800 mb-4">Scored Issues by Severity</h3>
           <BarChart data={[
             { label: 'Critical', value: results.summary.criticalIssues, color: '#ef4444' },
             { label: 'High', value: results.summary.highIssues, color: '#f97316' },
@@ -72,14 +72,13 @@ export const ScoreOverview = ({ results, expanded, setExpanded, exportData, expo
             <PieChart data={[
               { label: 'Internal', value: results.links.internal, color: COLORS.accent },
               { label: 'External', value: results.links.external, color: COLORS.secondary },
-              { label: 'Broken', value: brokenCount, color: '#ef4444' },
-              { label: 'Redirected', value: redirectedCount, color: '#f97316' },
+              { label: 'Other', value: results.links.samePage + results.links.contact + results.links.other, color: '#94a3b8' },
             ]} size={100} />
             <div className="space-y-2 text-sm">
               <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full" style={{ backgroundColor: COLORS.accent }} /><span>Internal: {results.links.internal}</span></div>
               <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full" style={{ backgroundColor: COLORS.secondary }} /><span>External: {results.links.external}</span></div>
-              <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-red-500" /><span>Broken: {brokenCount}</span></div>
-              <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-orange-500" /><span>Redirected: {redirectedCount}</span></div>
+              <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-red-500" /><span>Detected issues: {brokenCount}</span></div>
+              <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-orange-500" /><span>Sampled redirects: {redirectedCount}</span></div>
             </div>
           </div>
         </div>
@@ -89,13 +88,14 @@ export const ScoreOverview = ({ results, expanded, setExpanded, exportData, expo
       <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3 mt-6">
         <div className="p-3 rounded-lg text-center" style={{ backgroundColor: `${COLORS.primary}10` }}><div className="text-2xl font-bold" style={{ color: COLORS.primary }}>{results.summary.totalChecks}</div><div className="text-xs text-gray-600">Checks</div></div>
         <div className="p-3 bg-green-50 rounded-lg text-center"><div className="text-2xl font-bold text-green-700">{results.summary.passedChecks}</div><div className="text-xs text-green-600">Passed</div></div>
-        <div className="p-3 bg-red-50 rounded-lg text-center"><div className="text-2xl font-bold text-red-700">{results.issues.length}</div><div className="text-xs text-red-600">Issues</div></div>
+        <div className="p-3 bg-red-50 rounded-lg text-center"><div className="text-2xl font-bold text-red-700">{results.issues.filter(i => i.status !== 'warning').length}</div><div className="text-xs text-red-600">Issues</div></div>
         <div className="p-3 rounded-lg text-center" style={{ backgroundColor: `${COLORS.secondary}15` }}><div className="text-2xl font-bold" style={{ color: COLORS.primary }}>{results.content.wordCount}</div><div className="text-xs text-gray-600">Words</div></div>
         <div className="p-3 rounded-lg text-center" style={{ backgroundColor: `${COLORS.highlight}10` }}><div className="text-2xl font-bold" style={{ color: COLORS.highlight }}>{results.images.total}</div><div className="text-xs text-gray-600">Images</div></div>
         <div className="p-3 bg-amber-50 rounded-lg text-center"><div className="text-2xl font-bold text-amber-700">{results.schema.count}</div><div className="text-xs text-amber-600">Schema</div></div>
         <div className="p-3 bg-teal-50 rounded-lg text-center"><div className="text-2xl font-bold text-teal-700">{results.content.readability?.fleschScore ? results.content.readability.fleschScore.toFixed(1) : '—'}</div><div className="text-xs text-teal-600">Flesch Score</div></div>
       </div>
 
+      {results.checks && <div className="mt-3 text-sm text-gray-700 bg-gray-50 rounded p-3">Report v{results.version} · {results.summary.warnings} warnings · {results.summary.notTestedChecks} not tested · {results.summary.notApplicableChecks} not applicable. The score is not a measure of search rankings or completeness.</div>}
       {/* Export Buttons */}
       <div className="flex flex-wrap gap-2 mt-6">
         <button onClick={() => exportData('json')} className="px-4 py-2 bg-gray-100 hover:bg-gray-200 rounded-lg flex items-center gap-2 text-sm"><Icons.Download /> Export JSON</button>
@@ -115,3 +115,4 @@ export const ScoreOverview = ({ results, expanded, setExpanded, exportData, expo
     </Section>
   );
 };
+

@@ -34,14 +34,14 @@ export const TechnicalSection = ({ results, expanded, setExpanded }: TechnicalSe
         <CheckBadge ok={!!results.technical.charset} label="Charset" />
         <CheckBadge ok={!!results.technical.language} label={`Lang: ${results.technical.language || '—'}`} />
         <CheckBadge ok={results.technical.favicon} label="Favicon" />
-        <CheckBadge ok={results.security.isHttps} label="HTTPS" />
-        <CheckBadge ok={!results.technical.robots.hasNoindex} label={results.technical.robots.hasNoindex ? 'NOINDEX!' : 'Indexable'} />
+        <CheckBadge ok={results.security.isHttps} label="Source URL uses HTTPS" />
+        <CheckBadge ok={!results.technical.robots.hasNoindex} label={results.technical.robots.hasNoindex ? 'NOINDEX!' : 'No noindex directive found'} />
         <CheckBadge ok={!results.platform.isCSR} label={results.platform.isCSR ? 'CSR' : 'SSR/SSG'} />
-        <CheckBadge ok={results.technical.llmsTxt?.found || false} label="llms.txt" />
+        <span className="text-sm text-gray-600">llms.txt: {results.technical.llmsTxt?.found ? 'Found' : 'Missing or unverified'}</span>
         <CheckBadge ok={results.accessibility.hasSkipLink} label="Skip Link" />
         <CheckBadge ok={results.technical.appleTouchIcon} label="Apple Icon" />
         <CheckBadge ok={results.technical.manifestJson || false} label="Manifest" />
-        <CheckBadge ok={!!results.technical.canonical.href} label="Canonical" />
+        <CheckBadge ok={results.technical.canonical.valid ?? !!results.technical.canonical.href} label="Canonical" />
       </div>
     </div>
 
@@ -51,7 +51,7 @@ export const TechnicalSection = ({ results, expanded, setExpanded }: TechnicalSe
         <div className="text-sm font-medium text-gray-700 mb-3">WWW Redirect</div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           <CheckBadge ok={results.technical.wwwRedirect.wwwRedirectsToNonWww || results.technical.wwwRedirect.nonWwwRedirectsToWww} label="Redirect configured" />
-          <CheckBadge ok={!results.technical.wwwRedirect.bothAccessible} label={results.technical.wwwRedirect.bothAccessible ? 'Both accessible (bad)' : 'Single version'} />
+          <CheckBadge ok={results.technical.wwwRedirect.wwwRedirectsToNonWww || results.technical.wwwRedirect.nonWwwRedirectsToWww} label={results.technical.wwwRedirect.bothAccessible ? 'Both accessible (bad)' : 'Both versions not confirmed'} />
           <div className="text-sm text-gray-600">Preferred: <strong>{results.technical.wwwRedirect.preferredVersion}</strong></div>
         </div>
         {results.technical.wwwRedirect.issue && (
@@ -78,17 +78,17 @@ export const TechnicalSection = ({ results, expanded, setExpanded }: TechnicalSe
     <div className="mt-4 p-4 bg-gray-50 rounded-lg">
       <div className="text-sm font-medium text-gray-700 mb-3 flex items-center gap-2">
         Robots.txt
-        <span className={`px-2 py-0.5 rounded-full text-xs ${results.technical.robotsTxt.found ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}>
-          {results.technical.robotsTxt.found ? 'Found' : 'Not Found'}
+        <span className={`px-2 py-0.5 rounded-full text-xs ${results.technical.robotsTxt.found ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-700'}`}>
+          {results.technical.robotsTxt.found ? 'Found' : 'Missing or unverified'}
         </span>
       </div>
       {results.technical.robotsTxt.found ? (
         <>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-            <CheckBadge ok={!results.technical.robotsTxt.blocksAll} label={results.technical.robotsTxt.blocksAll ? 'Blocks Googlebot from the whole site' : 'Site crawlable'} />
+            <CheckBadge ok={!results.technical.robotsTxt.blocksAll} label={results.technical.robotsTxt.blocksAll ? 'Blocks Googlebot from the whole site' : 'No site-wide Googlebot block found'} />
             {!results.technical.robotsTxt.blocksAll && <CheckBadge ok={!results.technical.robotsTxt.blocksPage} label={results.technical.robotsTxt.blocksPage ? 'Blocks this page' : 'This page allowed'} />}
             <CheckBadge ok={results.technical.robotsTxt.hasSitemap} label="Has sitemap reference" />
-            <CheckBadge ok={results.technical.sitemap.found} label="Sitemap exists" />
+            <span className="text-sm text-gray-600">Sitemap: {results.technical.sitemap.found ? 'Found' : 'Missing or unverified'}</span>
           </div>
           {results.technical.robotsTxt.content && (
             <details className="mt-3">
@@ -99,7 +99,7 @@ export const TechnicalSection = ({ results, expanded, setExpanded }: TechnicalSe
         </>
       ) : (
         <div className="text-sm text-gray-500">
-          No robots.txt found. Consider adding one to control crawler access.
+          {results.technical.robotsTxt.state === 'missing' ? 'robots.txt returned 404/410. Optional file.' : 'robots.txt not verified (pasted HTML or unavailable).'}
         </div>
       )}
     </div>
@@ -109,7 +109,7 @@ export const TechnicalSection = ({ results, expanded, setExpanded }: TechnicalSe
       <div className="text-sm font-medium text-gray-700 mb-3 flex items-center gap-2">
         LLMs.txt
         <span className={`px-2 py-0.5 rounded-full text-xs ${results.technical.llmsTxt?.found ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
-          {results.technical.llmsTxt?.found ? 'Found' : 'Not Found'}
+          {results.technical.llmsTxt?.found ? 'Found' : 'Missing or unverified'}
         </span>
       </div>
       {results.technical.llmsTxt?.found ? (
@@ -124,9 +124,10 @@ export const TechnicalSection = ({ results, expanded, setExpanded }: TechnicalSe
         </>
       ) : (
         <div className="text-sm text-gray-500">
-          LLMs.txt helps AI assistants understand your site. <a href="https://llmstxt.org/" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">Learn more</a>
+          llms.txt is optional; support varies and its absence is not a ranking defect. <a href="https://llmstxt.org/" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">Learn more</a>
         </div>
       )}
     </div>
   </Section>
 );
+

@@ -1,5 +1,6 @@
 'use client';
 
+import { APP_VERSION } from '@/lib/audit/version';
 import React from 'react';
 
 export const Footer = () => (
@@ -12,7 +13,8 @@ export const Footer = () => (
       Book your SEO optimisation consultation
     </a>
     <div className="text-center text-white/60 text-sm">
-      SEO Audit Tool • Complete Technical & On-Page Analysis • {new Date().getFullYear()}
+      SEO Audit Tool v{APP_VERSION} • Technical & On-Page Analysis • {new Date().getFullYear()}
     </div>
   </div>
 );
+

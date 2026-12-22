@@ -20,7 +20,7 @@ export class BlockedRequestError extends Error {
 
 /** Escape hatch for local development only (e.g. auditing http://localhost:3001). */
 export function privateHostsAllowed(): boolean {
-  return process.env.SEO_AUDIT_ALLOW_PRIVATE_HOSTS === '1';
+  return process.env.NODE_ENV !== 'production' && process.env.SEO_AUDIT_ALLOW_PRIVATE_HOSTS === '1';
 }
 
 // IPv4 ranges that must never be reached (RFC 6890 special-purpose registry).
@@ -220,3 +220,4 @@ export async function assertPublicDestination(input: string): Promise<URL> {
   }
   return url;
 }
+

@@ -104,9 +104,12 @@ export async function rateLimit(
   windowMs = 60_000
 ): Promise<NextResponse | null> {
   const ip = getClientIp(request);
-  if (await hitSharedRateLimit(`${name}:${ip}`, limit, windowMs)) return null;
+  if (await hitSharedRateLimit(`${name}:${ip}`, limit, windowMs)) {
+    if (!['audit', 'crawl', 'sitemap', 'pagespeed'].includes(name) || await hitSharedRateLimit('outbound-global', 60, 60_000)) return null;
+  }
   return NextResponse.json(
     { error: 'Too many requests. Please wait a minute and try again.' },
     { status: 429, headers: { 'Retry-After': String(Math.ceil(windowMs / 1000)) } }
   );
 }
+

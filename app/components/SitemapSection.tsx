@@ -27,7 +27,7 @@ export const SitemapSection = ({ results, expanded, setExpanded }: SitemapSectio
           <div className="text-sm text-gray-500">URLs in Sitemap</div>
         </div>
         <div className={`p-4 rounded-lg text-center ${results.technical.sitemap?.pageInSitemap ? 'bg-green-50' : 'bg-yellow-50'}`}>
-          <div className={`text-2xl font-bold ${results.technical.sitemap?.pageInSitemap ? 'text-green-700' : 'text-yellow-700'}`}>{results.technical.sitemap?.pageInSitemap ? '✓' : '✗'}</div>
+          <div className={`text-2xl font-bold ${results.technical.sitemap?.pageInSitemap ? 'text-green-700' : 'text-yellow-700'}`}>{results.technical.sitemap?.pageInSitemap === undefined ? '?' : results.technical.sitemap.pageInSitemap ? '✓' : '✗'}</div>
           <div className="text-sm text-gray-500">Page in Sitemap</div>
         </div>
         <div className={`p-4 rounded-lg text-center ${results.technical.robotsTxt?.found ? 'bg-green-50' : 'bg-yellow-50'}`}>
@@ -119,3 +119,4 @@ export const SitemapSection = ({ results, expanded, setExpanded }: SitemapSectio
     </div>
   </Section>
 );
+
