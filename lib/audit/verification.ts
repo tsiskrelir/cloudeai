@@ -1,6 +1,7 @@
 import type { AuditResult, VerificationCheck } from './types';
 import { APP_VERSION } from './version';
 import { calculateScore } from './score';
+import { computeCategoryScores, profileScore } from './categories';
 
 export function verificationCheck(id: string, label: string, status: VerificationCheck['status'], evidence: string): VerificationCheck {
   return { id, label, status, evidence };
@@ -21,12 +22,11 @@ export function finalizeAudit(result: AuditResult, verified: VerificationCheck[]
     c('headers', 'HTTP security headers', 'not-tested', 'No live response headers.'),
     c('image-http', 'Image response size and format', 'not-tested', 'No image HTTP responses verified.'),
     c('hreflang-http', 'Hreflang reciprocal targets', result.international.hreflangs.length ? 'not-tested' : 'not-applicable', 'No alternate responses verified.'),
-    c('canonical-http', 'Canonical target HTTP/indexability verification', result.technical.canonical.href ? 'not-tested' : 'not-applicable', 'Declaration analysis only; target verification is separate.'),
+    c('canonical-http', 'Canonical target HTTP/indexability verification', result.technical.canonical.href && result.technical.canonical.isSelf !== true ? 'not-tested' : 'not-applicable', result.technical.canonical.isSelf ? 'The canonical is this page.' : 'The canonical URL was not fetched.'),
     c('mobile-render', 'Rendered mobile layout and visual accessibility', 'not-tested', 'HTML and inline CSS heuristics only; no browser rendering.'),
     c('field-performance', 'Core Web Vitals / PageSpeed', 'not-tested', 'Run the separate PageSpeed test.'),
     c('index-status', 'Actual search index status', 'not-tested', 'Requires search engine data; directives alone cannot determine index status.'),
     c('llms-network', 'llms.txt availability', 'not-tested', 'No verified llms.txt response.'),
-    c('canonical-target', 'Canonical target response', result.technical.canonical.href && result.technical.canonical.isSelf !== true ? 'not-tested' : 'not-applicable', 'The canonical URL was not fetched.'),
     c('host-redirect', 'WWW and HTTPS redirect behavior', 'not-tested', 'No conclusive redirect test.'),
   ];
   const byId = new Map(defaults.map(x => [x.id, x]));
@@ -38,6 +38,8 @@ export function finalizeAudit(result: AuditResult, verified: VerificationCheck[]
     ...byId.values(),
   ];
   result.score = calculateScore(result.issues);
+  result.categoryScores = computeCategoryScores(result);
+  result.profileScore = profileScore(result.categoryScores);
   const count = (s: string) => result.issues.filter(i => i.severity === s && i.status !== 'warning').length;
   result.summary = {
     criticalIssues: count('critical'), highIssues: count('high'), mediumIssues: count('medium'), lowIssues: count('low'),

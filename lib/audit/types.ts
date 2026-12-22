@@ -39,11 +39,54 @@ export interface SiteTreeNode {
 export type CheckStatus = 'passed' | 'failed' | 'warning' | 'not-tested' | 'not-applicable';
 export interface VerificationCheck { id: string; label: string; status: CheckStatus; evidence: string }
 
+export type CategoryId = 'indexing' | 'onpage' | 'content' | 'structured' | 'links' | 'performance' | 'mobile' | 'international' | 'security' | 'ai';
+
+export interface CategoryScore {
+  id: CategoryId;
+  label: string;
+  /** 0-100, by the same rules as the overall score, applied to this area's issues. */
+  score: number;
+  /** Importance for this page type, 1 (minor) to 3 (major). */
+  weight: number;
+  /** False when the area does not apply (International without hreflang). */
+  applicable: boolean;
+  issues: number;
+  warnings: number;
+  /** How the figure was reached, in words. */
+  basis: string;
+}
+
+export type PageType = 'home' | 'article' | 'product' | 'category' | 'local-business' | 'service' | 'event' | 'contact' | 'about' | 'legal' | 'other';
+
+export interface PageTypeExpectation {
+  id: string;
+  label: string;
+  /** null: could not be judged. */
+  met: boolean | null;
+  detail?: string;
+}
+
+export interface PageTypeData {
+  type: PageType;
+  label: string;
+  confidence: 'high' | 'medium' | 'low';
+  /** What pointed to this type. */
+  evidence: string[];
+  /** Area weights for this type (overrides of the defaults). */
+  weights: Partial<Record<CategoryId, number>>;
+  /** What this kind of page should have, checked. */
+  expectations: PageTypeExpectation[];
+  /** One line on what matters most for this kind of page. */
+  focus: string;
+}
+
 export interface AuditIssue {
   readonly status?: 'warning' | 'failed';
   readonly id: string;
   readonly severity: Severity;
   readonly category: string;
+  /** Score area, when it cannot be told from id and category. */
+  readonly group?: CategoryId;
   readonly issue: string;
   readonly location: string;
   readonly fix: string;
@@ -841,14 +884,68 @@ export interface GeoData {
   schemaPageMismatches: string[];
 }
 
+/** One field compared between the server HTML and the browser-rendered page. */
+export interface RenderDifference {
+  id: string;
+  label: string;
+  raw: string;
+  rendered: string;
+  /** What it means for search: 'high' when Google may miss or misread it without rendering. */
+  impact: 'high' | 'medium' | 'low';
+  note: string;
+}
+
+/** The page loaded in headless Chromium (mobile viewport), compared with the HTML the server sent. */
+export interface RenderedAudit {
+  url: string;
+  finalUrl?: string;
+  fetchedAt: string;
+  durationMs?: number;
+  status?: number | null;
+  error?: string;
+  raw?: RenderSnapshot;
+  rendered?: RenderSnapshot;
+  differences?: RenderDifference[];
+  /** Script errors thrown while the page loaded. */
+  jsErrors?: string[];
+  failedRequests?: number;
+  mobile?: { viewportWidth: number; documentWidth: number; horizontalOverflow: boolean; smallTapTargets: number; smallText: number; tapTargetExamples: string[] };
+  /** Small JPEG of the mobile viewport, as a data URL. */
+  screenshot?: string;
+  /** Replaces the audit's 'mobile-render' verification check. */
+  check?: VerificationCheck;
+  signature?: string;
+}
+
+export interface RenderSnapshot {
+  title: string;
+  metaDescription: string;
+  canonical: string | null;
+  robots: string;
+  lang: string | null;
+  h1: string[];
+  wordCount: number;
+  internalLinks: number;
+  hreflangs: number;
+  schemaTypes: string[];
+}
+
 export interface AuditResult {
   version?: string;
   checks?: VerificationCheck[];
   url: string;
   /** Server HMAC over the result; required to create a share link. */
   signature?: string;
+  /** Detected kind of page and what it should have. Missing in reports saved before v1.2. */
+  pageType?: PageTypeData;
+  /** Scores per area. Missing in reports saved before v1.2; the browser recomputes them from issues. */
+  categoryScores?: CategoryScore[];
+  /** Weighted average of categoryScores by the page type's weights. */
+  profileScore?: number;
   /** PageSpeed Insights runs, added after the audit; each signed on its own (not covered by `signature`). */
   pageSpeed?: { mobile?: PageSpeedRun; desktop?: PageSpeedRun };
+  /** Browser-rendered check, added after the audit; signed on its own. */
+  rendered?: RenderedAudit;
   score: number;
   timestamp: string;
   fetchMethod: FetchMethod;

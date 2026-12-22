@@ -3,6 +3,7 @@
 import { APP_VERSION } from '@/lib/audit/version';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { PageSpeedSection } from './components/PageSpeedSection';
+import { effectiveChecks } from '@/lib/audit/attachments';
 import { toCsv, parseUrlList, hostOf, readJson, apiError, reportFilename } from './components/utils';
 import { loadHistory, saveHistory, clearHistory, mergeHistory } from './components/historyStore';
 
@@ -202,7 +203,7 @@ export default function SEOChecker() {
     } else if (format === 'csv') {
       const rows = [['Category', 'Issue', 'Severity', 'Location', 'Fix', 'Verification status', 'Audit URL', 'Version']];
       results.issues.forEach(i => rows.push([i.category, i.issue, i.severity, i.location, i.fix, i.status || 'failed', results.url, results.version || 'legacy']));
-      results.checks?.filter(c => !c.id.startsWith('finding-')).forEach(c => rows.push(['Verification', c.label, '', '', c.evidence, c.status, results.url, results.version || 'legacy']));
+      effectiveChecks(results).filter(c => !c.id.startsWith('finding-')).forEach(c => rows.push(['Verification', c.label, '', '', c.evidence, c.status, results.url, results.version || 'legacy']));
       const csv = toCsv(rows);
       const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
