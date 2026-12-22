@@ -1,6 +1,9 @@
 // lib/audit/types.ts
 import type { AiStyleData } from '../checks/aiStyle';
 import type { PageSpeedRun } from '../fetch/pagespeed';
+import type { SitemapFindings, SitemapSampleResult } from '../fetch/sitemap';
+import type { LlmsTxtValidation } from '../checks/llmsTxt';
+import type { HostingInfo } from '../fetch/hosting';
 
 /* ============================================================================
  * CORE ENUMS & PRIMITIVES
@@ -168,7 +171,16 @@ export interface TechnicalData {
   };
 
   robotsTxt: {
-    state?: 'found' | 'missing' | 'unverified';
+    state?: 'found' | 'missing' | 'invalid' | 'server-error' | 'unverified';
+    /** HTTP status of the robots.txt answer. */
+    status?: number;
+    /** Larger than Google's 500 KiB limit. */
+    truncated?: boolean;
+    /** Syntax errors (lines Google ignores) and warnings. */
+    errors?: string[];
+    warnings?: string[];
+    /** Notes on non-Google directives found (Content-Signal, Clean-param, ...). */
+    notes?: string[];
     found: boolean;
     content: string | null;
     blocksAll: boolean;
@@ -185,14 +197,32 @@ export interface TechnicalData {
     pageInSitemap?: boolean;
     sitemapCount?: number; // Number of sitemap files read
     truncated?: boolean;
+    /** Sitemap files read (first 30). */
+    files?: string[];
+    discoveredBy?: 'robots' | 'common-location';
+    findings?: SitemapFindings;
+    /** Listed URLs that robots.txt disallows for Googlebot. */
+    blockedByRobots?: { count: number; examples: string[] };
+    errors?: string[];
   };
 
   siteTree?: SiteTreeData;
 
+  /** Where the site is hosted (URL audits only). */
+  hosting?: HostingInfo;
+
   llmsTxt: {
     found: boolean;
     mentioned: boolean;
+    /** The first 20,000 characters, for display. */
     content?: string;
+    contentType?: string;
+    /** 200 with an HTML page instead of a text file. */
+    softMissing?: boolean;
+    fullTxt?: boolean | null;
+    validation?: Omit<LlmsTxtValidation, 'links'>;
+    /** A sample of the file's links on this site, fetched. */
+    linkCheck?: { checked: number; broken: { url: string; status: number }[]; redirects: { url: string; location: string }[] };
   };
 
   language: string | null;
@@ -224,12 +254,7 @@ export interface TechnicalData {
     issue?: string;
   };
 
-  sitemapValidation?: {
-    checked: number;
-    redirects: { url: string; status: number; location: string }[];
-    notFound: { url: string; status: number }[];
-    errors: { url: string; error: string }[];
-  };
+  sitemapValidation?: SitemapSampleResult;
 }
 
 /* ============================================================================

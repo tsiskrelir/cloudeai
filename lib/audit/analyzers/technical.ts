@@ -1,6 +1,6 @@
 // lib/audit/analyzers/technical.ts
 import type { TechnicalData } from '../types';
-import { parseRobotsTxt, blocksEverything, isAllowed } from '../../checks/robots';
+import { parseRobotsTxt, blocksEverything, isAllowed, otherDirectiveNotes } from '../../checks/robots';
 import { AuditOptions, headerValue } from '../shared';
 import { analyzeCanonical } from '../../checks/canonical';
 import { xRobotsTagNoindex } from '../../checks/hreflang';
@@ -45,6 +45,7 @@ export function analyzeTechnical(doc: Document, sourceUrl: string, htmlLower: st
       state: options?.robotsTxtState ?? (robotsTxt != null ? 'found' : undefined),
       found: robotsTxt != null,
       content: robotsTxt?.substring(0, 5000) ?? null,
+      ...(robots ? { errors: robots.errors.slice(0, 20), warnings: robots.warnings.slice(0, 20), notes: otherDirectiveNotes(robotsTxt ?? '') } : {}),
       blocksAll: robots ? blocksEverything(robots) : false,
       blocksPage: robots ? !isAllowed(robots, pagePath) : false,
       hasSitemap: !!robots && robots.sitemaps.length > 0,

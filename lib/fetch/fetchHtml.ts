@@ -6,6 +6,7 @@ import type { IncomingHttpHeaders } from 'http';
 import type { FetchResult, SiteTreeData, SiteTreeNode } from '../audit/types';
 import { requestUrl } from './request';
 import { assertSafeUrl, isPublicIp, privateHostsAllowed, safeLookup } from '../security/netguard';
+import { ROBOTS_MAX_BYTES } from '../checks/robots';
 
 // --------------------
 // Core Fetch
@@ -34,15 +35,44 @@ export function validateUrl(url: string): { valid: boolean; error?: string } {
 // robots.txt
 // --------------------
 
+/**
+ * found: rules to apply. missing: 404/410 (no rules, everything allowed).
+ * invalid: 200 with an HTML page (soft 404; Google finds no rules, so everything is allowed).
+ * server-error: 5xx; Google treats the whole site as disallowed while this lasts.
+ * unverified: blocked, rate-limited, timed out, or anything else we cannot interpret.
+ */
+export type RobotsState = 'found' | 'missing' | 'invalid' | 'server-error' | 'unverified';
 export type TextFileResult = { state: 'found' | 'missing' | 'unverified'; content: string | null };
-/** Distinguish an absent file from a blocked, failed or invalid response. */
-export async function fetchRobotsTxt(baseUrl: string): Promise<TextFileResult> {
+export interface RobotsFetchResult {
+  state: RobotsState;
+  content: string | null;
+  status?: number;
+  /** Larger than Google's 500 KiB limit; content holds the part Google reads. */
+  truncated?: boolean;
+  bytes?: number;
+}
+
+// Bot walls answer with 403 or 503 and a challenge page; that says nothing about what Googlebot gets.
+const isChallenge = (headers: IncomingHttpHeaders, body: string) =>
+  !!headers['cf-mitigated'] || /captcha|challenge-platform|cf-chl|just a moment|attention required|access denied/i.test(body.slice(0, 4000));
+
+/** Fetch /robots.txt and classify the answer the way Google does (RFC 9309 section 2.3.1). */
+export async function fetchRobotsTxt(baseUrl: string): Promise<RobotsFetchResult> {
   try {
-    const res = await requestUrl({ url: new URL('/robots.txt', baseUrl).href, timeout: 8000, maxBodySize: 512 * 1024 });
-    const ct = String(res.headers['content-type'] || '');
-    if (res.status === 200 && !ct.includes('html') && !/^\s*</.test(res.body || '')) return { state: 'found', content: res.body ?? '' };
-    if (res.status === 404 || res.status === 410) return { state: 'missing', content: null };
-    return { state: 'unverified', content: null };
+    const res = await requestUrl({ url: new URL('/robots.txt', baseUrl).href, timeout: 8000, maxBodySize: 2 * 1024 * 1024 });
+    const body = res.body ?? '';
+    const status = res.status;
+    if (status >= 200 && status < 300) {
+      // Google ignores the Content-Type; an HTML page is what tells a missing file apart.
+      if (/^\s*(<!doctype html|<html|<head|<body)/i.test(body)) return { state: 'invalid', content: null, status };
+      const bytes = Buffer.byteLength(body);
+      const truncated = bytes > ROBOTS_MAX_BYTES;
+      return { state: 'found', content: truncated ? Buffer.from(body).subarray(0, ROBOTS_MAX_BYTES).toString('utf8') : body, status, truncated, bytes };
+    }
+    if (status === 404 || status === 410) return { state: 'missing', content: null, status };
+    if (status >= 500 && status < 600 && status !== 503 && !isChallenge(res.headers, body)) return { state: 'server-error', content: null, status };
+    if (status === 503 && !isChallenge(res.headers, body)) return { state: 'server-error', content: null, status };
+    return { state: 'unverified', content: null, status };
   } catch {
     return { state: 'unverified', content: null };
   }
@@ -52,37 +82,38 @@ export async function fetchRobotsTxt(baseUrl: string): Promise<TextFileResult> {
 // llms.txt
 // --------------------
 
-export async function checkLlmsTxt(
-  baseUrl: string
-): Promise<{ found: boolean; state: TextFileResult['state']; content?: string }> {
+export interface LlmsFetchResult {
+  found: boolean;
+  state: TextFileResult['state'];
+  /** Up to 300 KB, enough to validate. */
+  content?: string;
+  contentType?: string;
+  /** The server answered 200 with an HTML page (soft 404). */
+  softMissing?: boolean;
+  /** /llms-full.txt exists too. */
+  fullTxt?: boolean | null;
+}
+
+const looksLikeHtml = (body: string) => /^\s*(<!doctype html|<html|<head|<body|<\?xml)/i.test(body);
+
+export async function checkLlmsTxt(baseUrl: string): Promise<LlmsFetchResult> {
   try {
-    // Always use root domain - parse URL and construct root
     const parsed = new URL(baseUrl);
-    const rootUrl = `${parsed.protocol}//${parsed.host}/llms.txt`;
-
-    // Test the audited origin; an HTTP file is not proof of an HTTPS file.
-    const urlsToTry = [rootUrl];
-
-
-    for (const url of urlsToTry) {
-      try {
-        const res = await requestUrl({ url, timeout: 10000, readBody: true });
-        // Check for 200 status and text content (not HTML error page)
-        if (res.status === 200 && res.body && res.body.length > 10) {
-          // Make sure it's not an HTML error page
-          const bodyLower = res.body.toLowerCase().trim();
-          const firstChar = bodyLower.charAt(0);
-          // llms.txt should start with text, not HTML
-          if (firstChar !== '<' && !bodyLower.startsWith('<!doctype') && !bodyLower.startsWith('<html')) {
-            return { found: true, state: 'found', content: res.body.substring(0, 10000) };
-          }
-        }
-        if (res.status === 404 || res.status === 410) return { found: false, state: 'missing' };
-      } catch {
-        continue;
-      }
+    const root = `${parsed.protocol}//${parsed.host}`;
+    // The audited origin only: an http file is no proof of an https one.
+    const [res, full] = await Promise.all([
+      requestUrl({ url: `${root}/llms.txt`, timeout: 10000, readBody: true, maxBodySize: 2 * 1024 * 1024 }),
+      requestUrl({ url: `${root}/llms-full.txt`, method: 'HEAD', timeout: 8000, readBody: false }).catch(() => null),
+    ]);
+    const fullTxt = full ? (full.status >= 200 && full.status < 300 && !/html/i.test(String(full.headers['content-type'] || '')) ? true : full.status === 404 || full.status === 410 ? false : null) : null;
+    const body = res.body ?? '';
+    const contentType = String(res.headers['content-type'] || '') || undefined;
+    if (res.status === 200 && body.trim().length > 0) {
+      if (looksLikeHtml(body)) return { found: false, state: 'missing', softMissing: true, contentType, fullTxt };
+      return { found: true, state: 'found', content: body.slice(0, 300000), contentType, fullTxt };
     }
-    return { found: false, state: 'unverified' };
+    if (res.status === 404 || res.status === 410) return { found: false, state: 'missing', fullTxt };
+    return { found: false, state: 'unverified', fullTxt };
   } catch {
     return { found: false, state: 'unverified' };
   }

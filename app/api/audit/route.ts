@@ -21,7 +21,9 @@ import {
   type LinkCheck,
 } from '@/lib/fetch/fetchHtml';
 import { loadSitemaps, sitemapContains, validateSitemapSample, normalizeForMatch } from '@/lib/fetch/sitemap';
-import { parseRobotsTxt } from '@/lib/checks/robots';
+import { parseRobotsTxt, isAllowed } from '@/lib/checks/robots';
+import { validateLlmsTxt } from '@/lib/checks/llmsTxt';
+import { getHostingInfo, type HostingInfo } from '@/lib/fetch/hosting';
 import { checkCanonicalTarget } from '@/lib/fetch/canonicalTarget';
 import { canonicalTargetIssues } from '@/lib/checks/canonical';
 import { checkHreflangCluster, codesForPage } from '@/lib/fetch/hreflangCluster';
@@ -139,18 +141,51 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
 
   // robots.txt first: it lists the sitemaps and decides whether this page is crawlable.
   const [robotsResponse, llms] = await Promise.all([fetchRobotsTxt(base), checkLlmsTxt(base)]);
+  let hosting: HostingInfo | null = null;
   const robotsTxt = robotsResponse.content;
   const robots = robotsTxt != null ? parseRobotsTxt(robotsTxt) : null;
 
   const [result, sitemapResult] = await Promise.all([
     runAudit(html, finalUrl, { robotsTxt, robotsTxtState: robotsResponse.state, headers, llmsTxtFound: llms.found, llmsTxt: llms.content ?? null }),
     loadSitemaps(base, robots?.sitemaps ?? []).catch(() => null),
+    // Informational; never fails the audit.
+    getHostingInfo(finalUrl, headers).then((h) => { hosting = h; }, () => {}),
   ]);
   result.fetchMethod = 'url';
+  if (hosting) result.technical.hosting = hosting;
   const issues = result.issues;
   const tech = result.technical;
 
-  tech.llmsTxt = { found: llms.found, mentioned: tech.llmsTxt?.mentioned || false, content: llms.content };
+  const llmsValidation = llms.content ? validateLlmsTxt(llms.content, finalUrl) : null;
+  tech.llmsTxt = {
+    found: llms.found, mentioned: tech.llmsTxt?.mentioned || false, content: llms.content?.slice(0, 20000),
+    contentType: llms.contentType, softMissing: llms.softMissing, fullTxt: llms.fullTxt,
+    ...(llmsValidation ? { validation: (({ links: _links, ...rest }) => rest)(llmsValidation) } : {}),
+  };
+
+  // ---- robots.txt: how it was served, and lines crawlers will not read as meant
+  tech.robotsTxt.status = robotsResponse.status;
+  if (robotsResponse.truncated) tech.robotsTxt.truncated = true;
+  if (robotsResponse.state === 'server-error') {
+    issues.push(issue('robots-server-error', 'high', 'Technical', `robots.txt answers HTTP ${robotsResponse.status}`, '/robots.txt',
+      'Make /robots.txt return 200 (or 404 if you have none)',
+      `While robots.txt answers with a server error, Google treats the whole site as disallowed and stops crawling it; if this lasts, Google falls back to its cached copy and later crawls without rules. Check the robots.txt report in Search Console to see whether Googlebot gets the same answer as this audit.`));
+  } else if (robotsResponse.state === 'invalid') {
+    issues.push(issue('robots-html', 'low', 'Technical', 'robots.txt returns an HTML page', '/robots.txt',
+      'Serve a plain-text robots.txt, or a 404 if you have none',
+      'The server answers /robots.txt with 200 and an HTML page (usually the site\'s 404 page or app shell). Google finds no rules in it and crawls everything, so nothing breaks, but any rules you meant to set are not there.'));
+  }
+  if (robotsResponse.truncated) {
+    issues.push(issue('robots-too-large', 'medium', 'Technical', `robots.txt is ${Math.round((robotsResponse.bytes ?? 0) / 1024)} KiB; Google reads only the first 500 KiB`, '/robots.txt',
+      'Shorten robots.txt: group paths with wildcards instead of listing URLs',
+      'Rules after the first 500 KiB are ignored by Google.'));
+  }
+  const robotSyntax = [...(tech.robotsTxt.errors ?? []), ...(tech.robotsTxt.warnings ?? [])];
+  if (robotSyntax.length) {
+    issues.push({ ...issue('robots-syntax', 'low', 'Technical', `robots.txt has ${robotSyntax.length} line(s) crawlers may read differently`, '/robots.txt',
+      'Fix the listed lines',
+      `${robotSyntax.slice(0, 6).join('; ')}${robotSyntax.length > 6 ? '; …' : ''}.`), status: 'warning' as const });
+  }
 
   // ---- independent network checks, each allowed to fail on its own
   const linkTargets = dedupeLinks([...(result.links.paginationUrls || []), ...(result.links.internalUrls || [])]).slice(0, 20);
@@ -160,7 +195,13 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
   const canonicalTargetUrl = canonicalAbs && tech.canonical.isSelf === false && (tech.canonical.distinctCount ?? 1) === 1 ? canonicalAbs : null;
   // The fetched URL and the canonical it declares: return links to either count (see analyzeInternational).
   const pageUrls = [finalUrl, canonicalAbs];
-  const [internalR, externalR, sslR, wwwR, httpsR, imagesR, faviconR, sitemapSampleR, hreflangR, canonicalR] = await Promise.allSettled([
+  // llms.txt links on this site, spread over the file: do they still load?
+  const llmsSample = (() => {
+    const own = (llmsValidation?.links ?? []).filter((l) => { try { return !!l.resolved && new URL(l.resolved).host === new URL(finalUrl).host; } catch { return false; } });
+    const step = Math.max(1, Math.floor(own.length / 10));
+    return own.filter((_, i) => i % step === 0).slice(0, 10).map((l) => ({ href: l.resolved!, text: l.text }));
+  })();
+  const [internalR, externalR, sslR, wwwR, httpsR, imagesR, faviconR, sitemapSampleR, hreflangR, canonicalR, llmsLinksR] = await Promise.allSettled([
     checkLinks(linkTargets, 5),
     checkLinks(externalTargets, 3),
     isHttps ? checkSSLCertificate(finalUrl) : Promise.resolve(null),
@@ -171,7 +212,35 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
     sitemapResult?.found ? validateSitemapSample(sitemapResult, 20) : Promise.resolve(null),
     result.international.hreflangs.length > 0 ? checkHreflangCluster(result.international.hreflangs, pageUrls) : Promise.resolve(null),
     canonicalTargetUrl ? checkCanonicalTarget(canonicalTargetUrl, finalUrl, robots) : Promise.resolve(null),
+    llmsSample.length ? checkLinks(llmsSample, 5) : Promise.resolve(null),
   ]);
+
+  // ---- llms.txt: format and links (a proposal no search engine ranks on; recommendations only)
+  const llmsLinks = settled(llmsLinksR);
+  if (llmsLinks) {
+    tech.llmsTxt.linkCheck = {
+      checked: llmsLinks.length,
+      broken: llmsLinks.filter((l) => l.state === 'broken').map((l) => ({ url: l.href, status: l.status })),
+      redirects: llmsLinks.filter((l) => l.state === 'redirect').map((l) => ({ url: l.href, location: l.location || '' })),
+    };
+  }
+  if (llms.softMissing) {
+    issues.push({ ...issue('llms-html', 'low', 'GEO', 'llms.txt returns an HTML page', '/llms.txt',
+      'Serve llms.txt as plain text (text/plain or text/markdown), or a 404 if there is none',
+      'The server answers /llms.txt with 200 and an HTML page, usually its 404 page or app shell. Tools that read llms.txt get HTML instead.'), status: 'warning' as const });
+  }
+  if (llmsValidation && (llmsValidation.errors.length || llmsValidation.warnings.length)) {
+    issues.push({ ...issue('llms-format', 'low', 'GEO', `llms.txt: ${llmsValidation.errors.length ? `${llmsValidation.errors.length} format error(s)` : `${llmsValidation.warnings.length} improvement(s)`}`, '/llms.txt',
+      'Follow the llmstxt.org format: "# Title", "> summary", then "## Section" lists of "- [name](url): notes"',
+      `${[...llmsValidation.errors, ...llmsValidation.warnings].join('; ')}. llms.txt is a proposal read by some AI tools and agents; no search engine is known to rank on it.`), status: 'warning' as const });
+  }
+  const llmsBroken = tech.llmsTxt.linkCheck?.broken ?? [];
+  const llmsRedirects = tech.llmsTxt.linkCheck?.redirects ?? [];
+  if (llmsBroken.length || llmsRedirects.length) {
+    issues.push({ ...issue('llms-dead-links', 'low', 'GEO', `llms.txt: ${llmsBroken.length ? `${llmsBroken.length} dead` : ''}${llmsBroken.length && llmsRedirects.length ? ', ' : ''}${llmsRedirects.length ? `${llmsRedirects.length} redirecting` : ''} link(s) of ${tech.llmsTxt.linkCheck!.checked} checked`, '/llms.txt',
+      'Update llms.txt when pages move or are deleted (or regenerate it)',
+      [...llmsBroken.slice(0, 4).map((b) => `• ${b.url} → ${b.status}`), ...llmsRedirects.slice(0, 4).map((r) => `• ${r.url} → ${r.location}`)].join('\n')), status: 'warning' as const });
+  }
 
   // ---- canonical: can Google use the URL this page points to?
   const canonicalTarget = settled(canonicalR);
@@ -308,7 +377,57 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
     pageInSitemap,
     sitemapCount: sitemap?.files.length ?? 0,
     truncated: sitemap?.truncated,
+    files: sitemap?.files.slice(0, 30),
+    discoveredBy: sitemap?.discoveredBy,
+    findings: sitemap?.findings,
+    errors: sitemap?.errors.slice(0, 10),
   };
+
+  // Sitemap URLs that Googlebot may not fetch: a contradiction Search Console reports as an error.
+  if (sitemap?.found && robots) {
+    const blocked = sitemap.urls.filter((u) => {
+      try { const x = new URL(u); return x.host === new URL(finalUrl).host && !isAllowed(robots, x.pathname + x.search); } catch { return false; }
+    });
+    tech.sitemap.blockedByRobots = { count: blocked.length, examples: blocked.slice(0, 5) };
+    if (blocked.length) {
+      issues.push(issue('sitemap-blocked-by-robots', 'medium', 'Sitemap', `${blocked.length} sitemap URL(s) are blocked by robots.txt`, sitemap.url || 'sitemap.xml',
+        'Remove these URLs from the sitemap, or allow them in robots.txt',
+        `The sitemap asks Google to crawl pages that robots.txt forbids; Search Console reports them as "Submitted URL blocked by robots.txt". Examples:\n${blocked.slice(0, 5).map((u) => `• ${u}`).join('\n')}`));
+    }
+  }
+  if (sitemap?.found && sitemap.discoveredBy === 'common-location' && robotsResponse.state === 'found') {
+    issues.push({ ...issue('sitemap-not-in-robots', 'low', 'Sitemap', 'robots.txt does not list the sitemap', '/robots.txt',
+      `Add "Sitemap: ${sitemap.url}" to robots.txt`,
+      'Found at a usual location, but robots.txt names no sitemap. Google finds it through Search Console; Bing, other search engines and AI crawlers look in robots.txt.'), status: 'warning' as const });
+  }
+  const f = sitemap?.findings;
+  if (f) {
+    const ex = (x: { examples: string[] }) => x.examples.map((e) => `• ${e}`).join('\n');
+    if (f.malformed.count || f.oversized.count) {
+      issues.push(issue('sitemap-invalid-file', 'medium', 'Sitemap', `${f.malformed.count + f.oversized.count} sitemap file(s) Google may reject`, sitemap!.url || 'sitemap.xml',
+        f.oversized.count ? 'Split files over 50,000 URLs or 50 MB; escape & as &amp;' : 'Escape & in URLs as &amp; (or wrap the URL in CDATA)',
+        `A sitemap that is not valid XML, or is over 50,000 URLs or 50 MB uncompressed, is rejected as a whole.\n${ex(f.malformed)}${f.malformed.count && f.oversized.count ? '\n' : ''}${ex(f.oversized)}`));
+    }
+    if (f.invalidUrls.count || f.otherHost.count) {
+      issues.push(issue('sitemap-bad-urls', 'medium', 'Sitemap', `${f.invalidUrls.count + f.otherHost.count} sitemap URL(s) Google will ignore`, sitemap!.url || 'sitemap.xml',
+        'List absolute URLs on the same host (and protocol) as the sitemap file',
+        `${f.invalidUrls.count ? `${f.invalidUrls.count} not absolute http(s) URLs. ` : ''}${f.otherHost.count ? `${f.otherHost.count} on another host than the sitemap file (www and non-www count as different hosts); Google ignores them unless both sites are verified in Search Console. ` : ''}Examples:\n${ex(f.invalidUrls)}${f.invalidUrls.count && f.otherHost.count ? '\n' : ''}${ex(f.otherHost)}`));
+    }
+    if (f.insecure.count) {
+      issues.push(issue('sitemap-http-urls', 'low', 'Sitemap', `${f.insecure.count} http:// URL(s) in an https sitemap`, sitemap!.url || 'sitemap.xml',
+        'List the https URLs', `They redirect, or are a second copy of the site. Examples:\n${ex(f.insecure)}`));
+    }
+    const minor = [
+      f.duplicates.count ? `${f.duplicates.count} duplicate entr${f.duplicates.count > 1 ? 'ies' : 'y'} (${f.duplicates.examples[0]})` : '',
+      f.badLastmod.count ? `${f.badLastmod.count} invalid or future <lastmod> (${f.badLastmod.examples[0]}); Google only uses lastmod when it is consistently accurate` : '',
+      f.wrongNamespace.count ? `${f.wrongNamespace.count} file(s) without the sitemaps.org namespace (${f.wrongNamespace.examples[0]})` : '',
+      f.empty.count ? `${f.empty.count} empty file(s) (${f.empty.examples[0]})` : '',
+    ].filter(Boolean);
+    if (minor.length) {
+      issues.push({ ...issue('sitemap-format', 'low', 'Sitemap', 'Sitemap format details to fix', sitemap!.url || 'sitemap.xml',
+        'Fix the listed details', minor.join('; ') + '.'), status: 'warning' as const });
+    }
+  }
 
   if (sitemap && !sitemap.found && !sitemap.errors.length && !sitemap.truncated) {
     issues.push(issue('no-sitemap', 'low', 'Sitemap', 'No XML sitemap found', '/sitemap.xml',
@@ -329,6 +448,12 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
       issues.push(issue('sitemap-has-redirects', 'low', 'Sitemap', `${sample.redirects.length} of ${sample.checked} sampled sitemap URLs redirect`, 'sitemap.xml',
         'List final URLs in the sitemap, not redirecting ones',
         `Low priority. Examples:\n${sample.redirects.slice(0, 5).map((r) => `• ${r.url} → ${r.status} → ${r.location}`).join('\n')}`));
+    }
+    if ((sample.noindex?.length ?? 0) + (sample.canonicalElsewhere?.length ?? 0) > 0) {
+      const n = sample.noindex ?? [], c = sample.canonicalElsewhere ?? [];
+      issues.push(issue('sitemap-non-indexable', 'medium', 'Sitemap', `${n.length + c.length} of ${sample.checked} sampled sitemap URLs cannot be indexed under that URL`, 'sitemap.xml',
+        'List only indexable pages that are their own canonical',
+        `A sitemap should name the URLs you want in search. Search Console reports these as "Submitted URL marked noindex" or "Alternate page with proper canonical tag".\n${[...n.slice(0, 4).map((x) => `• ${x.url}: ${x.source}`), ...c.slice(0, 4).map((x) => `• ${x.url}: canonical is ${x.canonical}`)].join('\n')}`));
     }
     if (sample.notFound.length > 0) {
       issues.push(issue('sitemap-has-404s', 'medium', 'Sitemap', `${sample.notFound.length} of ${sample.checked} sampled sitemap URLs return 404/410`, 'sitemap.xml',
@@ -353,10 +478,12 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
   const network = [
     linkCheck('internal-http', 'Internal link HTTP responses', internal, result.links.internalTargetCount ?? linkTargets.length),
     linkCheck('external-http', 'External link HTTP responses', external, result.links.externalTargetCount ?? externalTargets.length),
-    check('robots-network', 'robots.txt availability and directives', robotsResponse.state === 'unverified' ? 'not-tested' : tech.robotsTxt.blocksPage ? 'failed' : 'passed', robotsResponse.state === 'missing' ? '404/410: no robots.txt directives returned.' : robotsResponse.state === 'found' ? 'Live robots.txt parsed.' : 'Could not verify robots.txt.'),
-    check('llms-network', 'llms.txt availability', llms.state === 'unverified' ? 'not-tested' : llms.found ? 'passed' : 'not-applicable', llms.found ? 'Text file returned.' : 'Optional file missing or unverified.'),
+    check('robots-network', 'robots.txt availability and directives', robotsResponse.state === 'unverified' ? 'not-tested' : robotsResponse.state === 'server-error' || tech.robotsTxt.blocksPage ? 'failed' : robotsResponse.state === 'invalid' || robotSyntax.length ? 'warning' : 'passed',
+      robotsResponse.state === 'missing' ? `HTTP ${robotsResponse.status}: no robots.txt, so everything may be crawled.` : robotsResponse.state === 'found' ? `Live robots.txt parsed${robotSyntax.length ? `; ${robotSyntax.length} questionable line(s)` : ''}.` : robotsResponse.state === 'invalid' ? 'HTTP 200 with an HTML page: no rules.' : robotsResponse.state === 'server-error' ? `HTTP ${robotsResponse.status}: Google pauses crawling while robots.txt fails.` : `Could not verify robots.txt${robotsResponse.status ? ` (HTTP ${robotsResponse.status}, possibly a bot wall)` : ''}.`),
+    check('llms-network', 'llms.txt availability and format', llms.state === 'unverified' ? 'not-tested' : !llms.found ? (llms.softMissing ? 'warning' : 'not-applicable') : llmsValidation?.errors.length || llmsBroken.length ? 'warning' : 'passed',
+      llms.found ? `Text file returned: ${llmsValidation?.linkCount ?? 0} links in ${llmsValidation?.sections.length ?? 0} sections${llmsValidation?.errors.length ? `; ${llmsValidation.errors.length} format error(s)` : ''}${tech.llmsTxt.linkCheck ? `; ${tech.llmsTxt.linkCheck.checked} links checked, ${llmsBroken.length} dead` : ''}.` : llms.softMissing ? 'HTTP 200 with an HTML page, not a text file.' : 'Optional file not published.'),
     check('sitemap-network', 'XML sitemap discovery and coverage', !sitemap || sitemap.truncated || sitemap.errors.length ? 'not-tested' : sitemap.found ? 'passed' : 'warning', sitemap ? `${sitemap.files.length} files; ${sitemap.urls.length} URLs. ${sitemap.truncated ? 'Incomplete. ' : ''}${sitemap.errors.slice(0, 3).join('; ')}` : 'Unable to discover sitemap.'),
-    check('sitemap-sample', 'Sitemap target responses', !sample?.checked ? 'not-tested' : sample.notFound.length ? 'failed' : sample.redirects.length ? 'warning' : sample.errors.length || !sitemap || sample.checked < sitemap.urls.length ? 'not-tested' : 'passed', sample ? `${sample.checked} sampled, ${sample.errors.length} unverified; ${sitemap?.urls.length || 0} listed URLs.` : 'No sample available.'),
+    check('sitemap-sample', 'Sitemap target responses', !sample?.checked ? 'not-tested' : sample.notFound.length ? 'failed' : sample.redirects.length || sample.noindex?.length || sample.canonicalElsewhere?.length ? 'warning' : sample.errors.length || !sitemap || sample.checked < sitemap.urls.length ? 'not-tested' : 'passed', sample ? `${sample.checked} sampled, ${sample.errors.length} unverified; ${sitemap?.urls.length || 0} listed URLs.` : 'No sample available.'),
     check('tls', 'TLS certificate', !isHttps ? 'not-applicable' : !ssl || ssl.inconclusive ? 'not-tested' : ssl.valid ? 'passed' : 'failed', ssl?.error || (ssl?.valid ? 'Certificate verified.' : 'No conclusive certificate check.')),
     check('headers', 'HTTP security headers', sec.issues.length ? 'warning' : 'passed', sec.issues.join('; ') || 'Configured security headers present.'),
     check('image-http', 'Image response size and format', !imgTotal ? 'not-applicable' : images?.largeCount || images?.oldFormatCount ? 'warning' : images?.checked === imgTotal ? 'passed' : 'not-tested', `${images?.checked || 0} of ${imgTotal} URLs with verified image type and size; maximum 10 sampled.`),

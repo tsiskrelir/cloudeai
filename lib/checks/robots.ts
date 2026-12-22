@@ -26,6 +26,26 @@ export interface ParsedRobots {
   warnings: string[];
 }
 
+// Misspellings Google's parser accepts (github.com/google/robotstxt). Other
+// crawlers may not, so they are reported as warnings.
+const TYPOS: Record<string, 'user-agent' | 'disallow' | 'sitemap'> = {
+  useragent: 'user-agent', 'user agent': 'user-agent',
+  dissallow: 'disallow', dissalow: 'disallow', disalow: 'disallow', diasllow: 'disallow', disallaw: 'disallow',
+  'site-map': 'sitemap',
+};
+
+// Directives other crawlers or services define. Google ignores them; they are not errors.
+const OTHER_DIRECTIVES: Record<string, string> = {
+  'content-signal': 'Content-Signal (Cloudflare\'s AI usage preferences): a statement of preference, not access control; Google ignores it',
+  'clean-param': 'Clean-param is read by Yandex only',
+  'request-rate': 'Request-rate is not supported by Google',
+  'visit-time': 'Visit-time is not supported by Google',
+  'crawl-delay': '',
+};
+
+/** Google reads the first 500 KiB of robots.txt and ignores the rest. */
+export const ROBOTS_MAX_BYTES = 500 * 1024;
+
 export function parseRobotsTxt(content: string): ParsedRobots {
   const groups: RobotsGroup[] = [];
   const sitemaps: string[] = [];
@@ -42,16 +62,31 @@ export function parseRobotsTxt(content: string): ParsedRobots {
     if (!line) return;
 
     const colon = line.indexOf(':');
+    let directive: string;
+    let value: string;
     if (colon === -1) {
-      errors.push(`Line ${lineNumber}: Invalid syntax - missing colon`);
-      return;
+      // Google accepts "Disallow /path" (whitespace instead of the colon).
+      const m = line.match(/^([A-Za-z-]+(?: agent)?)\s+(\S.*)$/i);
+      if (!m) {
+        errors.push(`Line ${lineNumber}: Invalid syntax - missing colon`);
+        return;
+      }
+      directive = m[1].toLowerCase();
+      value = m[2].trim();
+      warnings.push(`Line ${lineNumber}: Missing colon after "${m[1]}" (Google accepts it, other crawlers may not)`);
+    } else {
+      directive = line.slice(0, colon).trim().toLowerCase();
+      value = line.slice(colon + 1).trim();
     }
-    const directive = line.slice(0, colon).trim().toLowerCase();
-    const value = line.slice(colon + 1).trim();
+    if (TYPOS[directive]) {
+      warnings.push(`Line ${lineNumber}: "${directive}" is a misspelling of ${TYPOS[directive]} (Google accepts it, other crawlers may not)`);
+      directive = TYPOS[directive];
+    }
 
     switch (directive) {
       case 'user-agent': {
-        const agent = (value || '*').toLowerCase();
+        // The product token is the leading run of letters, "_" and "-" ("Googlebot/2.1" -> "googlebot").
+        const agent = value === '*' || !value ? '*' : (value.match(/^[A-Za-z_-]+/)?.[0] ?? value).toLowerCase();
         if (!value) warnings.push(`Line ${lineNumber}: Empty User-agent value, treating as *`);
         if (current && lastWasUserAgent) {
           current.userAgents.push(agent);
@@ -66,11 +101,13 @@ export function parseRobotsTxt(content: string): ParsedRobots {
       case 'disallow':
         lastWasUserAgent = false;
         if (!current) {
-          errors.push(`Line ${lineNumber}: ${directive === 'allow' ? 'Allow' : 'Disallow'} without User-agent`);
+          errors.push(`Line ${lineNumber}: ${directive === 'allow' ? 'Allow' : 'Disallow'} without User-agent (ignored)`);
           return;
         }
         // An empty Disallow means "allow everything" and adds no rule.
-        if (value) current.rules.push({ type: directive, path: value });
+        if (!value) return;
+        if (!/^[/*]/.test(value)) warnings.push(`Line ${lineNumber}: Path "${value}" should start with / or *`);
+        current.rules.push({ type: directive, path: value.startsWith('/') || value.startsWith('*') ? value : `/${value}` });
         return;
       case 'crawl-delay': {
         lastWasUserAgent = false;
@@ -92,8 +129,14 @@ export function parseRobotsTxt(content: string): ParsedRobots {
         lastWasUserAgent = false;
         warnings.push(`Line ${lineNumber}: Host directive is not part of the standard and ignored by Google`);
         return;
+      case 'noindex':
+      case 'nofollow':
+        lastWasUserAgent = false;
+        warnings.push(`Line ${lineNumber}: ${directive === 'noindex' ? 'Noindex' : 'Nofollow'} in robots.txt has been ignored by Google since 2019; use the robots meta tag or X-Robots-Tag`);
+        return;
       default:
         lastWasUserAgent = false;
+        if (directive in OTHER_DIRECTIVES) return;
         warnings.push(`Line ${lineNumber}: Unknown directive "${directive}"`);
     }
   });
@@ -101,20 +144,26 @@ export function parseRobotsTxt(content: string): ParsedRobots {
   return { groups, sitemaps, errors, warnings };
 }
 
+/** Notes on recognised non-Google directives, for display. */
+export function otherDirectiveNotes(content: string): string[] {
+  const found = new Set<string>();
+  for (const line of content.split(/\r\n|\r|\n/)) {
+    const d = line.replace(/#.*$/, '').split(':')[0].trim().toLowerCase();
+    if (OTHER_DIRECTIVES[d]) found.add(OTHER_DIRECTIVES[d]);
+  }
+  return [...found];
+}
+
 /**
- * Rules for a crawler: from the group whose user-agent token is the longest
- * case-insensitive prefix match of the crawler's product token, else "*".
- * All groups with that same token are merged, as RFC 9309 requires.
+ * The group a crawler obeys: the one whose user-agent equals its product
+ * token (case-insensitive); Googlebot-Image, -Video and -News fall back to
+ * Googlebot's group; otherwise "*". All groups with that token are merged,
+ * as RFC 9309 requires. A group named "Google" does not apply to Googlebot.
  */
 export function rulesFor(robots: ParsedRobots, userAgent: string): RobotsRule[] {
-  const token = userAgent.toLowerCase();
-  let best = '';
-  for (const g of robots.groups) {
-    for (const ua of g.userAgents) {
-      if (ua !== '*' && token.startsWith(ua) && ua.length > best.length) best = ua;
-    }
-  }
-  const chosen = best || '*';
+  const token = (userAgent.match(/^[A-Za-z_-]+/)?.[0] ?? userAgent).toLowerCase();
+  const has = (ua: string) => robots.groups.some((g) => g.userAgents.includes(ua));
+  const chosen = has(token) ? token : token.startsWith('googlebot-') && has('googlebot') ? 'googlebot' : '*';
   return robots.groups.filter((g) => g.userAgents.includes(chosen)).flatMap((g) => g.rules);
 }
 
@@ -141,6 +190,8 @@ function normalizePath(p: string): string {
  * The longest matching rule wins; on a tie, Allow wins.
  */
 export function isAllowed(robots: ParsedRobots, pathWithQuery: string, userAgent = 'Googlebot'): boolean {
+  // robots.txt itself is always fetchable.
+  if (pathWithQuery === '/robots.txt') return true;
   const rules = rulesFor(robots, userAgent);
   const target = normalizePath(pathWithQuery || '/');
   let winner: RobotsRule | null = null;

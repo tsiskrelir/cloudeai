@@ -44,6 +44,8 @@ export const SitemapSection = ({ results, expanded, setExpanded }: SitemapSectio
         </div>
       )}
 
+      <SitemapValidation results={results} />
+
       {/* Site Tree if available */}
       {results.technical.siteTree && (
         <>
@@ -120,3 +122,55 @@ export const SitemapSection = ({ results, expanded, setExpanded }: SitemapSectio
   </Section>
 );
 
+
+const FINDING_LABELS: [keyof NonNullable<AuditResult['technical']['sitemap']['findings']>, string, 'red' | 'yellow'][] = [
+  ['malformed', 'Invalid XML', 'red'], ['oversized', 'Over 50,000 URLs or 50 MB', 'red'], ['invalidUrls', 'Not absolute http(s) URLs', 'red'],
+  ['otherHost', 'URLs on another host', 'red'], ['insecure', 'http:// URLs in an https sitemap', 'yellow'], ['duplicates', 'Duplicate URLs', 'yellow'],
+  ['badLastmod', 'Invalid or future <lastmod>', 'yellow'], ['wrongNamespace', 'Missing sitemaps.org namespace', 'yellow'], ['empty', 'Empty files', 'yellow'],
+];
+
+/** What was read, and what is wrong in the files and in a sample of the listed pages. */
+const SitemapValidation = ({ results }: { results: AuditResult }) => {
+  const sm = results.technical.sitemap;
+  const sample = results.technical.sitemapValidation;
+  if (!sm?.found) return null;
+  const rows: { label: string; count: number; examples: string[]; tone: 'red' | 'yellow' }[] = [];
+  for (const [key, label, tone] of FINDING_LABELS) {
+    const f = sm.findings?.[key];
+    if (f?.count) rows.push({ label, count: f.count, examples: f.examples, tone });
+  }
+  if (sm.blockedByRobots?.count) rows.push({ label: 'Blocked by robots.txt', count: sm.blockedByRobots.count, examples: sm.blockedByRobots.examples, tone: 'red' });
+  if (sample) {
+    if (sample.notFound.length) rows.push({ label: `Sample: 404/410 (of ${sample.checked})`, count: sample.notFound.length, examples: sample.notFound.map((x) => `${x.url} → ${x.status}`), tone: 'red' });
+    if (sample.noindex?.length) rows.push({ label: `Sample: noindex (of ${sample.checked})`, count: sample.noindex.length, examples: sample.noindex.map((x) => `${x.url}: ${x.source}`), tone: 'red' });
+    if (sample.canonicalElsewhere?.length) rows.push({ label: `Sample: canonical to another URL (of ${sample.checked})`, count: sample.canonicalElsewhere.length, examples: sample.canonicalElsewhere.map((x) => `${x.url} → ${x.canonical}`), tone: 'yellow' });
+    if (sample.redirects.length) rows.push({ label: `Sample: redirects (of ${sample.checked})`, count: sample.redirects.length, examples: sample.redirects.map((x) => `${x.url} → ${x.location}`), tone: 'yellow' });
+  }
+  return (
+    <div className="p-4 bg-gray-50 rounded-lg">
+      <div className="text-sm font-medium text-gray-700 mb-2">Sitemap validation</div>
+      <div className="text-sm text-gray-600">
+        Read {sm.sitemapCount ?? 0} file(s){sm.discoveredBy === 'common-location' ? ', found at a usual location (robots.txt names no sitemap)' : sm.discoveredBy === 'robots' ? ', listed in robots.txt' : ''}
+        {sm.truncated ? '. Stopped early (time, file or URL limit, or a file failed to load): counts cover what was read.' : '.'}
+        {sample ? ` Checked ${sample.checked} listed pages for status, noindex and canonical.` : ''}
+      </div>
+      {rows.length === 0 ? (
+        <div className="mt-2 text-sm text-green-700">No problems found in the files{sample ? ' or the sampled pages' : ''}.</div>
+      ) : (
+        <ul className="mt-3 space-y-2">
+          {rows.map((r) => (
+            <li key={r.label} className={`text-sm p-2 rounded ${r.tone === 'red' ? 'bg-red-50 text-red-800' : 'bg-yellow-50 text-yellow-800'}`}>
+              <strong>{r.label}: {r.count}</strong>
+              {r.examples.length > 0 && <ul className="mt-1 font-mono text-xs break-all">{r.examples.slice(0, 3).map((e) => <li key={e}>{e}</li>)}</ul>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {sm.errors && sm.errors.length > 0 && (
+        <details className="mt-2"><summary className="cursor-pointer text-xs text-gray-500">Files that could not be read ({sm.errors.length})</summary>
+          <ul className="mt-1 text-xs text-gray-500 font-mono break-all">{sm.errors.map((e) => <li key={e}>{e}</li>)}</ul>
+        </details>
+      )}
+    </div>
+  );
+};

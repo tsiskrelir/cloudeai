@@ -108,6 +108,10 @@ export function buildReportModel(result: AuditResult): ReportModel {
     { label: 'Structured data', value: result.schema?.types?.join(', ') || 'None' },
     { label: 'Hreflang tags', value: String(result.international?.hreflangs?.length ?? 0) },
     { label: 'HTTPS', value: result.security?.isHttps ? 'Yes' : 'No', rating: result.security?.isHttps ? 'good' : 'poor' },
+    ...robotsFacts(t),
+    ...(t?.sitemap?.found ? [{ label: 'Sitemap', value: `${t.sitemap.urlCount ?? 0} URLs in ${t.sitemap.sitemapCount ?? 0} file(s)${t.sitemap.truncated ? ' (partly read)' : ''}`, rating: t.sitemap.blockedByRobots?.count ? 'poor' as const : undefined }] : t?.sitemap ? [{ label: 'Sitemap', value: 'Not found' }] : []),
+    ...(t?.llmsTxt ? [{ label: 'llms.txt', value: t.llmsTxt.found ? `Found${t.llmsTxt.validation ? `: ${t.llmsTxt.validation.linkCount} links${t.llmsTxt.validation.errors.length ? `, ${t.llmsTxt.validation.errors.length} format error(s)` : ''}` : ''}` : t.llmsTxt.softMissing ? 'HTML page instead of text' : 'Not published' }] : []),
+    ...hostingFacts(t?.hosting),
   ];
 
   const run = result.pageSpeed?.mobile ?? result.pageSpeed?.desktop;
@@ -192,4 +196,23 @@ export function buildReportModel(result: AuditResult): ReportModel {
     rendered,
     aiStyle,
   };
+}
+
+function robotsFacts(t: AuditResult['technical'] | undefined): ReportMetric[] {
+  const r = t?.robotsTxt;
+  if (!r) return [];
+  const label = { found: 'Found', missing: 'Not published (404)', invalid: 'HTML page instead of text', 'server-error': 'Server error: Google stops crawling', unverified: 'Not verified' }[r.state ?? 'unverified'];
+  const findings = (r.errors?.length ?? 0) + (r.warnings?.length ?? 0);
+  return [{ label: 'robots.txt', value: `${label}${r.status ? ` (HTTP ${r.status})` : ''}${r.blocksPage ? ', blocks this page' : ''}${findings ? `, ${findings} syntax finding(s)` : ''}`, rating: r.state === 'server-error' || r.blocksPage ? 'poor' : undefined }];
+}
+
+function hostingFacts(h: AuditResult['technical']['hosting']): ReportMetric[] {
+  if (!h) return [];
+  const facts: ReportMetric[] = [];
+  facts.push({ label: 'Hosting', value: h.provider ?? (h.behindProxy ? 'Behind a CDN (origin hidden)' : 'Not recognised') });
+  if (h.edge.length) facts.push({ label: 'CDN / platform', value: h.edge.map((e) => e.name).join(', ') });
+  if (h.network) facts.push({ label: 'Network owner', value: [h.network.organization ?? h.network.name, h.network.country].filter(Boolean).join(', ') });
+  if (h.ipv4.length || h.ipv6.length) facts.push({ label: 'IP addresses', value: [...h.ipv4.slice(0, 2), ...h.ipv6.slice(0, 1)].join(', ') });
+  if (h.nameServers.length) facts.push({ label: 'Name servers', value: h.nameServers.slice(0, 2).join(', ') + (h.dnsProvider ? ` (${h.dnsProvider})` : '') });
+  return facts;
 }

@@ -50,6 +50,7 @@ async function handlePost(request: NextRequest) {
 
     const robotsResponse = await fetchRobotsTxt(baseUrl);
     if (robotsResponse.state === 'unverified') return NextResponse.json({ error: 'robots.txt could not be verified; crawl stopped to avoid crawling restricted paths.' }, { status: 502 });
+    if (robotsResponse.state === 'server-error') return NextResponse.json({ error: `robots.txt answers HTTP ${robotsResponse.status}; search engines stop crawling while it fails, so this crawl stops too.` }, { status: 502 });
     const robotsTxt = robotsResponse.content;
     const robotsValidation = robotsTxt != null ? validateRobotsTxt(robotsTxt) : null;
     const sitemapData = await parseSitemap(baseUrl, 1000, robotsValidation?.sitemaps ?? []);
