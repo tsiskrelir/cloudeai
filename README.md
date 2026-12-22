@@ -11,6 +11,7 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 - ✅ AI search (GEO): AI crawler access per agent in robots.txt, snippet controls (nosnippet, max-snippet, X-Robots-Tag), business name consistency across schema, Open Graph and llms.txt
 - ✅ Cross-checks: robots.txt vs. author/about pages, structured data vs. the page it is on
 - ✅ Hreflang: on-page checks (x-default, self-reference, codes, conflicts; `<head>` and HTTP `Link` header), and for URL audits a return-link check that fetches up to 12 alternates and verifies each one loads without a redirect, is indexable and its own canonical, links back to this page, and uses the same language codes
+- ✅ AI-style signals (informational, not scored) in English, German, Spanish, Portuguese, Russian, Ukrainian and Georgian: sentence and paragraph rhythm, stock phrases, model-typical constructions and connector openings, each shown with what it measured. An estimate of style, not proof of authorship (`lib/checks/aiStyle.ts`)
 - ✅ Open Graph & Twitter Cards
 - ✅ Accessibility checks (ARIA, landmarks, contrast)
 - ✅ CMS & framework detection

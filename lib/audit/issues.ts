@@ -100,8 +100,8 @@ export function collectIssues(data: PageAnalysis): AuditIssue[] {
   // Content & Readability
   if (content.wordCount < 300 && !platform.isCSR) issues.push({ id: 'thin-content', severity: 'low', status: 'warning', category: 'Content', issue: `Short content (${content.wordCount} words)`, location: '<body>', fix: 'Review whether the content satisfies the intended audience and search intent', details: `${SEVERITY_PHRASES.medium} Page has only ${content.wordCount} words. Word count alone does not establish content quality or ranking potential.` });
   if (content.readability.fleschScore > 0 && content.readability.fleschScore < 30) issues.push({ id: 'hard-to-read', severity: 'low', status: 'warning', category: 'Content', issue: `Hard to read (Flesch: ${content.readability.fleschScore})`, location: '<body>', fix: 'Use shorter sentences and simpler words', details: `${SEVERITY_PHRASES.low} Flesch score: ${content.readability.fleschScore}/100 (${content.readability.fleschGrade}). Average sentence length: ${content.readability.avgSentenceLength} words. Simplify the text.` });
-  // AI phrase density is shown in its own section as information, not as an issue:
-  // the phrases are ordinary English and say nothing reliable about who wrote the text.
+  // AI-style signals are shown in their own section as information, not as an issue:
+  // they are an estimate of style, not proof of authorship, and Google does not rank by it.
 
   // Hreflang
   if (international.hreflangs.length > 0) {

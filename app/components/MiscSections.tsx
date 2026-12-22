@@ -690,41 +690,44 @@ export const PlatformSection = ({ results, expanded, setExpanded }: SectionProps
 );
 
 /* ─── AI Content ─────────────────────────────────────────────────────── */
-const AI_SUPPORTED_LANGS = ['en', 'de'];
-// This is a phrase count, not an authorship test: the phrases are ordinary English
-// and people use them too. The wording says what was measured, nothing more.
-const getAiScoreLabel = (score: number) => score >= 50 ? 'High phrase density' : score >= 30 ? 'Moderate phrase density' : 'Low phrase density';
-const getAiScoreExplanation = (score: number, phraseCount: number) => {
-  if (score >= 50) return `The text uses many stock phrases that language models favour (${phraseCount} different ones). That is a style signal, not proof of AI authorship: people write like this too. Rewording them usually makes the text clearer anyway.`;
-  if (score >= 30) return `Some stock phrases were found (${phraseCount}). Common in formal writing; worth a quick edit if they add nothing.`;
-  return `Few stock phrases found (${phraseCount}). Nothing to act on.`;
-};
+const AI_LEVEL = {
+  strong: { label: 'Strong AI-style signals', badge: 'bg-red-100 text-red-700', box: 'bg-red-50 border-red-200', text: 'text-red-700', color: '#ef4444' },
+  moderate: { label: 'Some AI-style signals', badge: 'bg-yellow-100 text-yellow-700', box: 'bg-yellow-50 border-yellow-200', text: 'text-yellow-700', color: '#f59e0b' },
+  low: { label: 'Few AI-style signals', badge: 'bg-green-100 text-green-700', box: 'bg-green-50 border-green-200', text: 'text-green-700', color: '#10b981' },
+} as const;
+const AI_EXPLANATION = {
+  strong: 'Several independent signals point the same way: even rhythm, stock phrases and constructions language models favour. That is typical of unedited model output, but it is not proof: formulaic marketing copy written by people can look the same. Varied sentences, concrete details and your own voice help readers whoever wrote the draft.',
+  moderate: 'Some signals are present, others are not. Common in edited model drafts and in formal or templated human writing alike. Look at the strongest signals below to see what drives the figure.',
+  low: 'The text reads like human writing on these measures: varied rhythm and few stock phrases. A low figure does not prove human authorship; carefully edited model text can avoid every signal.',
+} as const;
+const LANG_NAMES: Record<string, string> = { en: 'English', de: 'German', es: 'Spanish', pt: 'Portuguese', ru: 'Russian', uk: 'Ukrainian', ka: 'Georgian' };
 
 export const AiContentSection = ({ results, expanded, setExpanded }: SectionProps) => {
-  const detectedLang = results.technical.language?.toLowerCase().split('-')[0] || results.content.detectedLanguage || 'unknown';
-  const isSupported = AI_SUPPORTED_LANGS.includes(detectedLang);
-  const langNames: Record<string, string> = { en: 'English', de: 'German', es: 'Spanish', ru: 'Russian', ka: 'Georgian' };
-
-  // Always show section (even if score is 0) so users see the language support note
+  const ai = results.content.aiStyle;
+  // Reports saved before v1.2 only have the stock-phrase count.
+  if (!ai) {
+    return (
+      <Section title="AI-Style Signals" icon={Icons.Brain} id="ai" expanded={expanded} setExpanded={setExpanded}>
+        <div className="mt-4 p-4 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-700">
+          This report was saved by an older version, which only counted stock phrases ({results.content.aiPhrases.length} found, figure {results.content.aiScore}%). Run the audit again for the full AI-style analysis.
+        </div>
+      </Section>
+    );
+  }
+  const style = ai.level ? AI_LEVEL[ai.level] : null;
   return (
-    <Section title="AI-Typical Phrases" icon={Icons.Brain} id="ai" expanded={expanded} setExpanded={setExpanded}
-      badge={isSupported ? (
-        <span className={`px-2 py-0.5 rounded-full text-sm ${results.content.aiScore >= 50 ? 'bg-red-100 text-red-700' : results.content.aiScore >= 30 ? 'bg-yellow-100 text-yellow-700' : 'bg-green-100 text-green-700'}`}>{results.content.aiScore}%</span>
-      ) : undefined}
+    <Section title="AI-Style Signals" icon={Icons.Brain} id="ai" expanded={expanded} setExpanded={setExpanded}
+      badge={style && ai.score !== null ? <span className={`px-2 py-0.5 rounded-full text-sm ${style.badge}`}>{ai.score}/100</span> : undefined}
     >
       <div className="mt-4">
-        {!isSupported ? (
+        {ai.score === null || !style ? (
           <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg">
             <div className="flex items-start gap-3">
               <span className="text-blue-600 mt-0.5"><Icons.Alert /></span>
               <div>
-                <div className="font-medium text-blue-800">Stock-phrase count not available for {langNames[detectedLang] || detectedLang}</div>
-                <div className="text-sm text-blue-700 mt-1">
-                  The stock-phrase count is available for <strong>English</strong> and <strong>German</strong>. The content language is <strong>{langNames[detectedLang] || detectedLang}</strong>, so no count is shown.
-                </div>
-                <div className="text-xs text-blue-600 mt-2">
-                  The count looks for phrases commonly used by large language models (e.g., &quot;delve into&quot;, &quot;it is important to note&quot;, &quot;in today&apos;s digital landscape&quot;). Phrase lists are language-specific.
-                </div>
+                <div className="font-medium text-blue-800">Not assessed</div>
+                <div className="text-sm text-blue-700 mt-1">{ai.reason}</div>
+                <div className="text-xs text-blue-600 mt-2">Available for {Object.values(LANG_NAMES).join(', ')}, from {150} words of running text.</div>
               </div>
             </div>
           </div>
@@ -732,48 +735,61 @@ export const AiContentSection = ({ results, expanded, setExpanded }: SectionProp
           <>
             <div className="flex items-center gap-6">
               <div className="relative">
-                <DonutChart value={results.content.aiScore} size={100} strokeWidth={10} color={results.content.aiScore >= 75 ? '#ef4444' : results.content.aiScore >= 50 ? '#f97316' : results.content.aiScore >= 30 ? '#f59e0b' : '#10b981'} />
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <span className="text-2xl font-bold">{results.content.aiScore}%</span>
-                </div>
+                <DonutChart value={ai.score} size={100} strokeWidth={10} color={style.color} />
+                <div className="absolute inset-0 flex items-center justify-center"><span className="text-2xl font-bold">{ai.score}</span></div>
               </div>
               <div>
-                <div className={`text-lg font-medium ${results.content.aiScore >= 50 ? 'text-red-700' : results.content.aiScore >= 30 ? 'text-yellow-700' : 'text-green-700'}`}>
-                  {getAiScoreLabel(results.content.aiScore)}
+                <div className={`text-lg font-medium ${style.text}`}>{style.label}</div>
+                <div className="text-sm text-gray-500 mt-1">
+                  {LANG_NAMES[ai.language || ''] || ai.language} · {ai.wordsAnalyzed.toLocaleString('en')} words analysed · {ai.confidence} confidence · informational, not scored
                 </div>
-                <div className="text-sm text-gray-500 mt-1">{results.content.aiPhrases.length} stock phrase{results.content.aiPhrases.length !== 1 ? 's' : ''} found (per 1,000 words, informational, not scored)</div>
               </div>
             </div>
 
-            {/* Explanation */}
-            <div className={`mt-4 p-4 rounded-lg border ${results.content.aiScore >= 50 ? 'bg-red-50 border-red-200' : results.content.aiScore >= 30 ? 'bg-yellow-50 border-yellow-200' : 'bg-green-50 border-green-200'}`}>
-              <div className="text-sm font-medium mb-1" style={{ color: results.content.aiScore >= 50 ? '#b91c1c' : results.content.aiScore >= 30 ? '#92400e' : '#15803d' }}>What does this mean?</div>
-              <div className="text-sm text-gray-700">{getAiScoreExplanation(results.content.aiScore, results.content.aiPhrases.length)}</div>
+            <div className={`mt-4 p-4 rounded-lg border ${style.box}`}>
+              <div className={`text-sm font-medium mb-1 ${style.text}`}>What does this mean?</div>
+              <div className="text-sm text-gray-700">{AI_EXPLANATION[ai.level!]}</div>
             </div>
 
-            {/* Detected Phrases */}
-            {results.content.aiPhrases.length > 0 && (
+            <div className="mt-4">
+              <div className="text-sm font-medium text-gray-700 mb-2">Signals</div>
+              <div className="space-y-2">
+                {ai.signals.map((s) => (
+                  <div key={s.id} className="p-3 border border-gray-200 rounded-lg">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-sm font-medium text-gray-800">{s.label}</span>
+                      <span className="text-xs text-gray-500">weight {Math.round(s.weight * 100)}%</span>
+                    </div>
+                    <div className="mt-2 h-2 bg-gray-100 rounded-full overflow-hidden" role="img" aria-label={`${s.label}: ${s.strength} of 100`}>
+                      <div className="h-full rounded-full" style={{ width: `${s.strength}%`, background: s.strength >= 60 ? '#ef4444' : s.strength >= 35 ? '#f59e0b' : '#10b981' }} />
+                    </div>
+                    <div className="mt-1 text-xs text-gray-600">{s.measured}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {ai.phrases.length > 0 && (
               <div className="mt-4">
                 <div className="text-sm font-medium text-gray-700 mb-2">Stock phrases found:</div>
                 <div className="flex flex-wrap gap-2">
-                  {results.content.aiPhrases.map((phrase, i) => (
+                  {ai.phrases.map((phrase, i) => (
                     <span key={i} className="px-3 py-1.5 bg-gray-100 border border-gray-200 rounded-full text-sm text-gray-700">{phrase}</span>
                   ))}
                 </div>
               </div>
             )}
 
-            {/* How scoring works */}
             <details className="mt-4">
-              <summary className="cursor-pointer text-sm font-medium text-gray-600 hover:text-gray-800">What this measures, and what it does not</summary>
+              <summary className="cursor-pointer text-sm font-medium text-gray-600 hover:text-gray-800">How this works, and its limits</summary>
               <div className="mt-2 p-3 bg-gray-50 rounded-lg text-sm text-gray-600 space-y-2">
-                <p>The page text is searched for stock phrases that language models overuse (&quot;delve into&quot;, &quot;it is important to note&quot;, &quot;in today&apos;s digital landscape&quot;; in German &quot;es ist wichtig zu beachten&quot;, &quot;in der heutigen schnelllebigen Welt&quot;). The figure is phrases per 1,000 words: 10 or more per 1,000 words shows as 100%, so long articles are not penalised for their length.</p>
+                <p>Five signals are measured on the running text (menus, buttons and footers are left out): how much sentence and paragraph length vary (people mix short and long; models keep them even), stock phrases models overuse, constructions such as &quot;It&apos;s not just X, it&apos;s Y&quot; or &quot;Whether you&apos;re ... or ...&quot; (plus the em dash, in English only), and how many sentences open with a connector such as &quot;Additionally&quot;. Signals that cannot be measured on a short page are left out and the others are re-weighted.</p>
                 <div className="grid grid-cols-3 gap-2 mt-2">
-                  <div className="p-2 bg-green-50 rounded text-center"><div className="font-bold text-green-700">0-29%</div><div className="text-xs">Low density</div></div>
-                  <div className="p-2 bg-yellow-50 rounded text-center"><div className="font-bold text-yellow-700">30-49%</div><div className="text-xs">Moderate density</div></div>
-                  <div className="p-2 bg-red-50 rounded text-center"><div className="font-bold text-red-700">50-100%</div><div className="text-xs">High density</div></div>
+                  <div className="p-2 bg-green-50 rounded text-center"><div className="font-bold text-green-700">0-34</div><div className="text-xs">Few signals</div></div>
+                  <div className="p-2 bg-yellow-50 rounded text-center"><div className="font-bold text-yellow-700">35-59</div><div className="text-xs">Some signals</div></div>
+                  <div className="p-2 bg-red-50 rounded text-center"><div className="font-bold text-red-700">60-100</div><div className="text-xs">Strong signals</div></div>
                 </div>
-                <p className="text-xs text-gray-500 mt-2"><strong>It does not detect AI authorship.</strong> Current models, especially with a style prompt, rarely use these phrases, so a low figure says nothing about who wrote the text; formal writing can score high without any AI involved. Google does not penalise AI text as such; it demotes generic text that adds no information. The figure does not affect the score.</p>
+                <p className="text-xs text-gray-500 mt-2"><strong>It does not prove who wrote the text.</strong> Calibrated on human writing (encyclopedia and travel-guide articles in all seven languages, essays, novels: 0-13) and model drafts (55-96). Templated marketing copy written by people can score in the middle, and edited model text can score low. Google does not penalise AI text as such; it demotes generic text that adds no information. The figure does not affect the score.</p>
               </div>
             </details>
           </>

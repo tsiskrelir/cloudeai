@@ -1,4 +1,5 @@
 // lib/audit/types.ts
+import type { AiStyleData } from '../checks/aiStyle';
 
 /* ============================================================================
  * CORE ENUMS & PRIMITIVES
@@ -240,8 +241,11 @@ export interface ContentData {
   titleH1Duplicate: boolean;
   duplicateParagraphs: number;
 
+  /** AI-style figure (0 when not assessed); kept for saved reports. Prefer aiStyle. */
   aiScore: number;
   aiPhrases: string[];
+  /** Writing-style signals typical of model text. Missing in reports saved before v1.2. */
+  aiStyle?: AiStyleData;
 
   readability: ReadabilityData;
   keywordDensity: KeywordDensityItem[];
