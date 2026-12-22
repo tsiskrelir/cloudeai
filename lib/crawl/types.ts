@@ -1,0 +1,104 @@
+// lib/crawl/types.ts
+// Shared by the crawl API (server) and the crawler running in the browser.
+
+export type UserAgentPreset = 'chrome-mobile' | 'chrome-desktop' | 'googlebot-smartphone' | 'googlebot-desktop' | 'custom';
+export type ResourceKind = 'page' | 'image' | 'pdf' | 'css' | 'js' | 'media' | 'other';
+export type LinkPosition = 'nav' | 'header' | 'footer' | 'aside' | 'content';
+
+export interface CrawlAuth {
+  /** Credentials go only to this exact host. */
+  host: string;
+  kind: 'basic' | 'header' | 'cookie';
+  user?: string;
+  password?: string;
+  /** Header name for kind "header", e.g. Authorization or X-Staging-Token. */
+  name?: string;
+  value?: string;
+}
+
+/** What the server needs to fetch a page the way the user configured. */
+export interface FetchConfig {
+  userAgent: UserAgentPreset;
+  customUserAgent?: string;
+  render: 'html' | 'js';
+  /** Return the HTML too (custom extraction runs in the browser). */
+  includeHtml?: boolean;
+  /** The user confirmed they may access the site with these credentials. */
+  authorised?: boolean;
+  auth?: CrawlAuth;
+}
+
+export interface PageLink {
+  /** Absolute URL without #fragment. */
+  url: string;
+  /** Anchor text; image links use the alt text as "[image] …". */
+  anchor: string;
+  /** rel values, lower case, space separated. */
+  rel: string;
+  /** False with rel nofollow/ugc/sponsored or a page-level nofollow. */
+  follow: boolean;
+  position: LinkPosition;
+}
+
+export interface PageResource {
+  url: string;
+  kind: ResourceKind;
+  /** img alt, or the link's text for documents. */
+  label?: string;
+}
+
+export interface ContentBlock {
+  /** 32-bit hash of the normalised paragraph text, hex. */
+  h: string;
+  /** The paragraph, shortened for display. */
+  text: string;
+}
+
+export interface RedirectHop { url: string; status: number }
+
+export interface CrawledPage {
+  url: string;
+  finalUrl: string;
+  status: number;
+  /** Hops before the final URL; empty when the URL answered directly. */
+  redirects: RedirectHop[];
+  contentType: string;
+  bytes: number;
+  ms: number;
+  error?: string;
+  rendered?: boolean;
+
+  isHtml: boolean;
+  /** noindex from meta robots or X-Robots-Tag. */
+  noindex: boolean;
+  /** Page-level nofollow (meta robots or X-Robots-Tag). */
+  nofollowPage: boolean;
+  canonical: string | null;
+  title: string | null;
+  metaDescription: string | null;
+  h1: string[];
+  h2Count: number;
+  lang: string | null;
+  hreflangCount: number;
+  /** Words in the main content (navigation, header, footer and sidebars removed). */
+  wordCount: number;
+  /** SHA-1 of the normalised main content: equal hashes = identical content. */
+  contentHash: string | null;
+  /** MinHash signature of 5-word shingles of the main content. */
+  minhash: number[] | null;
+  blocks: ContentBlock[];
+  links: PageLink[];
+  resources: PageResource[];
+  /** Only when FetchConfig.includeHtml is set, at most 1.5 MB. */
+  html?: string;
+}
+
+export interface ResourceCheck {
+  url: string;
+  status: number;
+  finalUrl: string;
+  redirects: number;
+  contentType: string;
+  bytes: number | null;
+  error?: string;
+}

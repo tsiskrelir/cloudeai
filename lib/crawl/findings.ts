@@ -1,0 +1,106 @@
+// lib/crawl/findings.ts
+// Turns a crawl and its analysis into a ranked list of findings, each with
+// the affected URLs as a table (also used for the CSV export).
+import type { CrawlRecord } from './engine';
+import type { SiteAnalysis, LinkProblem } from './analyze';
+import type { ResourceCheck, ResourceKind } from './types';
+
+export type FindingSeverity = 'critical' | 'high' | 'medium' | 'low' | 'advice';
+export type FindingGroup = 'links' | 'duplicates' | 'indexing' | 'content' | 'resources';
+
+export interface Finding {
+  id: string;
+  severity: FindingSeverity;
+  group: FindingGroup;
+  title: string;
+  fix: string;
+  why: string;
+  count: number;
+  columns: string[];
+  rows: string[][];
+}
+
+export const LARGE_IMAGE = 500 * 1024;
+const ROWS = 500;
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** "1 internal link points" / "3 internal links point". */
+const verb = (n: number, one: string, many: string) => (n === 1 ? one : many);
+const linkRows = (list: LinkProblem[], withTarget = false) => list.slice(0, ROWS).map((p) => [p.from, p.to, p.anchor || '(no anchor text)', withTarget ? p.target ?? '' : String(p.status || '')]);
+
+export function buildFindings(records: CrawlRecord[], a: SiteAnalysis, resources: (ResourceCheck & { kind: ResourceKind; from: string[] })[], opts: { mode: 'spider' | 'sitemap' | 'list' }): Finding[] {
+  const out: Finding[] = [];
+  const add = (f: Omit<Finding, 'count'> & { count?: number }) => { const count = f.count ?? f.rows.length; if (count > 0) out.push({ ...f, count }); };
+  const rowOf = new Map(a.rows.map((r) => [r.url, r]));
+  const fetched = records.filter((r) => r.ms !== 0 && !r.blockedByRobots);
+  const html = fetched.filter((r) => r.isHtml && r.status >= 200 && r.status < 300);
+  const indexable = html.filter((r) => rowOf.get(r.key)?.indexable);
+
+  // ---- status and indexing ----
+  const server = fetched.filter((r) => r.status >= 500);
+  add({ id: 'server-errors', severity: 'critical', group: 'indexing', title: `${plural(server.length, 'URL')} answer with a server error (5xx)`, fix: 'Check the server logs and fix the errors', why: 'Google slows down crawling of a site that returns server errors and drops URLs that keep failing.', columns: ['URL', 'Status'], rows: server.map((r) => [r.key, String(r.status)]) });
+  const failed = fetched.filter((r) => !r.status && r.error);
+  add({ id: 'no-response', severity: 'high', group: 'indexing', title: `${plural(failed.length, 'URL')} did not answer`, fix: 'Check that these URLs load; time-outs and refused connections look like server errors to Google', why: 'A crawler that gets no answer cannot index the page.', columns: ['URL', 'Error'], rows: failed.map((r) => [r.key, r.error || '']) });
+  add({ id: 'broken-links', severity: 'high', group: 'links', title: `${plural(a.internal.toBroken.length, 'internal link')} ${verb(a.internal.toBroken.length, 'points', 'point')} to broken pages`, fix: 'Update the links or redirect the missing pages to the best match', why: 'Broken internal links waste crawl budget, lose link equity and send visitors to error pages.', columns: ['Linked from', 'Broken URL', 'Anchor text', 'Status'], rows: linkRows(a.internal.toBroken), count: a.internal.toBroken.length });
+  const chains = records.filter((r) => r.redirects.length > 1);
+  add({ id: 'redirect-chains', severity: 'medium', group: 'links', title: `${plural(chains.length, 'redirect chain')}`, fix: 'Redirect straight to the final URL', why: 'Each hop costs time and crawl budget; Google follows up to 10 hops and may give up on longer chains.', columns: ['URL', 'Hops', 'Final URL'], rows: chains.map((r) => [r.key, r.redirects.map((h) => `${h.status}`).join(' → '), r.finalUrl]) });
+  add({ id: 'links-to-redirects', severity: 'medium', group: 'links', title: `${plural(a.internal.toRedirects.length, 'internal link')} ${verb(a.internal.toRedirects.length, 'points', 'point')} to redirects`, fix: 'Link to the final URL directly', why: 'Internal links through redirects slow crawling and pass link equity less reliably.', columns: ['Linked from', 'Redirecting URL', 'Anchor text', 'Redirects to'], rows: linkRows(a.internal.toRedirects, true), count: a.internal.toRedirects.length });
+  add({ id: 'links-to-canonicalised', severity: 'low', group: 'links', title: `${plural(a.internal.toCanonicalised.length, 'internal link')} ${verb(a.internal.toCanonicalised.length, 'points', 'point')} to canonicalised pages`, fix: 'Link to the canonical URL instead', why: 'Linking to a URL whose canonical is another page sends mixed signals about which URL to index.', columns: ['Linked from', 'Linked URL', 'Anchor text', 'Its canonical'], rows: linkRows(a.internal.toCanonicalised, true), count: a.internal.toCanonicalised.length });
+  add({ id: 'links-to-noindex', severity: 'low', group: 'links', title: `${plural(a.internal.toNoindex.length, 'internal link')} ${verb(a.internal.toNoindex.length, 'points', 'point')} to noindex pages`, fix: 'Check that these pages should really stay out of the index, or link elsewhere', why: 'Prominent links to pages excluded from the index are often a sign of a mistake.', columns: ['Linked from', 'noindex URL', 'Anchor text', 'Status'], rows: linkRows(a.internal.toNoindex), count: a.internal.toNoindex.length });
+
+  const orphanRows = a.internal.orphans.map((u) => [u, rowOf.get(u) ? (rowOf.get(u)!.indexable ? 'Indexable' : rowOf.get(u)!.reason || '') : 'Not crawled: no crawled page links to it']);
+  add({ id: 'not-reached', severity: 'advice', group: 'links', title: `${plural(a.internal.notReached.length, 'sitemap URL')} not reached before the crawl limit`, fix: 'Raise the URL limit to check whether these pages are linked', why: 'The crawl stopped at its limit, so it cannot tell whether these pages are orphans.', columns: ['URL'], rows: a.internal.notReached.map((u) => [u]) });
+  add({ id: 'orphans', severity: 'medium', group: 'links', title: `${plural(orphanRows.length, 'orphan page')}: in the ${opts.mode === 'list' ? 'list' : 'sitemap'}, but no crawled page links to them`, fix: 'Link to them from related pages (categories, related tours, articles), or remove them from the sitemap', why: 'Search engines find and value pages mostly through internal links. A page only in the sitemap gets little link equity.', columns: ['URL', 'State'], rows: orphanRows });
+  if (opts.mode === 'spider') {
+    const deep = a.internal.deepPages;
+    add({ id: 'deep-pages', severity: deep.length > html.length * 0.1 ? 'medium' : 'low', group: 'links', title: `${plural(deep.length, 'indexable page')} more than 3 clicks from the start page`, fix: 'Link to important pages from higher up: menus, hub pages, categories, related content', why: 'Pages deep in the site get crawled less often and receive less internal link equity.', columns: ['URL', 'Depth', 'Unique inlinks'], rows: deep.map((u) => [u, String(rowOf.get(u)?.depth ?? ''), String(rowOf.get(u)?.uniqueInlinks ?? '')]) });
+    add({ id: 'unreachable', severity: 'low', group: 'links', title: `${plural(a.internal.unreachable.length, 'indexable page')} cannot be reached through followed links`, fix: 'Add normal (followed) links to them', why: 'They were found only through nofollow links, canonicals or redirects.', columns: ['URL'], rows: a.internal.unreachable.map((u) => [u]) });
+  }
+  add({ id: 'nofollow-internal', severity: 'low', group: 'links', title: `${plural(a.internal.nofollowInternal.length, 'internal link')} marked nofollow`, fix: 'Remove nofollow from internal links; to keep pages out of the index use noindex', why: 'nofollow on internal links does not save crawl budget; it only stops link equity from flowing.', columns: ['Linked from', 'Linked URL', 'Anchor text', 'Status'], rows: linkRows(a.internal.nofollowInternal), count: a.internal.nofollowInternal.length });
+  add({ id: 'single-inlink', severity: 'advice', group: 'links', title: `${plural(a.internal.singleLinkPages.length, 'indexable page')} linked from only one page`, fix: 'Add contextual links from related pages', why: 'More internal links from relevant pages help search engines understand a page’s importance and topic.', columns: ['URL', 'Linked from'], rows: a.internal.singleLinkPages.map((u) => [u, rowOf.get(u)?.sources[0] ?? '']) });
+  add({ id: 'generic-anchors', severity: 'advice', group: 'links', title: `${plural(a.internal.genericAnchors.length, 'internal link')} with empty or generic anchor text`, fix: 'Describe the target: "Kazbegi day tour" rather than "read more"', why: 'Anchor text tells search engines and screen-reader users what the linked page is about.', columns: ['Linked from', 'Linked URL', 'Anchor text', 'Status'], rows: linkRows(a.internal.genericAnchors), count: a.internal.genericAnchors.length });
+
+  // ---- sitemap hygiene ----
+  const inSitemap = records.filter((r) => r.inSitemap);
+  const badSitemap = inSitemap.filter((r) => r.ms !== 0 && (r.blockedByRobots || !rowOf.get(r.key)?.indexable));
+  add({ id: 'sitemap-non-indexable', severity: 'medium', group: 'indexing', title: `${plural(badSitemap.length, 'sitemap URL')} cannot be indexed`, fix: 'List only indexable, canonical URLs that answer 200 in the sitemap', why: 'Redirects, errors, noindex and canonicalised URLs in the sitemap make it less trustworthy for Google.', columns: ['URL', 'Reason'], rows: badSitemap.map((r) => [r.key, rowOf.get(r.key)?.reason || 'Blocked by robots.txt']) });
+
+  // ---- titles, descriptions, headings ----
+  const noTitle = html.filter((r) => !r.title);
+  add({ id: 'missing-title', severity: 'high', group: 'content', title: `${plural(noTitle.length, 'page')} without a title`, fix: 'Give every page a unique, descriptive title', why: 'The title is the main text of a search result.', columns: ['URL'], rows: noTitle.map((r) => [r.key]) });
+  const dupT = a.duplicates.titles;
+  add({ id: 'duplicate-titles', severity: 'medium', group: 'duplicates', title: `${plural(dupT.reduce((n, g) => n + g.urls.length, 0), 'indexable page')} share a title with another page`, fix: 'Write a unique title for each page', why: 'Identical titles make pages compete with each other and leave searchers unable to tell them apart.', columns: ['Title', 'Pages', 'URLs'], rows: dupT.map((g) => [g.value, String(g.urls.length), g.urls.join('\n')]), count: dupT.reduce((n, g) => n + g.urls.length, 0) });
+  const noDesc = indexable.filter((r) => !r.metaDescription);
+  add({ id: 'missing-description', severity: 'low', group: 'content', title: `${plural(noDesc.length, 'indexable page')} without a meta description`, fix: 'Write a description that sums up the page', why: 'Without one, Google picks a snippet from the page, which may not sell the click.', columns: ['URL'], rows: noDesc.map((r) => [r.key]) });
+  const dupD = a.duplicates.descriptions;
+  add({ id: 'duplicate-descriptions', severity: 'low', group: 'duplicates', title: `${plural(dupD.reduce((n, g) => n + g.urls.length, 0), 'indexable page')} share a meta description`, fix: 'Write a unique description for each page', why: 'Repeated descriptions are usually replaced by Google and suggest template text.', columns: ['Description', 'Pages', 'URLs'], rows: dupD.map((g) => [g.value, String(g.urls.length), g.urls.join('\n')]), count: dupD.reduce((n, g) => n + g.urls.length, 0) });
+  const noH1 = indexable.filter((r) => !r.h1.length);
+  add({ id: 'missing-h1', severity: 'low', group: 'content', title: `${plural(noH1.length, 'indexable page')} without an H1`, fix: 'Add one main heading that names the topic', why: 'The main heading helps readers and search engines confirm what the page is about.', columns: ['URL'], rows: noH1.map((r) => [r.key]) });
+  const dupH = a.duplicates.h1s;
+  add({ id: 'duplicate-h1', severity: 'low', group: 'duplicates', title: `${plural(dupH.reduce((n, g) => n + g.urls.length, 0), 'indexable page')} share an H1`, fix: 'Make the main heading specific to each page', why: 'Identical main headings on different pages blur which page answers which query.', columns: ['H1', 'Pages', 'URLs'], rows: dupH.map((g) => [g.value, String(g.urls.length), g.urls.join('\n')]), count: dupH.reduce((n, g) => n + g.urls.length, 0) });
+
+  // ---- duplicate content ----
+  const exactCount = a.duplicates.exact.reduce((n, g) => n + g.urls.length, 0);
+  add({ id: 'exact-duplicates', severity: 'high', group: 'duplicates', title: `${plural(exactCount, 'indexable page')} have exactly the same main content as another`, fix: 'Merge the pages, or point the copies to the original with a canonical or a 301', why: 'Google indexes one version and filters the rest; you decide which only if you say so.', columns: ['Content hash', 'Pages', 'URLs'], rows: a.duplicates.exact.map((g) => [g.value.slice(0, 10), String(g.urls.length), g.urls.join('\n')]), count: exactCount });
+  add({ id: 'near-duplicates', severity: 'medium', group: 'duplicates', title: `${plural(a.duplicates.near.length, 'pair')} of near-duplicate pages`, fix: 'Make each page clearly different (itinerary, prices, photos, FAQs), or consolidate them', why: 'Pages whose main text is mostly the same compete for the same searches and are often treated as duplicates.', columns: ['Page', 'Similar page', 'Similarity'], rows: a.duplicates.near.slice(0, ROWS).map((p) => [p.a, p.b, `${Math.round(p.similarity * 100)}%`]), count: a.duplicates.near.length });
+  add({ id: 'repeated-blocks', severity: 'advice', group: 'duplicates', title: `${plural(a.duplicates.repeatedBlocks.length, 'paragraph')} repeated across pages`, fix: 'Keep shared text (terms, booking notes) short or in one place, and write the descriptions per page', why: 'Repeated service or product text thins out what makes each page unique.', columns: ['Text', 'Pages', 'URLs'], rows: a.duplicates.repeatedBlocks.map((b) => [b.text, String(b.urls.length), b.urls.slice(0, 20).join('\n')]) });
+  add({ id: 'param-variants', severity: 'low', group: 'duplicates', title: `${plural(a.duplicates.paramVariants.length, 'path')} linked with URL parameters`, fix: 'Link to the clean URL; give parameter versions a canonical to it', why: 'Parameter variants (sorting, tracking, sessions) create duplicate URLs and spread crawling over copies.', columns: ['Path', 'Variants', 'Examples'], rows: a.duplicates.paramVariants.map((v) => [v.path, String(v.variants.length), v.variants.slice(0, 5).join('\n')]) });
+  add({ id: 'case-slash-variants', severity: 'low', group: 'duplicates', title: `${plural(a.duplicates.caseOrSlashVariants.length, 'URL')} also linked with different case or trailing slash`, fix: 'Use one form everywhere and redirect the others', why: 'Servers usually treat these as different URLs, which creates duplicates.', columns: ['URL shape', 'Variants'], rows: a.duplicates.caseOrSlashVariants.map((v) => [v.path, v.variants.join('\n')]) });
+  add({ id: 'cannibalisation', severity: 'advice', group: 'duplicates', title: `${plural(a.duplicates.cannibalisation.length, 'group')} of pages that may target the same topic`, fix: 'A hypothesis only: check in Search Console whether several of these URLs rank for the same queries before you merge or re-target them', why: 'Their titles and H1s share most of their keywords. Only search-query and ranking data can show whether they actually compete.', columns: ['Shared words', 'URLs', 'Titles'], rows: a.duplicates.cannibalisation.map((c) => [c.shared.join(', '), c.urls.join('\n'), c.titles.join('\n')]) });
+
+  // ---- content and speed ----
+  const thin = indexable.filter((r) => r.wordCount > 0 && r.wordCount < 150);
+  add({ id: 'thin', severity: 'advice', group: 'content', title: `${plural(thin.length, 'indexable page')} with fewer than 150 words of main content`, fix: 'Check that these pages meet the search intent; word count alone says little', why: 'Very short pages are often thin category, tag or placeholder pages.', columns: ['URL', 'Words'], rows: thin.map((r) => [r.key, String(r.wordCount)]) });
+  const slow = html.filter((r) => r.ms > 1500 && !r.rendered);
+  add({ id: 'slow', severity: 'low', group: 'indexing', title: `${plural(slow.length, 'page')} took over 1.5 s to download`, fix: 'Check server response time (caching, hosting)', why: 'Slow responses reduce how much Google crawls and delay the page for visitors.', columns: ['URL', 'Time (ms)'], rows: slow.sort((x, y) => y.ms - x.ms).map((r) => [r.key, String(r.ms)]) });
+
+  // ---- resources ----
+  const brokenRes = resources.filter((r) => r.status >= 400 || (!!r.error && !r.status));
+  add({ id: 'broken-resources', severity: 'medium', group: 'resources', title: `${plural(brokenRes.length, 'linked file')} broken (images, PDFs …)`, fix: 'Replace or remove the files', why: 'Missing images and documents look broken to visitors and waste crawl requests.', columns: ['File', 'Type', 'Status', 'Used on'], rows: brokenRes.map((r) => [r.url, r.kind, r.status ? String(r.status) : r.error || '', r.from.slice(0, 5).join('\n')]) });
+  const large = resources.filter((r) => r.kind === 'image' && (r.bytes ?? 0) > LARGE_IMAGE);
+  add({ id: 'large-images', severity: 'medium', group: 'resources', title: `${plural(large.length, 'image')} larger than 500 KB`, fix: 'Compress to WebP or AVIF and serve smaller sizes to phones with srcset', why: 'Large images slow pages down, above all on mobile data, and hurt LCP.', columns: ['Image', 'Size (KB)', 'Used on'], rows: large.sort((x, y) => (y.bytes ?? 0) - (x.bytes ?? 0)).map((r) => [r.url, String(Math.round((r.bytes ?? 0) / 1024)), r.from.slice(0, 5).join('\n')]) });
+  const resRedirect = resources.filter((r) => r.redirects > 0 && r.status < 400);
+  add({ id: 'redirecting-resources', severity: 'advice', group: 'resources', title: `${plural(resRedirect.length, 'file')} served through a redirect`, fix: 'Reference the final URL', why: 'Each redirect adds a round trip before the file loads.', columns: ['File', 'Final URL'], rows: resRedirect.map((r) => [r.url, r.finalUrl]) });
+
+  const order: Record<FindingSeverity, number> = { critical: 0, high: 1, medium: 2, low: 3, advice: 4 };
+  return out.sort((x, y) => order[x.severity] - order[y.severity] || y.count - x.count);
+}

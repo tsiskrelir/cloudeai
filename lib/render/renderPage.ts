@@ -25,7 +25,7 @@ const DESKTOP_USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKi
 // Pop-ups often open a moment after the page loads.
 const SETTLE_MS = 2500;
 
-async function launchBrowser(proxyPort: number): Promise<Browser> {
+export async function launchBrowser(proxyPort: number): Promise<Browser> {
   const { default: puppeteer } = await import('puppeteer-core');
   const common = [
     `--proxy-server=http://127.0.0.1:${proxyPort}`,

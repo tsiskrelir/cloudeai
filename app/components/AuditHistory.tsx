@@ -1,8 +1,8 @@
 'use client';
 
 import React from 'react';
-import { COLORS, getScoreColor } from './constants';
 import type { AuditResult } from './types';
+import { btn } from './shell/Brand';
 
 interface AuditHistoryProps {
   auditHistory: AuditResult[];
@@ -14,90 +14,49 @@ interface AuditHistoryProps {
   toggleCompare: (entry: AuditResult) => void;
 }
 
-export const AuditHistory = ({
-  auditHistory, clearHistory, loadHistoryEntry, copyShareLink,
-  exportBulkCsv, compareItems, toggleCompare,
-}: AuditHistoryProps) => {
-  if (auditHistory.length === 0) return null;
+const when = (iso: string) => new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
-  const isSelected = (entry: AuditResult) =>
-    compareItems.some(c => c.url === entry.url && c.timestamp === entry.timestamp);
-
+export const AuditHistory = ({ auditHistory, clearHistory, loadHistoryEntry, copyShareLink, exportBulkCsv, compareItems, toggleCompare }: AuditHistoryProps) => {
+  const isSelected = (e: AuditResult) => compareItems.some((c) => c.url === e.url && c.timestamp === e.timestamp);
   return (
-    <div className="bg-white rounded-2xl shadow-xl p-4 mb-6" data-export-exclude="true">
-      <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-        <h2 className="font-semibold" style={{ color: COLORS.primary }}>Audit History</h2>
-        <div className="flex items-center gap-2">
-          {auditHistory.length > 1 && (
-            <button
-              onClick={exportBulkCsv}
-              className="text-sm px-3 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700"
-              title="Export all history entries as CSV"
-            >
-              Export all CSV
-            </button>
-          )}
-          <button onClick={clearHistory} className="text-sm px-3 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700">
-            Clear history
-          </button>
-        </div>
+    <section className="flex-[999_1_480px] min-w-0" data-export-exclude="true">
+      <div className="flex items-center justify-between gap-4 flex-wrap">
+        <h2 className="m-0 font-display font-bold text-[22px]" style={{ fontStretch: '112%' }}>Audit history</h2>
+        {auditHistory.length > 0 && (
+          <div className="flex gap-2">
+            {auditHistory.length > 1 && <button type="button" onClick={exportBulkCsv} className={btn.link}>Export all as CSV</button>}
+            <button type="button" onClick={clearHistory} className={btn.link}>Clear history</button>
+          </div>
+        )}
       </div>
-
       {compareItems.length > 0 && (
-        <div className="mb-2 px-3 py-2 rounded-lg text-sm flex items-center justify-between" style={{ backgroundColor: `${COLORS.secondary}18` }}>
-          <span style={{ color: COLORS.primary }}>
-            {compareItems.length === 1
-              ? 'Select one more audit to compare'
-              : `Comparing 2 audits`}
-          </span>
-          {compareItems.length > 0 && (
-            <button onClick={() => compareItems.forEach(c => toggleCompare(c))} className="text-xs text-gray-500 hover:text-gray-800 ml-2">
-              Cancel
-            </button>
-          )}
-        </div>
+        <p role="status" className="mt-2 mb-0 text-[15px] text-ink-muted">
+          {compareItems.length === 1 ? 'Pick one more audit to compare.' : 'Comparing two audits below.'}{' '}
+          <button type="button" onClick={() => compareItems.forEach((c) => toggleCompare(c))} className={btn.link}>Cancel</button>
+        </p>
       )}
-
-      <div className="space-y-2 max-h-56 overflow-auto">
-        {auditHistory.map((entry, i) => {
-          const selected = isSelected(entry);
-          return (
-            <div
-              key={`${entry.url}-${entry.timestamp}-${i}`}
-              className={`w-full p-3 rounded-lg border transition-colors ${selected ? 'border-blue-400 bg-blue-50' : 'border-gray-200 hover:bg-gray-50'}`}
-            >
-              <div className="flex items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={() => loadHistoryEntry(entry)}
-                  className="text-left flex-1 min-w-0"
-                >
-                  <div className="font-medium text-sm truncate" style={{ color: COLORS.primary }}>{entry.url}</div>
-                  <div className="text-xs text-gray-500">{new Date(entry.timestamp).toLocaleString()}</div>
-                </button>
-                <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => toggleCompare(entry)}
-                    className={`px-2 py-1 rounded text-xs transition-colors ${selected ? 'bg-blue-200 text-blue-800 font-medium' : 'bg-gray-100 hover:bg-gray-200 text-gray-700'}`}
-                    title="Select for comparison"
-                  >
-                    {selected ? '✓ Selected' : 'Compare'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => copyShareLink(entry)}
-                    className="px-2 py-1 rounded text-xs bg-gray-100 hover:bg-gray-200 text-gray-700"
-                  >
-                    Copy link
-                  </button>
-                  <span className="px-2 py-1 rounded text-xs font-semibold text-white" style={{ backgroundColor: getScoreColor(entry.score) }}>{entry.score}/100</span>
+      {auditHistory.length === 0 ? (
+        <p className="mt-2 pt-4 border-t border-line-strong text-ink-muted">Audits you run are kept here, in this browser only.</p>
+      ) : (
+        <ul className="mt-2 p-0 list-none border-t border-line-strong max-h-[420px] overflow-y-auto">
+          {auditHistory.map((entry, i) => {
+            const selected = isSelected(entry);
+            return (
+              <li key={`${entry.url}-${entry.timestamp}-${i}`} className={`border-b border-line-strong py-4 flex flex-wrap items-center gap-x-5 gap-y-3 ${selected ? 'bg-[#EAF9FF]' : ''}`}>
+                <div className="font-display font-bold text-[32px] leading-none tabular-nums" style={{ fontStretch: '115%' }}>{entry.score}<span className="text-[15px] font-medium text-ink-muted"> / 100</span></div>
+                <div className="flex-[1_1_200px] min-w-0">
+                  <a href="#" onClick={(e) => { e.preventDefault(); loadHistoryEntry(entry); }} className="font-semibold [overflow-wrap:anywhere]">{entry.url}</a>
+                  <div className="text-[14px] text-ink-muted">{when(entry.timestamp)}</div>
                 </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => toggleCompare(entry)} aria-pressed={selected} className={btn.secondary}>{selected ? 'Selected' : 'Compare'}</button>
+                  <button type="button" onClick={() => copyShareLink(entry)} className={btn.secondary}>Copy link</button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
   );
 };

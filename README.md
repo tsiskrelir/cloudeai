@@ -31,6 +31,17 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 - ✅ llms.txt validated against llmstxt.org (H1 title, summary, `## Section` link lists, link syntax, relative links, missing notes, size), a sample of its links fetched, HTML soft-404s told apart from a real file, llms-full.txt noticed. Informational: it does not affect the score
 - ✅ Hosting: IP addresses, the network owner from RDAP (the registries' lookup service, through rdap.org), CDN or platform from response headers (Cloudflare, Vercel, Netlify, CloudFront, Fastly, Akamai, Hostinger and others), server software and name servers (system DNS, then Google Public DNS over HTTPS if NS queries are refused). Behind a CDN the origin host is not visible and the report says so
 
+### Site crawl (v1.5.0)
+
+The **Site crawl** tab crawls a whole site from the browser: the queue lives in the page, and the server fetches small batches (`/api/crawl/start`, `/api/crawl/pages`), so no request runs into the hosting time limit. Up to 2,000 URLs and 3,000 files per crawl.
+
+- **Crawl configuration:** follow links from a start page, the XML sitemap only, or an uploaded URL list (.txt/.csv); phone or desktop Chrome, Googlebot smartphone or desktop, or a custom user agent (robots.txt rules are read for the matching token); HTML only or rendered with JavaScript in headless Chrome; max URLs and click depth; gentle, normal or fast speed; one host (www and bare domain together) or all subdomains; include and exclude patterns (`*` wildcards, or `re:` for a regular expression); URL parameters kept, tracking parameters removed, all removed or such URLs skipped, plus a list of extra parameters to remove; robots.txt respected or not; nofollow links followed or not; which linked files to check (images, PDFs, CSS, JavaScript, media, others). Stop and continue at any time.
+- **Staging sites behind a login**, only after confirming authorisation: HTTP Basic, a request header or a cookie. Credentials are sent only over HTTPS and only to the exact host entered; they are not saved in the browser or in exports.
+- **Internal linking per URL:** incoming internal links, unique linking pages, outgoing links (internal and external), anchor texts, follow and nofollow, links in content versus menus and footers, click depth from the start page (a redirect is not a click), and a link score (PageRank over followed links, 1–100). Site-wide: links to redirects, to canonicalised URLs, to broken pages and to noindex pages, orphan pages (in the sitemap but not linked; only claimed when the crawl was complete), pages more than 3 clicks deep, pages linked from only one page, nofollow on internal links, empty or generic anchors (in all seven supported languages).
+- **Duplicate content compared site-wide:** duplicate titles, meta descriptions and H1s; exact duplicates (hash of the main content); near duplicates (MinHash with locality-sensitive hashing, 85 % estimated similarity, grouped); paragraphs repeated across pages (menus, footers, teasers and site-wide template text left out); URL parameter, case and trailing-slash variants; and potential keyword cannibalisation (pages whose titles and H1s share the same terms), shown as a hypothesis to confirm with Search Console query and ranking data, never as an error.
+- **Custom extraction without code changes:** rules with CSS selectors, XPath, regular expressions or JavaScript, each with text, HTML or attribute output and first or all matches. Presets: author name and bio, published and modified date, call to action, price, Elementor widgets, tour duration, legal disclaimer, any JSON-LD property, schema types, H2 headings. Rules can be tried on one page, exported and imported as JSON. CSS, XPath and regex rules run on an inert parsed document. JavaScript rules run in a Web Worker on a parsed copy of the page: network, storage and worker APIs are removed before a rule runs, the worker script has a Content-Security-Policy that blocks all connections, and a rule that does not answer within 4 seconds has its worker terminated.
+- **Report:** issues by priority with the affected URLs, a sortable and searchable URL table with a detail panel per URL (anchors, linking pages, extracted values, a button for the full single-page audit), click-depth chart, strongest and weakest pages, duplicate summary, extraction table and file checks. Exports: URLs, all links, issues, extraction and files as CSV, everything as JSON.
+
 **Page types and area scores:** each audit detects the kind of page (home, article, product, category, local business, service, tour or event, contact, about, legal) from structured data, the URL and the page, says how sure it is, and checks what that kind of page should have (an article's author and date, a product's price and availability in the markup, ...); unmet expectations are recommendations and never cost points. Issues are scored per area (indexing, titles and snippets, content, structured data, links and media, performance, mobile and accessibility, international, security, AI search and trust) by the same rules as the overall score; Performance also takes in PageSpeed results. A second figure weights the areas by what matters for the page type (`lib/audit/pageType.ts`, `lib/audit/categories.ts`).
 
 **Score:** starts at 100; each issue takes off points (critical 15, high 8, medium 4, low 1). A critical issue caps the score at 49, a high one at 79. Passed checks add nothing. The rules are in `lib/audit/score.ts` and shown in the report.
@@ -39,7 +50,7 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 
 ## Requirements
 
-Node.js 22.22.2+ (22.x) or 24.15.0+ (24.x). Version 1.4.1 uses patched jsdom 31 and parse5 8.
+Node.js 22.22.2+ (22.x) or 24.15.0+ (24.x). Version 1.5.0 uses patched jsdom 31 and parse5 8.
 
 ## Configuration
 
@@ -65,7 +76,7 @@ The tool fetches URLs chosen by its users, so every outbound request goes throug
 - re-checks every redirect hop;
 - enforces an overall deadline and a body size limit.
 
-API routes are rate limited per client IP; Redis shares limits across instances when configured. Audit, crawl, sitemap and PageSpeed additionally share a global 60 calls/minute limit. Outbound HTTP/TLS budgets per request: audit 195 hops / 90s, crawl 100 hops / 90s, sitemap 45 hops / 60s. Redirects and fallbacks consume budget. Limits leave checks unverified, not passed.
+API routes are rate limited per client IP; Redis shares limits across instances when configured. Audit, crawl, sitemap and PageSpeed additionally share a global 60 calls/minute limit; the site crawler's page batches (`/api/crawl/pages`, up to 8 pages each) have their own global ceiling of 150 calls/minute. Outbound HTTP/TLS budgets per request: audit 195 hops / 90s, crawl 100 hops / 90s, sitemap 45 hops / 60s. Redirects and fallbacks consume budget. Limits leave checks unverified, not passed.
 
 CI runs `node scripts/audit.mjs`: `npm audit` on production dependencies that fails on high or critical advisories. An advisory can be accepted only through `.github/audit-allowlist.json`, with a reason and an expiry date; once the date passes, CI fails again until someone re-checks it.
 
@@ -100,7 +111,7 @@ npm start
 
 ---
 
-## Audit semantics (v1.4.1)
+## Audit semantics (v1.5.0)
 
 - The interface, API health and newly exported reports use the package version.
 - Reports distinguish passed, failed, warning, not-tested and not-applicable. Advisory findings do not reduce the SEO score. The score is not a Google ranking metric and cannot measure an incomplete audit's quality.
@@ -193,9 +204,11 @@ sudo certbot --apache -d seo.yourdomain.com
 
 ```
 app/
-├── page.tsx                  # The whole UI (client component)
+├── page.tsx                  # Start page, single-page report and site crawl views (client component)
 ├── layout.tsx, globals.css
 ├── components/               # Report sections, PDF report, history, comparison
+│   ├── shell/                # Brand, report header, sidebar navigation, overview, fix-first list, scores by area
+│   └── crawl/                # Site crawl: settings, extraction rule editor, report, useSiteCrawl hook
 │   ├── types.ts              # Re-exports the result types from lib/audit/types.ts
 │   ├── utils.ts              # CSV export, URL list parsing
 │   └── historyStore.ts       # Audit history in IndexedDB
@@ -204,6 +217,8 @@ app/
     ├── sitemap/route.ts      # POST: list the URLs of a sitemap (used by the UI)
     ├── share/route.ts        # POST/GET: signed share links
     ├── crawl/route.ts        # POST: crawl up to 50 pages of a site (API only)
+    ├── crawl/start/route.ts  # POST: site crawl setup: robots.txt and sitemaps
+    ├── crawl/pages/route.ts  # POST: site crawl: fetch (or render) a batch of pages and check files
     └── pagespeed/route.ts    # POST: Lighthouse lab data + real-user Core Web Vitals (API only)
 lib/
 ├── audit/
@@ -215,6 +230,7 @@ lib/
 │   ├── shared.ts             # Helpers shared by the analyzers
 │   └── types.ts              # Result types, used by the API and the UI
 ├── checks/                   # robots.txt parser, language detection, readability, technology fingerprints, schema rules
+├── crawl/                    # Site crawl: engine (queue, scope, limits), page extraction, link and duplicate analysis, findings, MinHash, custom extraction and its worker
 ├── fetch/                    # Safe HTTP client, sitemap loader, link/SSL/redirect checks, hreflang return links, crawler
 └── security/                 # SSRF guard, rate limit, body limits, result signatures
 tests/                        # Vitest: fixture pages and unit tests
