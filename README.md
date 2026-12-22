@@ -33,7 +33,7 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 
 ## Requirements
 
-Node.js 22.22.2+ (22.x) or 24.15.0+ (24.x). Version 1.3.0 uses patched jsdom 31 and parse5 8.
+Node.js 22.22.2+ (22.x) or 24.15.0+ (24.x). Version 1.3.1 uses patched jsdom 31 and parse5 8.
 
 ## Configuration
 
@@ -94,7 +94,7 @@ npm start
 
 ---
 
-## Audit semantics (v1.3.0)
+## Audit semantics (v1.3.1)
 
 - The interface, API health and newly exported reports use the package version.
 - Reports distinguish passed, failed, warning, not-tested and not-applicable. Advisory findings do not reduce the SEO score. The score is not a Google ranking metric and cannot measure an incomplete audit's quality.

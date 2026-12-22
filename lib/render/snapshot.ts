@@ -6,6 +6,7 @@
 // cannot add helpers that would not exist inside the browser.
 import { JSDOM } from 'jsdom';
 import type { RenderDifference, RenderSnapshot } from '../audit/types';
+import { normalizeUrlForComparison } from '../audit/shared';
 
 /** Body of a function (document, pageUrl) => RenderSnapshot. */
 export const SNAPSHOT_SOURCE = `
@@ -126,7 +127,6 @@ export interface ParityResult {
   differences: { id: string; label: string; mobile: string; desktop: string; impact: 'high' | 'medium' | 'low'; note: string }[];
 }
 
-const hostOf = (u: string | null | undefined) => { try { return u ? new URL(u).host.replace(/^www\./, '') : ''; } catch { return ''; } };
 
 /**
  * Compare the page rendered as a phone with the page rendered as a desktop.
@@ -145,21 +145,20 @@ export function compareMobileDesktop(
   const dynamic = !separate && !!rm && !!rd && (rm.title !== rd.title || Math.abs(rm.wordCount - rd.wordCount) > Math.max(50, rd.wordCount * 0.15) || Math.abs(rm.internalLinks - rd.internalLinks) > Math.max(10, rd.internalLinks * 0.2));
   const serving: ParityResult['serving'] = separate ? 'separate-urls' : dynamic ? 'dynamic' : 'responsive';
 
+  if (noindex(mobile.robots) !== noindex(desktop.robots)) {
+    d('robots', 'Robots meta', short(mobile.robots), short(desktop.robots), 'high', noindex(mobile.robots) ? 'Only the mobile version says noindex, and Google indexes the mobile version: the page drops out of search.' : 'Only the desktop version says noindex. Google indexes the mobile version, so the noindex is ignored.');
+  }
   if (separate) {
-    // Separate mobile URLs (m.example.com): each version must point to the other.
-    if (hostOf(mobile.canonical) !== hostOf(urls.desktop)) {
-      d('separate-canonical', 'Mobile page canonical', short(mobile.canonical), short(urls.desktop), 'high', 'Phones are sent to a separate mobile URL. Its canonical should point to the desktop URL, or Google may index both as duplicates.');
+    // Separate mobile URLs (m.example.com): each version must point to this exact counterpart, not just its host.
+    const same = (a: string | null | undefined, ...b: (string | null | undefined)[]) => !!a && b.some((x) => !!x && normalizeUrlForComparison(a) === normalizeUrlForComparison(x));
+    if (!same(mobile.canonical, urls.desktop, desktop.canonical)) {
+      d('separate-canonical', 'Mobile page canonical', short(mobile.canonical), short(desktop.canonical || urls.desktop), 'high', 'Phones are sent to a separate mobile URL. Its canonical should point to this desktop page, or Google may index both as duplicates or pair the wrong pages.');
     }
-    if (!desktop.mobileAlternate || hostOf(desktop.mobileAlternate) !== hostOf(urls.mobile)) {
-      d('separate-alternate', 'Desktop rel="alternate" media', short(desktop.mobileAlternate), short(urls.mobile), 'medium', 'The desktop page should name its mobile URL with <link rel="alternate" media="only screen and (max-width: 640px)" href="…">, so Google pairs the two.');
+    if (!same(desktop.mobileAlternate, urls.mobile)) {
+      d('separate-alternate', 'Desktop rel="alternate" media', short(desktop.mobileAlternate), short(urls.mobile), 'medium', 'The desktop page should name this mobile URL with <link rel="alternate" media="only screen and (max-width: 640px)" href="…">, so Google pairs the two.');
     }
-  } else {
-    if (noindex(mobile.robots) !== noindex(desktop.robots)) {
-      d('robots', 'Robots meta', short(mobile.robots), short(desktop.robots), 'high', noindex(mobile.robots) ? 'Only the mobile version says noindex, and Google indexes the mobile version: the page drops out of search.' : 'Only the desktop version says noindex. Google indexes the mobile version, so the noindex is ignored.');
-    }
-    if ((mobile.canonical || '') !== (desktop.canonical || '')) {
-      d('canonical', 'Canonical', short(mobile.canonical), short(desktop.canonical), 'high', 'Mobile and desktop name different canonicals. Google uses the mobile one.');
-    }
+  } else if ((mobile.canonical || '') !== (desktop.canonical || '')) {
+    d('canonical', 'Canonical', short(mobile.canonical), short(desktop.canonical), 'high', 'Mobile and desktop name different canonicals. Google uses the mobile one.');
   }
   if (mobile.title !== desktop.title) {
     d('title', 'Title', short(mobile.title), short(desktop.title), mobile.title ? 'medium' : 'high', 'The titles differ; Google takes the mobile one.');
