@@ -23,6 +23,7 @@ import { IssuesList } from './components/IssuesList';
 import { ComparisonView } from './components/ComparisonView';
 import { PassedChecks } from './components/PassedChecks';
 import { SitemapSection } from './components/SitemapSection';
+import { CssSection } from './components/TechSocial';
 import { ContentSection } from './components/ContentSection';
 import { TechnicalSection } from './components/TechnicalSection';
 import { LinksSection } from './components/LinksSection';
@@ -75,6 +76,9 @@ export default function SEOChecker() {
   const [sitemapLoading, setSitemapLoading] = useState(false);
   const [sitemapStatus, setSitemapStatus] = useState('');
   const [foundSitemapUrls, setFoundSitemapUrls] = useState<string[]>([]);
+  /** Outcome per sitemap URL scanned in this session: score, or the error. */
+  const sitemapAudits = useRef(new Map<string, AuditResult>());
+  const [sitemapScan, setSitemapScan] = useState<Record<string, { score?: number; error?: string; scanning?: boolean }>>({});
 
   const toggleAllSections = (expandAll: boolean) => {
     setExpanded(ALL_SECTIONS.reduce((acc, sectionId) => ({ ...acc, [sectionId]: expandAll }), {}));
@@ -84,10 +88,12 @@ export default function SEOChecker() {
    * Audit the given URLs one by one. Takes the list as an argument: the sitemap
    * button calls it right after setUrl(), before React has re-rendered.
    */
-  const auditUrls = async (urls: string[]) => {
+  const auditUrls = async (urls: string[], opts: { append?: boolean; onEach?: (url: string, outcome: { score?: number; error?: string }, audit?: AuditResult) => void } = {}) => {
     setError('');
-    setResults(null);
-    setMultiResults([]);
+    if (!opts.append) {
+      setResults(null);
+      setMultiResults([]);
+    }
     setLoading(true);
 
     try {
@@ -102,22 +108,37 @@ export default function SEOChecker() {
       for (let i = 0; i < urls.length; i++) {
         setCurrentUrlIndex(i + 1);
         try {
-          const res = await fetch('/api/audit', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url: urls[i] })
-          });
+          let res: Response | null = null;
+          // Long batches hit the per-minute limit: wait as the server asks, then go on.
+          for (let attempt = 0; attempt < 3; attempt++) {
+            res = await fetch('/api/audit', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: urls[i] })
+            });
+            if (res.status !== 429) break;
+            const wait = Math.min(Number(res.headers.get('Retry-After')) || 30, 60);
+            await new Promise((r) => setTimeout(r, wait * 1000));
+          }
 
-          const data = await readJson(res);
-          if (res.ok && data) {
-            successfulResults.push(data as unknown as AuditResult);
+          const data = await readJson(res!);
+          if (res!.ok && data) {
+            const audit = data as unknown as AuditResult;
+            successfulResults.push(audit);
+            opts.onEach?.(urls[i], { score: audit.score }, audit);
+            if (opts.append) {
+              setMultiResults((prev) => [...prev.filter((r) => r.url !== audit.url), audit]);
+              setResults((cur) => cur ?? audit);
+            }
           } else {
             const apiMessage = apiError(data);
-            failedUrls.push(`${urls[i]} — HTTP ${res.status} ${res.statusText}. ${apiMessage}`);
+            failedUrls.push(`${urls[i]} — HTTP ${res!.status} ${res!.statusText}. ${apiMessage}`);
+            opts.onEach?.(urls[i], { error: `HTTP ${res!.status}. ${apiMessage}` });
           }
         } catch (err) {
           const reason = err instanceof Error ? err.message : 'Unknown network error';
           failedUrls.push(`${urls[i]} — Request failed. ${reason}`);
+          opts.onEach?.(urls[i], { error: reason });
         }
       }
 
@@ -128,8 +149,10 @@ export default function SEOChecker() {
         throw new Error(fullReason);
       }
 
-      setMultiResults(successfulResults);
-      setResults(successfulResults[0]);
+      if (!opts.append) {
+        setMultiResults(successfulResults);
+        setResults(successfulResults[0]);
+      }
       setExpanded(ALL_SECTIONS.reduce((acc, s) => ({ ...acc, [s]: true }), {}));
       saveToHistory(successfulResults);
 
@@ -334,11 +357,14 @@ export default function SEOChecker() {
   };
 
   // Sitemap crawler
+  const SITEMAP_BATCH = 50;
   const handleSitemapFetch = async () => {
     if (!sitemapUrl) return;
     setSitemapLoading(true);
     setSitemapStatus('');
     setFoundSitemapUrls([]);
+    setSitemapScan({});
+    sitemapAudits.current.clear();
     try {
       const res = await fetch('/api/sitemap', {
         method: 'POST',
@@ -353,8 +379,8 @@ export default function SEOChecker() {
       setFoundSitemapUrls(data.urls);
       setSitemapStatus(
         data.truncated
-          ? `Found ${data.total} URLs — showing first ${data.urls.length}. Click "Audit URLs" to analyze.`
-          : `Found ${data.urls.length} URL${data.urls.length !== 1 ? 's' : ''}. Click "Audit URLs" to analyze.`
+          ? `Found ${data.total} URLs; listing the first ${data.urls.length}. Scan them 50 at a time.`
+          : `Found ${data.urls.length} URL${data.urls.length !== 1 ? 's' : ''}. Scan them 50 at a time.`
       );
     } catch (e) {
       setSitemapStatus(`Error: ${e instanceof Error ? e.message : 'Unknown error'}`);
@@ -363,12 +389,23 @@ export default function SEOChecker() {
     }
   };
 
-  const handleSitemapAnalyze = () => {
-    const validUrls = parseUrlList(foundSitemapUrls.join('\n'));
-    if (validUrls.length === 0) return;
-    setUrl(validUrls.join('\n'));
-    setInputMode('url');
-    void auditUrls(validUrls);
+  /** Audit sitemap URLs [start, start + count): results add up across batches. */
+  const handleSitemapScan = (start: number, count = SITEMAP_BATCH) => {
+    const batch = parseUrlList(foundSitemapUrls.slice(start, start + count).join('\n'));
+    if (batch.length === 0) return;
+    setSitemapScan((prev) => ({ ...prev, ...Object.fromEntries(batch.map((u) => [u, { scanning: true }])) }));
+    void auditUrls(batch, {
+      append: true,
+      onEach: (u, outcome, audit) => {
+        if (audit) sitemapAudits.current.set(u, audit);
+        setSitemapScan((prev) => ({ ...prev, [u]: outcome }));
+      },
+    }).finally(() => setSitemapScan((prev) => Object.fromEntries(Object.entries(prev).map(([k, v]) => [k, v.scanning ? { error: 'Not scanned' } : v]))));
+  };
+
+  const showSitemapResult = (pageUrl: string) => {
+    const hit = sitemapAudits.current.get(pageUrl) || multiResults.find((r) => r.url === pageUrl);
+    if (hit) setResults(hit);
   };
 
   const createShareLink = async (audit: AuditResult) => {
@@ -492,7 +529,10 @@ export default function SEOChecker() {
           sitemapLoading={sitemapLoading} sitemapStatus={sitemapStatus}
           foundSitemapUrls={foundSitemapUrls}
           handleSitemapFetch={handleSitemapFetch}
-          handleSitemapAnalyze={handleSitemapAnalyze}
+          handleSitemapScan={handleSitemapScan}
+          sitemapScan={sitemapScan}
+          showSitemapResult={showSitemapResult}
+          shownUrl={results?.url}
         />
 
         {/* Audit History */}
@@ -518,8 +558,8 @@ export default function SEOChecker() {
         {/* Multi-URL Results Selector */}
         {multiResults.length > 1 && (
           <div className="bg-white rounded-2xl shadow-xl p-4 mb-6">
-            <div className="flex items-center gap-4 flex-wrap">
-              <span className="font-medium" style={{ color: COLORS.primary }}>Results for:</span>
+            <div className="flex items-center gap-2 flex-wrap max-h-48 overflow-auto">
+              <span className="font-medium" style={{ color: COLORS.primary }}>Results for {multiResults.length} pages:</span>
               {multiResults.map((r, i) => (
                 <button
                   key={i}
@@ -561,6 +601,7 @@ export default function SEOChecker() {
             <SchemaSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <SocialSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <PlatformSection results={results} expanded={expanded} setExpanded={setExpanded} />
+            <CssSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <AiContentSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <GeoSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <TrustSection results={results} expanded={expanded} setExpanded={setExpanded} />

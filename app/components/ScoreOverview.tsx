@@ -25,6 +25,7 @@ export const ScoreOverview = ({ results, expanded, setExpanded, exportData, expo
   const emptyHrefs = results.links.brokenList?.length || 0;
   const brokenInternal = results.links.brokenInternalList?.length || 0;
   const brokenExternal = results.links.brokenExternalList?.length || 0;
+  const otherLinks = (results.links.samePage || 0) + (results.links.contact || 0) + (results.links.other || 0);
   const brokenCount = emptyHrefs + brokenInternal + brokenExternal;
   const redirectedCount = results.links.redirectList?.length || 0;
 
@@ -75,13 +76,18 @@ export const ScoreOverview = ({ results, expanded, setExpanded, exportData, expo
             <PieChart data={[
               { label: 'Internal', value: results.links.internal, color: COLORS.accent },
               { label: 'External', value: results.links.external, color: COLORS.secondary },
-              { label: 'Other', value: results.links.samePage + results.links.contact + results.links.other, color: '#94a3b8' },
+              { label: 'Other', value: otherLinks, color: '#94a3b8' },
             ]} size={100} />
             <div className="space-y-2 text-sm">
               <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full" style={{ backgroundColor: COLORS.accent }} /><span>Internal: {results.links.internal}</span></div>
               <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full" style={{ backgroundColor: COLORS.secondary }} /><span>External: {results.links.external}</span></div>
-              <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-red-500" /><span>Detected issues: {brokenCount}</span></div>
-              <div className="flex items-center gap-2"><div className="w-3 h-3 rounded-full bg-orange-500" /><span>Sampled redirects: {redirectedCount}</span></div>
+              {otherLinks > 0 && (
+                <div className="flex items-center gap-2" title="Links that lead to no other page: jump links within this page (#…), e-mail and phone links, javascript: and similar">
+                  <div className="w-3 h-3 rounded-full" style={{ backgroundColor: '#94a3b8' }} />
+                  <span>Other: {otherLinks} <span className="text-gray-500 text-xs">({[results.links.samePage ? `${results.links.samePage} same-page #` : '', results.links.contact ? `${results.links.contact} mail/phone` : '', results.links.other ? `${results.links.other} script/other` : ''].filter(Boolean).join(', ')})</span></span>
+                </div>
+              )}
+              <div className="pt-1 text-xs text-gray-600 border-t border-gray-200">Broken: {brokenCount} · Redirecting (sampled): {redirectedCount}</div>
             </div>
           </div>
         </div>

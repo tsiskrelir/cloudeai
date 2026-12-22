@@ -71,6 +71,7 @@ export function analyzeImages(doc: Document): ImageData {
   const emptyAltList: { src: string; context: string; elementId?: string | null; snippet?: string }[] = [];
   const imageList: {
     src: string;
+    url: string | null;
     alt: string;
     width: string | null;
     height: string | null;
@@ -118,7 +119,12 @@ export function analyzeImages(doc: Document): ImageData {
   };
 
   images.forEach((img) => {
-    const src = img.getAttribute('src') || '';
+    // Lazy loaders put a data: placeholder in src and the real file in a data attribute.
+    const rawSrc = img.getAttribute('src') || '';
+    const lazySrc = ['data-src', 'data-lazy-src', 'data-orig-src', 'data-original', 'data-lazy']
+      .map((a) => (img.getAttribute(a) || '').trim()).find((v) => v && !v.startsWith('data:'))
+      || (img.getAttribute('data-srcset') || img.getAttribute('data-lazy-srcset') || '').trim().split(/\s+/)[0] || '';
+    const src = rawSrc && !rawSrc.startsWith('data:') ? rawSrc : lazySrc || rawSrc;
     const alt = img.getAttribute('alt');
     const hasAlt = img.hasAttribute('alt');
     const hasWidth = img.hasAttribute('width');
@@ -130,8 +136,11 @@ export function analyzeImages(doc: Document): ImageData {
     const format = getFormatFromSrc(src);
     const hasDimensions = hasWidth && hasHeight;
 
+    let url: string | null = null;
+    try { const u = new URL(src, doc.baseURI); u.hash = ''; if (/^https?:$/.test(u.protocol)) url = u.href; } catch { /* not a URL */ }
     imageList.push({
       src,
+      url,
       alt: alt || '',
       width,
       height,
@@ -202,7 +211,7 @@ export function analyzeImages(doc: Document): ImageData {
     brokenCount: brokenImages.length,
     brokenList: brokenImages.slice(0, 10),
     imageTargetCount: imageUrls.length,
-    imageUrls: imageUrls.slice(0, 15), // For size checking
+    imageUrls: imageUrls.slice(0, 40), // For size checking
     imageList,
     pngList,
     withoutAltList,

@@ -7,7 +7,7 @@ import { assertPublicDestination, assertSafeUrl } from '@/lib/security/netguard'
 import { rateLimit } from '@/lib/security/rateLimit';
 import { readJsonBody, BodyError } from '@/lib/security/body';
 
-const MAX_URLS = 100;
+const MAX_URLS = 5000;
 function isSafeHttpUrl(u: string): boolean {
   try {
     assertSafeUrl(u);

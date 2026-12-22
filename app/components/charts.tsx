@@ -48,9 +48,11 @@ export const PieChart = ({ data, size = 120 }: { data: { label: string; value: n
     return `M ${size / 2} ${size / 2} L ${start.x} ${start.y} A ${radius} ${radius} 0 ${largeArcFlag} 1 ${end.x} ${end.y} Z`;
   };
 
+  // One segment at 100% is a full circle, which a single arc cannot draw.
+  const whole = segments.find((seg) => seg.angle >= 359.99);
   return (
-    <svg width={size} height={size}>
-      {segments.map((seg, i) => seg.value > 0 && (
+    <svg width={size} height={size} role="img" aria-label={data.map((d) => `${d.label}: ${d.value}`).join(', ')}>
+      {whole ? <circle cx={size / 2} cy={size / 2} r={size / 2 - 5} fill={whole.color} /> : segments.map((seg, i) => seg.value > 0 && (
         <path key={i} d={describeArc(seg.startAngle - 90, seg.startAngle + seg.angle - 90, size / 2 - 5)} fill={seg.color} className="transition-all duration-500" />
       ))}
     </svg>
