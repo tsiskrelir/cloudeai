@@ -24,6 +24,14 @@ describe('dependency audit allow-list', () => {
     expect(expired.problems[0]).toMatch(/expired on 2027-03-31/);
   });
 
+  it('rejects expiry dates that are not real YYYY-MM-DD dates', () => {
+    for (const expires of ['2027-03-311', '2027-02-31', '31.03.2027', 'never']) {
+      const r = evaluate(report, [{ ...entry, expires }], 'high', new Date('2030-01-01T00:00:00Z'));
+      expect(r.problems[0]).toMatch(/invalid expiry/);
+      expect(r.allowed).toEqual([]);
+    }
+  });
+
   it('requires a reason and an expiry date, and reports unused entries', () => {
     expect(evaluate(report, [{ id: entry.id }], 'high', today).problems[0]).toMatch(/needs "reason" and "expires"/);
     expect(evaluate({ vulnerabilities: {} }, [entry], 'high', today).unused).toEqual(['GHSA-WP8C-JM64-5G84']);

@@ -13,6 +13,13 @@ import { fileURLToPath } from 'node:url';
 
 const LEVELS = ['info', 'low', 'moderate', 'high', 'critical'];
 
+/** A real date written as YYYY-MM-DD (so 2027-02-31 or 2027-03-311 are rejected, not read as "never expires"). */
+const isCalendarDate = (value) => {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+};
+
 const ghsaOf = (url = '') => url.match(/GHSA-[\w-]+/i)?.[0]?.toUpperCase() ?? null;
 
 /**
@@ -36,6 +43,7 @@ export function evaluate(report, allowlist, level = 'high', today = new Date()) 
     const entry = entries.get(adv.id);
     if (!entry) { blocking.push(adv); continue; }
     if (!entry.reason || !entry.expires) problems.push(`${adv.id}: allow-list entry needs "reason" and "expires"`);
+    else if (!isCalendarDate(entry.expires)) problems.push(`${adv.id}: allow-list entry has an invalid expiry "${entry.expires}" (use YYYY-MM-DD)`);
     else if (new Date(`${entry.expires}T23:59:59Z`) < today) problems.push(`${adv.id}: allow-list entry expired on ${entry.expires}; re-check the advisory and renew or remove it`);
     else allowed.push({ ...adv, reason: entry.reason, expires: entry.expires });
   }
