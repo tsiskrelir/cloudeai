@@ -3,6 +3,7 @@
 import { APP_VERSION } from '@/lib/audit/version';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { PageSpeedSection } from './components/PageSpeedSection';
+import { RenderedSection } from './components/RenderedSection';
 import { effectiveChecks } from '@/lib/audit/attachments';
 import { toCsv, parseUrlList, hostOf, readJson, apiError, reportFilename } from './components/utils';
 import { loadHistory, saveHistory, clearHistory, mergeHistory } from './components/historyStore';
@@ -571,6 +572,7 @@ export default function SEOChecker() {
             <AccessibilitySection results={results} expanded={expanded} setExpanded={setExpanded} />
             <MobileSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <PageSpeedSection results={results} expanded={expanded} setExpanded={setExpanded} autoRun={multiResults.length <= 1} onAttach={(run) => attachToResult(results, { pageSpeed: { ...results.pageSpeed, [run.strategy]: run } })} />
+            <RenderedSection results={results} expanded={expanded} setExpanded={setExpanded} autoRun={multiResults.length <= 1} onAttach={(rendered) => attachToResult(results, { rendered })} />
             <PerformanceSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <LoadedFilesSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <SecuritySection results={results} expanded={expanded} setExpanded={setExpanded} />

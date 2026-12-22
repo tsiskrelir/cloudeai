@@ -908,8 +908,11 @@ export interface RenderedAudit {
   differences?: RenderDifference[];
   /** Script errors thrown while the page loaded. */
   jsErrors?: string[];
-  failedRequests?: number;
-  mobile?: { viewportWidth: number; documentWidth: number; horizontalOverflow: boolean; smallTapTargets: number; smallText: number; tapTargetExamples: string[] };
+  /** Requests the page made that failed (URL and reason). */
+  failedRequests?: string[];
+  /** Connections the proxy refused: private addresses, other ports, or over the size limit. */
+  refusedConnections?: number;
+  mobile?: { viewportWidth: number; documentWidth: number; horizontalOverflow: boolean; overflowElements?: string[]; viewportMeta: string | null; smallTapTargets: number; smallText: number; smallTextShare: number; tapTargetExamples: string[] };
   /** Small JPEG of the mobile viewport, as a data URL. */
   screenshot?: string;
   /** Replaces the audit's 'mobile-render' verification check. */

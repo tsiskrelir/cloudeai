@@ -34,6 +34,9 @@ jobs:
     # with require(esm) fails here and not in production.
     - name: Production build works without require(esm)
       run: node scripts/check-build.mjs
+      env:
+        # The runner's Chrome stands in for @sparticuz/chromium (Vercel only).
+        CHROMIUM_EXECUTABLE_PATH: /usr/bin/google-chrome
     # Fails on high/critical advisories unless .github/audit-allowlist.json lists
     # them with a reason and an expiry date.
     - name: Check production dependencies for known vulnerabilities

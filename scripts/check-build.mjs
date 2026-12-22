@@ -11,6 +11,7 @@
 //   npm run build && node scripts/check-build.mjs
 import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { readFileSync } from 'node:fs';
 
 const port = Number(process.env.CHECK_PORT || 3319);
 const base = `http://127.0.0.1:${port}`;
@@ -43,6 +44,22 @@ async function check() {
   const result = JSON.parse(body);
   if (typeof result.score !== 'number') throw new Error(`audit API returned no score: ${body.slice(0, 400)}`);
   console.log(`Production build audits with require(esm) disabled (score ${result.score}).`);
+
+  // The render function needs Chromium's binary next to it.
+  const trace = JSON.parse(readFileSync('.next/server/app/api/render/route.js.nft.json', 'utf8'));
+  if (!trace.files.some((f) => f.endsWith('@sparticuz/chromium/bin/chromium.br'))) throw new Error('The render function does not ship @sparticuz/chromium/bin (outputFileTracingIncludes in next.config.js).');
+
+  // With a local Chrome (CHROMIUM_EXECUTABLE_PATH), render a page through the API.
+  if (process.env.CHROMIUM_EXECUTABLE_PATH) {
+    const r = await fetch(`${base}/api/render`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: process.env.CHECK_RENDER_URL || 'https://example.com/' }) });
+    const text = await r.text();
+    if (r.status !== 200) throw new Error(`render API returned ${r.status}: ${text.slice(0, 800)}`);
+    const rendered = JSON.parse(text);
+    if (!rendered.rendered?.title) throw new Error(`render API returned no rendered page: ${text.slice(0, 400)}`);
+    console.log(`Production build renders pages in Chromium (${rendered.durationMs} ms).`);
+  } else {
+    console.log('Render API not exercised: set CHROMIUM_EXECUTABLE_PATH to a local Chrome.');
+  }
 }
 
 try {
