@@ -5,6 +5,7 @@ import { Icons } from './Icons';
 import { getSeverityStyle, getSeverityLabel } from './constants';
 import { Section } from './Section';
 import type { AuditResult, AuditIssue } from './types';
+import { effectiveIssues } from '@/lib/audit/renderIssues';
 
 interface IssuesListProps {
   results: AuditResult;
@@ -20,8 +21,10 @@ const sortedIssues = (issues: AuditIssue[]) => {
 };
 
 export const IssuesList = ({ results, expanded, setExpanded, ignoredIssues, toggleIgnoreIssue }: IssuesListProps) => {
-  const active = sortedIssues(results.issues.filter(i => !ignoredIssues.includes(i.id)));
-  const ignored = sortedIssues(results.issues.filter(i => ignoredIssues.includes(i.id)));
+  // Includes what the browser measured, once the render has arrived.
+  const all = effectiveIssues(results);
+  const active = sortedIssues(all.filter(i => !ignoredIssues.includes(i.id)));
+  const ignored = sortedIssues(all.filter(i => ignoredIssues.includes(i.id)));
 
   const renderIssueBody = (issue: AuditIssue) => (
     <>

@@ -155,8 +155,13 @@ export const AccessibilitySection = ({ results, expanded, setExpanded }: Section
 export const MobileSection = ({ results, expanded, setExpanded }: SectionProps) => {
   if (!results.mobile) return null;
   return (
-    <Section title="Mobile HTML Estimate" icon={Icons.Globe} id="mobile" expanded={expanded} setExpanded={setExpanded} badge={<span className={`px-2 py-0.5 rounded-full text-sm ${results.mobile.score >= 80 ? 'bg-green-100 text-green-700' : results.mobile.score >= 50 ? 'bg-yellow-100 text-yellow-700' : 'bg-red-100 text-red-700'}`}>{results.mobile.score}/100</span>}>
+    <Section title="Mobile hints from the HTML" icon={Icons.Globe} id="mobile" expanded={expanded} setExpanded={setExpanded} badge={<span className={`px-2 py-0.5 rounded-full text-sm ${results.mobile.score >= 80 ? 'bg-green-100 text-green-700' : results.mobile.score >= 50 ? 'bg-yellow-100 text-yellow-700' : 'bg-red-100 text-red-700'}`}>{results.mobile.score}/100</span>}>
       <div className="mt-4">
+        <p className="text-sm text-gray-600 mb-4">
+          {results.rendered?.mobile
+            ? 'Estimates from the HTML and inline CSS. The browser measurement under "Rendered page" is more accurate and replaces them in the issues and the Mobile score.'
+            : 'Estimates from the HTML and inline CSS only: sizes set in linked stylesheets are not seen. For a URL audit the page is also rendered in a browser, which measures the real layout.'}
+        </p>
         <div className="flex items-center gap-6 mb-6">
           <div className="relative">
             <DonutChart value={results.mobile.score} size={100} strokeWidth={10} color={results.mobile.score >= 80 ? '#10b981' : results.mobile.score >= 50 ? '#f59e0b' : '#ef4444'} />
@@ -166,7 +171,7 @@ export const MobileSection = ({ results, expanded, setExpanded }: SectionProps) 
           </div>
           <div>
             <div className={`text-lg font-medium ${results.mobile.score >= 80 ? 'text-green-700' : results.mobile.score >= 50 ? 'text-yellow-700' : 'text-red-700'}`}>
-              {results.mobile.score >= 80 ? 'Mobile Friendly' : results.mobile.score >= 50 ? 'Needs Improvement' : 'Not Mobile Friendly'}
+              {results.mobile.score >= 80 ? 'No problems in the HTML' : results.mobile.score >= 50 ? 'Some problems in the HTML' : 'Serious problems in the HTML'}
             </div>
             <div className="text-sm text-gray-500 mt-1">{results.mobile.issues?.length || 0} issues found</div>
           </div>

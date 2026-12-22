@@ -4,6 +4,7 @@ import type { PageSpeedRun } from '../fetch/pagespeed';
 import type { SitemapFindings, SitemapSampleResult } from '../fetch/sitemap';
 import type { LlmsTxtValidation } from '../checks/llmsTxt';
 import type { HostingInfo } from '../fetch/hosting';
+import type { ParityResult } from '../render/snapshot';
 
 /* ============================================================================
  * CORE ENUMS & PRIMITIVES
@@ -937,7 +938,16 @@ export interface RenderedAudit {
   failedRequests?: string[];
   /** Connections the proxy refused: private addresses, other ports, or over the size limit. */
   refusedConnections?: number;
-  mobile?: { viewportWidth: number; documentWidth: number; horizontalOverflow: boolean; overflowElements?: string[]; viewportMeta: string | null; smallTapTargets: number; smallText: number; smallTextShare: number; tapTargetExamples: string[] };
+  mobile?: {
+    viewportWidth: number; documentWidth: number; horizontalOverflow: boolean; overflowElements?: string[]; viewportMeta: string | null;
+    smallTapTargets: number; smallText: number; smallTextShare: number; tapTargetExamples: string[];
+    interstitial?: InterstitialFinding | null;
+    /** The same page on a 360px screen (small Android phones). */
+    narrow?: { viewportWidth: number; documentWidth: number; horizontalOverflow: boolean; overflowElements?: string[] };
+  };
+  /** The page rendered as a desktop browser, to compare with the mobile version Google indexes. */
+  desktop?: { finalUrl?: string; status?: number | null; snapshot?: RenderSnapshot; error?: string };
+  parity?: ParityResult;
   /** Small JPEG of the mobile viewport, as a data URL. */
   screenshot?: string;
   /** Replaces the audit's 'mobile-render' verification check. */
@@ -956,6 +966,21 @@ export interface RenderSnapshot {
   internalLinks: number;
   hreflangs: number;
   schemaTypes: string[];
+  /** <img> and <picture> sources in the body (optional: older reports lack it). */
+  images?: number;
+  /** rel="alternate" media URL: the mobile twin of a desktop page. */
+  mobileAlternate?: string | null;
+}
+
+/** An overlay covering part of the phone screen right after the page loads. */
+export interface InterstitialFinding {
+  kind: 'popup' | 'app' | 'cookie' | 'legal';
+  /** Share of the 412px screen covered, 0-100. */
+  coverage: number;
+  /** The page cannot be scrolled while it shows. */
+  scrollLocked: boolean;
+  text: string;
+  elements: string[];
 }
 
 export interface AuditResult {

@@ -4,6 +4,7 @@
 // applied to the issues of one area. Pure functions with no DOM access, so
 // the browser can recompute them when PageSpeed results arrive.
 import { calculateScore } from './score';
+import { effectiveIssues } from './renderIssues';
 import type { AuditIssue, AuditResult, CategoryId, CategoryScore, PageTypeData } from './types';
 
 export const CATEGORY_LABELS: Record<CategoryId, string> = {
@@ -55,10 +56,12 @@ export function pageSpeedScore(result: Pick<AuditResult, 'pageSpeed'>): { score:
   return { score: run.result.score, basis: `Lighthouse lab score ${run.result.score} (${run.strategy})` };
 }
 
-export function computeCategoryScores(result: Pick<AuditResult, 'issues' | 'international' | 'pageSpeed'> & { pageType?: PageTypeData }): CategoryScore[] {
+export function computeCategoryScores(result: Pick<AuditResult, 'issues' | 'international' | 'pageSpeed' | 'rendered'> & { pageType?: PageTypeData }): CategoryScore[] {
   const weights = { ...DEFAULT_WEIGHTS, ...(result.pageType?.weights ?? {}) };
+  // Includes what the browser measured, once the render is attached.
+  const all = effectiveIssues(result);
   return CATEGORY_ORDER.map((id) => {
-    const issues = result.issues.filter((i) => categoryOf(i) === id);
+    const issues = all.filter((i) => categoryOf(i) === id);
     const scored = issues.filter((i) => i.status !== 'warning');
     let score = calculateScore(issues);
     let basis = scored.length ? `${scored.length} issue${scored.length > 1 ? 's' : ''} found by the audit` : 'No scored issues found by the audit';
