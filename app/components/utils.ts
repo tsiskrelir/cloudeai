@@ -55,3 +55,32 @@ export function apiError(data: Record<string, unknown> | null): string {
   );
   return parts.length ? parts.join(' — ') : 'The server sent no details (it may have crashed: check the server logs).';
 }
+
+// Use the audited URL and audit date, rather than the date the file was downloaded.
+// Query strings and fragments are intentionally excluded: they may contain credentials.
+export function reportFilename(
+  result: { url: string; timestamp: string },
+  format: 'json' | 'csv' | 'html' | 'pdf'
+): string {
+  let site = 'pasted-html';
+  try {
+    const url = new URL(result.url);
+    if (url.protocol === 'http:' || url.protocol === 'https:') {
+      let pathname = url.pathname;
+      try { pathname = decodeURIComponent(pathname); } catch { /* keep encoded path */ }
+      site = (url.host + pathname)
+        .normalize('NFC')
+        .replace(/[^\p{L}\p{N}._-]+/gu, '-')
+        .replace(/[-.]+$/g, '');
+      // Keep filenames comfortably within filesystem byte limits, even for Unicode paths.
+      site = Array.from(site).slice(0, 100).join('');
+      while (new TextEncoder().encode(site).length > 160) {
+        site = Array.from(site).slice(0, -1).join('');
+      }
+      site = site.replace(/[-.]+$/g, '') || 'pasted-html';
+    }
+  } catch { /* no usable URL for pasted HTML */ }
+  const auditDate = new Date(result.timestamp);
+  const date = (Number.isNaN(auditDate.getTime()) ? new Date() : auditDate).toISOString().slice(0, 10);
+  return `${site} - SEO report-${date}.${format}`;
+}

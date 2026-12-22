@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
-import { toCsv, parseUrlList, hostOf, readJson, apiError } from './components/utils';
+import { toCsv, parseUrlList, hostOf, readJson, apiError, reportFilename } from './components/utils';
 import { loadHistory, saveHistory, clearHistory, mergeHistory } from './components/historyStore';
 
 // Types & constants
@@ -196,14 +196,14 @@ export default function SEOChecker() {
     if (format === 'json') {
       const blob = new Blob([JSON.stringify(results, null, 2)], { type: 'application/json' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-      a.download = `seo-audit-${new Date().toISOString().split('T')[0]}.json`; a.click();
+      a.download = reportFilename(results, 'json'); a.click();
     } else if (format === 'csv') {
       const rows = [['Category', 'Issue', 'Severity', 'Location', 'Fix']];
       results.issues.forEach(i => rows.push([i.category, i.issue, i.severity, i.location, i.fix]));
       const csv = toCsv(rows);
       const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-      a.download = `seo-audit-${new Date().toISOString().split('T')[0]}.csv`; a.click();
+      a.download = reportFilename(results, 'csv'); a.click();
     } else {
       const reportEl = document.getElementById('seo-audit-report');
       if (!reportEl) return;
@@ -233,7 +233,7 @@ export default function SEOChecker() {
 </html>`;
       const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
-      a.download = `seo-audit-${new Date().toISOString().split('T')[0]}.html`; a.click();
+      a.download = reportFilename(results, 'html'); a.click();
     }
   };
 
@@ -299,7 +299,7 @@ export default function SEOChecker() {
       const blob = await pdf(PdfReport({ result }) as Parameters<typeof pdf>[0]).toBlob();
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `seo-audit-${new Date().toISOString().split('T')[0]}.pdf`;
+      a.download = reportFilename(result, 'pdf');
       a.click();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'PDF generation failed');
@@ -568,3 +568,4 @@ export default function SEOChecker() {
     </div>
   );
 }
+
