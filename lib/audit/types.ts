@@ -1,5 +1,6 @@
 // lib/audit/types.ts
 import type { AiStyleData } from '../checks/aiStyle';
+import type { PageSpeedRun } from '../fetch/pagespeed';
 
 /* ============================================================================
  * CORE ENUMS & PRIMITIVES
@@ -846,6 +847,8 @@ export interface AuditResult {
   url: string;
   /** Server HMAC over the result; required to create a share link. */
   signature?: string;
+  /** PageSpeed Insights runs, added after the audit; each signed on its own (not covered by `signature`). */
+  pageSpeed?: { mobile?: PageSpeedRun; desktop?: PageSpeedRun };
   score: number;
   timestamp: string;
   fetchMethod: FetchMethod;

@@ -13,6 +13,7 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 - ✅ Canonical: `<head>` and HTTP `Link` header, conflicting or duplicate tags, canonicals pushed into `<body>` by invalid head markup, tracking parameters, fragments, relative URLs, http on an https page, www variants, cross-domain, pagination to page 1, noindex conflicts, og:url mismatch. URL audits also fetch the canonical target: redirects, 404, noindex, robots.txt block, non-HTML, and canonical chains
 - ✅ Hreflang: on-page checks (x-default, self-reference, codes, conflicts; `<head>` and HTTP `Link` header), and for URL audits a return-link check that fetches up to 12 alternates and verifies each one loads without a redirect, is indexable and its own canonical, links back to this page, and uses the same language codes
 - ✅ AI-style signals (informational, not scored) in English, German, Spanish, Portuguese, Russian, Ukrainian and Georgian: sentence and paragraph rhythm, stock phrases, model-typical constructions and connector openings, each shown with what it measured. An estimate of style, not proof of authorship (`lib/checks/aiStyle.ts`)
+- ✅ Core Web Vitals via PageSpeed Insights: real-user LCP, INP and CLS (Chrome UX Report, page or whole site), Lighthouse lab metrics and category scores, the LCP element and the top improvements, for mobile and desktop. Runs after a URL audit and is stored with it (signed separately, so shared reports keep it)
 - ✅ Open Graph & Twitter Cards
 - ✅ Accessibility checks (ARIA, landmarks, contrast)
 - ✅ CMS & framework detection
@@ -36,7 +37,7 @@ Set these environment variables in production (in the Vercel project settings, o
 | `SHARE_SECRET` | derived from the Redis token, else random per process | Long random string used to sign audit results. Share links only accept results signed by this server, so every server instance needs the same key. Generate one with `openssl rand -hex 32`. |
 | `KV_REST_API_URL`, `KV_REST_API_TOKEN` | – | Upstash Redis REST endpoint (set automatically when you connect *Upstash for Redis* to the Vercel project; `UPSTASH_REDIS_REST_URL`/`UPSTASH_REDIS_REST_TOKEN` work too). Stores share links and rate-limit counters for all instances. **Required on Vercel**: without it share links break and rate limits only count per instance. |
 | `TRUST_PROXY_HOPS` | `1` | Number of reverse proxies (Apache/nginx) in front of the app. Used to read the real client IP for rate limiting. Set to `0` if the app is exposed directly. |
-| `PAGESPEED_API_KEY` | – | Google PageSpeed Insights API key for `/api/pagespeed`. |
+| `PAGESPEED_API_KEY` | – | **Needed for Core Web Vitals.** Google PageSpeed Insights API key (free in Google Cloud: enable the PageSpeed Insights API, create an API key; 25,000 tests a day). Without it Google answers 429 because the shared anonymous quota is used up. |
 | `SHARE_STORE_DIR` | `./.shared-audits` | Where shared audits are stored when no Redis is configured (single-server setups). |
 | `SEO_AUDIT_ALLOW_PRIVATE_HOSTS` | – | **Development only.** `1` allows auditing localhost/private addresses. Never set this on a public server. |
 

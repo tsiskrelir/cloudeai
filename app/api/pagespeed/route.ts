@@ -1,10 +1,15 @@
 // app/api/pagespeed/route.ts
 
 import { NextRequest, NextResponse } from 'next/server';
-import { getPageSpeedInsights } from '@/lib/fetch/crawler';
+import { getPageSpeedInsights } from '@/lib/fetch/pagespeed';
 import { assertSafeUrl } from '@/lib/security/netguard';
 import { rateLimit } from '@/lib/security/rateLimit';
 import { readJsonBody, BodyError } from '@/lib/security/body';
+import { signResult } from '@/lib/security/signature';
+import type { PageSpeedRun } from '@/lib/fetch/pagespeed';
+
+// Lighthouse takes 10-60 s.
+export const maxDuration = 90;
 
 export async function POST(request: NextRequest) {
   try {
@@ -34,7 +39,10 @@ export async function POST(request: NextRequest) {
     const strategy = body.strategy === 'desktop' ? 'desktop' : 'mobile';
     const result = await getPageSpeedInsights(url, strategy);
     // A failed upstream call is not a 200 with a score of 0.
-    return NextResponse.json(result, { status: result.error ? 502 : 200 });
+    if (result.error) return NextResponse.json({ url, strategy, result, error: result.error }, { status: result.errorKind === 'quota' ? 503 : 502 });
+    // Signed like the audit, so a shared report can carry it.
+    const run: PageSpeedRun = { url, strategy, fetchedAt: new Date().toISOString(), result };
+    return NextResponse.json(signResult(run));
   } catch (error) {
     console.error('[PageSpeed]', error);
     return NextResponse.json({ error: 'PageSpeed analysis failed' }, { status: 500 });

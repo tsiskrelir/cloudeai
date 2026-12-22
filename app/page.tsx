@@ -2,6 +2,7 @@
 
 import { APP_VERSION } from '@/lib/audit/version';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
+import { PageSpeedSection } from './components/PageSpeedSection';
 import { toCsv, parseUrlList, hostOf, readJson, apiError, reportFilename } from './components/utils';
 import { loadHistory, saveHistory, clearHistory, mergeHistory } from './components/historyStore';
 
@@ -248,6 +249,22 @@ export default function SEOChecker() {
       // Until the stored history has loaded, writing would overwrite it.
       if (historyLoaded.current) void saveHistory(merged);
       return merged;
+    });
+  };
+
+  /**
+   * Adds data that arrives after the audit (PageSpeed, rendering) to the shown
+   * result, the batch list and the saved history entry.
+   */
+  const attachToResult = (target: AuditResult, patch: Partial<AuditResult>) => {
+    const same = (r: AuditResult) => r.url === target.url && r.timestamp === target.timestamp;
+    const apply = (r: AuditResult) => (same(r) ? { ...r, ...patch } : r);
+    setResults((r) => (r ? apply(r) : r));
+    setMultiResults((list) => list.map(apply));
+    setAuditHistory((prev) => {
+      const next = prev.map(apply);
+      if (historyLoaded.current) void saveHistory(next);
+      return next;
     });
   };
 
@@ -552,6 +569,7 @@ export default function SEOChecker() {
             <DomSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <AccessibilitySection results={results} expanded={expanded} setExpanded={setExpanded} />
             <MobileSection results={results} expanded={expanded} setExpanded={setExpanded} />
+            <PageSpeedSection results={results} expanded={expanded} setExpanded={setExpanded} autoRun={multiResults.length <= 1} onAttach={(run) => attachToResult(results, { pageSpeed: { ...results.pageSpeed, [run.strategy]: run } })} />
             <PerformanceSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <LoadedFilesSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <SecuritySection results={results} expanded={expanded} setExpanded={setExpanded} />

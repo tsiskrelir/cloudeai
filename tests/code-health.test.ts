@@ -4,7 +4,7 @@ import path from 'path';
 import { runAudit } from '../lib/audit/runAudit';
 import { toCsv, parseUrlList, hostOf, apiError } from '../app/components/utils';
 import { mergeHistory } from '../app/components/historyStore';
-import { getPageSpeedInsights } from '../lib/fetch/crawler';
+import { getPageSpeedInsights } from '../lib/fetch/pagespeed';
 import type { AuditResult } from '../lib/audit/types';
 
 describe('CSV export', () => {
