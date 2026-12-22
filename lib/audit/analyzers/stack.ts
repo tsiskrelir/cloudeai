@@ -221,7 +221,7 @@ function collectSameAs(doc: Document): string[] {
   return [...out];
 }
 
-const normProfile = (u: string) => u.toLowerCase().replace(/^https?:\/\/(www\.|m\.|mobile\.)?/, '').replace(/[?#].*$/, '').replace(/\/+$/, '').replace(/^x\.com/, 'twitter.com');
+const normProfile = (u: string): string => u.toLowerCase().replace(/^https?:\/\/(www\.|m\.|mobile\.)?/, '').replace(/[?#].*$/, '').replace(/\/+$/, '').replace(/^x\.com/, 'twitter.com');
 
 export function analyzeSocialSignals(doc: Document, html: string, social: { og: { title: string | null; description: string | null; image: string | null }; twitter: { card: string | null; site: string | null } }): SocialSignals {
   const hrefs = Array.from(doc.querySelectorAll('a[href]')).map((a) => (a.getAttribute('href') || '').trim());
@@ -230,7 +230,11 @@ export function analyzeSocialSignals(doc: Document, html: string, social: { og: 
     for (const p of PROFILE_PATTERNS) {
       if (!p.re.test(href)) continue;
       const key = normProfile(href);
-      if (![...profiles.values()].some((x) => normProfile(x.url) === key)) profiles.set(key, { platform: p.name, url: href, ...(p.handle && href.match(p.handle) ? { handle: decodeURIComponent(href.match(p.handle)![1]) } : {}) });
+      const raw = p.handle ? href.match(p.handle)?.[1] : undefined;
+      // A malformed escape (bad%) must not abort the audit: keep the handle as written.
+      let handle = raw;
+      if (raw) { try { handle = decodeURIComponent(raw); } catch { /* keep raw */ } }
+      if (![...profiles.values()].some((x) => normProfile(x.url) === key)) profiles.set(key, { platform: p.name, url: href, ...(handle ? { handle } : {}) });
       break;
     }
   }

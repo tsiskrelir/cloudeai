@@ -1,6 +1,6 @@
 {
   "name": "seo-audit-tool",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -18,7 +18,8 @@
     "next": "^16.5.3",
     "puppeteer-core": "^26.3.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "tldts": "^7.6.10"
   },
   "devDependencies": {
     "@types/css-tree": "^3.2.0",
