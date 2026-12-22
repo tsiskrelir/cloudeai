@@ -14,6 +14,7 @@ export type PageAnalysis = Pick<
 
 export interface AuditOptions {
   robotsTxt?: string | null;
+  robotsTxtState?: 'found' | 'missing' | 'unverified';
   sitemapFound?: boolean;
   llmsTxtFound?: boolean;
   /** Content of /llms.txt, when fetched. */
@@ -29,7 +30,7 @@ export const headerValue = (headers: AuditOptions['headers'], name: string): str
 };
 
 export function getCanonicalLinks(doc: Document): HTMLLinkElement[] {
-  const links = Array.from(doc.querySelectorAll<HTMLLinkElement>('link[rel]'));
+  const links = Array.from(doc.querySelectorAll<HTMLLinkElement>('head link[rel]'));
   return links.filter((link) => {
     const rel = link.getAttribute('rel');
     if (!rel) return false;
@@ -39,26 +40,21 @@ export function getCanonicalLinks(doc: Document): HTMLLinkElement[] {
   });
 }
 
-/** Normalize a URL for comparison: lower case, no trailing slash, decoded path, www ignored. */
+/**
+ * URL identity, not canonicalisation: keep scheme, port, host, path case,
+ * trailing slash and query. Drop only fragments (not sent in HTTP).
+ * WHATWG URL normalises host case, IDNs, default ports and dot segments.
+ */
 export function normalizeUrlForComparison(url: string | null | undefined): string {
   if (!url) return '';
   try {
     const parsed = new URL(url);
-    // Normalize www/non-www - remove www for comparison
-    const hostname = parsed.hostname.replace(/^www\./, '');
-    // Normalize path - decode percent-encoding and remove trailing slash
-    const pathname = decodeURIComponent(parsed.pathname).replace(/\/$/, '') || '/';
-    // Re-encode but keep it lowercase for comparison
-    return `${parsed.protocol}//${hostname}${pathname}`.toLowerCase();
+    if (!/^https?:$/.test(parsed.protocol)) return '';
+    parsed.hash = '';
+    // Percent-encoding hex digits are case-insensitive; encoded separators are not.
+    return parsed.href.replace(/%[a-f0-9]{2}/gi, (m) => m.toUpperCase());
   } catch {
-    try {
-      // If URL parsing fails, try simple decoding
-      const decoded = decodeURIComponent(url);
-      return encodeURI(decoded).toLowerCase().replace(/\/$/, '').replace(/^(https?:\/\/)www\./, '$1');
-    } catch {
-      // If decoding fails, just lowercase and remove trailing slash
-      return url.toLowerCase().replace(/\/$/, '').replace(/^(https?:\/\/)www\./, '$1');
-    }
+    return '';
   }
 }
 
@@ -74,3 +70,4 @@ export function parseInlineStyle(style: string): Record<string, string> {
   }
   return out;
 }
+

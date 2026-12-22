@@ -3,6 +3,7 @@
 // Liveness check for monitors and the post-deploy smoke test. Reports which
 // backends are in use, never any secret or its value.
 
+import { APP_VERSION } from '@/lib/audit/version';
 import { NextResponse } from 'next/server';
 import { redisCommand, redisConfig } from '@/lib/storage/redis';
 import { shareBackend } from '@/lib/storage/shareStore';
@@ -30,6 +31,7 @@ export async function GET() {
 
   return NextResponse.json(
     {
+      version: APP_VERSION,
       ok: redis !== 'error',
       redis,
       shares,
@@ -42,3 +44,4 @@ export async function GET() {
     { status: redis === 'error' ? 503 : 200, headers: { 'Cache-Control': 'no-store' } }
   );
 }
+

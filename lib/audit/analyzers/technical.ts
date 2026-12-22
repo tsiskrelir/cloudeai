@@ -8,18 +8,20 @@ export function analyzeTechnical(doc: Document, sourceUrl: string, htmlLower: st
   const title = doc.querySelector('title')?.textContent?.trim() || '';
   const h1Element = doc.querySelector('h1');
   const visibleTitle = h1Element?.textContent?.trim() || title; // H1 is the visible title, fallback to <title>
-  const metaDesc = doc.querySelector('meta[name="description"]')?.getAttribute('content')?.trim() || '';
+  const metaDesc = doc.querySelector('head meta[name="description" i]')?.getAttribute('content')?.trim() || '';
   const canonicals = getCanonicalLinks(doc);
   const canonicalHref = canonicals[0]?.getAttribute('href')?.trim() || null;
+  let canonicalValid = false;
+  try { const u = new URL(canonicalHref || '', doc.baseURI); canonicalValid = !!canonicalHref && /^https?:$/.test(u.protocol) && !u.username && !u.password; } catch {}
   let isCrossDomain = false;
   if (canonicalHref && sourceUrl) {
     try {
-      isCrossDomain = new URL(canonicalHref, sourceUrl).hostname !== new URL(sourceUrl).hostname;
+      isCrossDomain = new URL(canonicalHref, doc.baseURI).hostname !== new URL(sourceUrl).hostname;
     } catch {}
   }
 
-  const robotsMeta = doc.querySelector('meta[name="robots" i]')?.getAttribute('content')?.toLowerCase() || null;
-  const googlebotMeta = doc.querySelector('meta[name="googlebot" i]')?.getAttribute('content')?.toLowerCase() || '';
+  const robotsMeta = Array.from(doc.querySelectorAll('head meta[name="robots" i]')).map(e => e.getAttribute('content') || '').join(', ').toLowerCase() || null;
+  const googlebotMeta = Array.from(doc.querySelectorAll('head meta[name="googlebot" i]')).map(e => e.getAttribute('content') || '').join(', ').toLowerCase();
   const viewport = doc.querySelector('meta[name="viewport" i]')?.getAttribute('content') || null;
   const headerCharset = headerValue(options?.headers, 'content-type')?.match(/charset=["']?([\w-]+)/i)?.[1] || null;
   const charset = doc.querySelector('meta[charset]')?.getAttribute('charset')
@@ -33,7 +35,7 @@ export function analyzeTechnical(doc: Document, sourceUrl: string, htmlLower: st
   const xRobotsNoindex = xRobotsTagNoindex(xRobotsTag);
   const metaNoindex = /\b(noindex|none)\b/.test(robotsMeta || '') || /\b(noindex|none)\b/.test(googlebotMeta);
 
-  const robots = robotsTxt ? parseRobotsTxt(robotsTxt) : null;
+  const robots = robotsTxt != null ? parseRobotsTxt(robotsTxt) : null;
   let pagePath = '/';
   try {
     const u = new URL(sourceUrl);
@@ -45,9 +47,10 @@ export function analyzeTechnical(doc: Document, sourceUrl: string, htmlLower: st
   return {
     title: { value: title, visibleTitle, length: title.length, isOptimal: title.length >= 30 && title.length <= 60 },
     metaDesc: { value: metaDesc, length: metaDesc.length, isOptimal: metaDesc.length >= 120 && metaDesc.length <= 160 },
-    canonical: { href: canonicalHref, count: canonicals.length, isCrossDomain },
+    canonical: { href: canonicalHref, count: canonicals.length, valid: canonicalValid, isCrossDomain },
     robots: { meta: robotsMeta, hasNoindex: metaNoindex || xRobotsNoindex, hasNofollow: /\b(nofollow|none)\b/.test(robotsMeta || ''), xRobotsTag },
     robotsTxt: {
+      state: options?.robotsTxtState ?? (robotsTxt != null ? 'found' : undefined),
       found: robotsTxt != null,
       content: robotsTxt?.substring(0, 5000) ?? null,
       blocksAll: robots ? blocksEverything(robots) : false,
@@ -58,10 +61,11 @@ export function analyzeTechnical(doc: Document, sourceUrl: string, htmlLower: st
     sitemap: { found: options?.sitemapFound ?? false, url: null },
     llmsTxt: { found: options?.llmsTxtFound ?? false, mentioned: htmlLower.includes('llms.txt') || htmlLower.includes('llms-txt') },
     language, charset,
-    viewport: { content: viewport, isMobileOptimized: viewport?.includes('width=device-width') ?? false },
+    viewport: { content: viewport, isMobileOptimized: /\bwidth\s*=\s*device-width\b/i.test(viewport || '') },
     favicon: !!doc.querySelector('link[rel~="icon" i], link[rel="shortcut icon" i], link[rel~="apple-touch-icon" i]'),
     appleTouchIcon: !!doc.querySelector('link[rel="apple-touch-icon"]'),
     manifestJson: !!doc.querySelector('link[rel="manifest"]'),
     themeColor: doc.querySelector('meta[name="theme-color"]')?.getAttribute('content') || null,
   };
 }
+

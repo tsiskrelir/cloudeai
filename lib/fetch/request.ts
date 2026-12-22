@@ -1,4 +1,5 @@
 import http from 'http';
+import { reserveOutboundRequest } from '../security/requestBudget';
 import https from 'https';
 import net from 'net';
 import type { IncomingHttpHeaders } from 'http';
@@ -88,7 +89,7 @@ async function requestHop(options: RequestOptions, redirectCount: number, deadli
     throw new BlockedRequestError('Blocked: private or reserved address');
   }
 
-  const remaining = deadline - Date.now();
+  const remaining = Math.min(deadline - Date.now(), reserveOutboundRequest());
   if (remaining <= 0) throw new Error('Request timeout');
 
   const isHttps = parsed.protocol === 'https:';
@@ -119,7 +120,7 @@ async function requestHop(options: RequestOptions, redirectCount: number, deadli
         const status = res.statusCode || 0;
 
         if (followRedirects && status >= 300 && status < 400 && res.headers.location) {
-          res.resume();
+          res.destroy();
           let nextUrl: string;
           try {
             nextUrl = new URL(res.headers.location, url).href;
@@ -134,7 +135,7 @@ async function requestHop(options: RequestOptions, redirectCount: number, deadli
         }
 
         if (!readBody || method === 'HEAD') {
-          res.resume();
+          res.destroy();
           done(undefined, { status, headers: res.headers, finalUrl: url });
           return;
         }
@@ -182,3 +183,4 @@ async function requestHop(options: RequestOptions, redirectCount: number, deadli
     req.end();
   });
 }
+

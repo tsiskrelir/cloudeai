@@ -1,5 +1,6 @@
 'use client';
 
+import { APP_VERSION } from '@/lib/audit/version';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { toCsv, parseUrlList, hostOf, readJson, apiError, reportFilename } from './components/utils';
 import { loadHistory, saveHistory, clearHistory, mergeHistory } from './components/historyStore';
@@ -198,8 +199,9 @@ export default function SEOChecker() {
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
       a.download = reportFilename(results, 'json'); a.click();
     } else if (format === 'csv') {
-      const rows = [['Category', 'Issue', 'Severity', 'Location', 'Fix']];
-      results.issues.forEach(i => rows.push([i.category, i.issue, i.severity, i.location, i.fix]));
+      const rows = [['Category', 'Issue', 'Severity', 'Location', 'Fix', 'Verification status', 'Audit URL', 'Version']];
+      results.issues.forEach(i => rows.push([i.category, i.issue, i.severity, i.location, i.fix, i.status || 'failed', results.url, results.version || 'legacy']));
+      results.checks?.filter(c => !c.id.startsWith('finding-')).forEach(c => rows.push(['Verification', c.label, '', '', c.evidence, c.status, results.url, results.version || 'legacy']));
       const csv = toCsv(rows);
       const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
@@ -215,6 +217,8 @@ export default function SEOChecker() {
         }
       }).join('\n');
       const exportNode = reportEl.cloneNode(true) as HTMLElement;
+      exportNode.querySelectorAll('[data-report-section-body]').forEach(node => node.removeAttribute('hidden'));
+      exportNode.querySelectorAll('details').forEach(node => node.setAttribute('open', ''));
       exportNode.querySelectorAll('[data-export-exclude="true"]').forEach((node) => node.remove());
       const html = `<!doctype html>
 <html lang="en">
@@ -464,7 +468,7 @@ export default function SEOChecker() {
               </a>
             </div>
             <div className="text-center">
-              <h1 className="text-3xl font-bold" style={{ color: COLORS.primary }}>SEO Audit Tool</h1>
+              <h1 className="text-3xl font-bold" style={{ color: COLORS.primary }}>SEO Audit Tool <span className="text-sm font-medium text-gray-500 align-middle">v{APP_VERSION}</span></h1>
               <p style={{ color: COLORS.primaryLight }} className="mt-1">Complete On-Page & Technical SEO Analysis</p>
             </div>
             <div className="w-12 h-12" aria-hidden="true" />

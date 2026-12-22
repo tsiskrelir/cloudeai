@@ -79,7 +79,7 @@ export const PdfReport = ({ result }: { result: AuditResult }) => {
   );
 
   const issueGroups = (['critical', 'high', 'medium', 'low'] as const).map(sev => ({
-    sev, items: sortedIssues.filter(i => i.severity === sev),
+    sev, items: sortedIssues.filter(i => i.severity === sev && i.status !== 'warning'),
   })).filter(g => g.items.length > 0);
 
   const metrics: [string, string][] = [
@@ -95,7 +95,7 @@ export const PdfReport = ({ result }: { result: AuditResult }) => {
     ['Internal Links', String(result.links?.internal ?? 0)],
     ['External Links', String(result.links?.external ?? 0)],
     ['Schema Types', result.schema?.types?.join(', ') || '—'],
-    ['HTTPS', result.security?.isHttps ? 'Yes' : 'No'],
+    ['Source URL uses HTTPS', result.security?.isHttps ? 'Yes' : 'No'],
     ['Fetch Method', result.fetchMethod || '—'],
   ];
 
@@ -106,7 +106,7 @@ export const PdfReport = ({ result }: { result: AuditResult }) => {
         <View style={s.header}>
           <Text style={s.headerTitle}>SEO Audit Report</Text>
           <Text style={s.headerUrl}>{result.url}</Text>
-          <Text style={s.headerDate}>Generated: {date}</Text>
+          <Text style={s.headerDate}>Generated: {date} | Audit v{result.version || 'legacy'}</Text>
         </View>
 
         {/* Score + severity breakdown */}
@@ -136,6 +136,7 @@ export const PdfReport = ({ result }: { result: AuditResult }) => {
           ))}
         </View>
 
+        {result.checks && <Text style={{ fontSize: 9, marginBottom: 8 }}>Coverage: {result.summary.warnings} warnings; {result.summary.notTestedChecks} not tested; {result.summary.notApplicableChecks} not applicable. Score is based on detected failures, not ranking potential.</Text>}
         {/* Key metrics */}
         <Text style={s.sectionTitle}>Key Metrics</Text>
         <View style={{ marginBottom: 20 }}>
@@ -150,6 +151,11 @@ export const PdfReport = ({ result }: { result: AuditResult }) => {
         <Footer />
       </Page>
 
+      {result.checks && <Page size="A4" style={s.page}>
+        <Text style={s.sectionTitle}>Verification status and advisory findings</Text>
+        {result.checks.filter(c => !c.id.startsWith('html-pass-') && !c.id.startsWith('finding-') || c.status === 'warning').map(c => <View key={c.id} wrap={false} style={{ marginBottom: 6 }}><Text style={{ fontSize: 10, fontFamily: 'Helvetica-Bold' }}>{c.status.toUpperCase()}: {c.label}</Text><Text style={{ fontSize: 9 }}>{c.evidence}</Text></View>)}
+        <Footer />
+      </Page>}
       {/* Page 2: Issues */}
       {issueGroups.length > 0 && (
         <Page size="A4" style={s.page}>
@@ -187,3 +193,4 @@ export const PdfReport = ({ result }: { result: AuditResult }) => {
     </Document>
   );
 };
+

@@ -8,6 +8,7 @@
 import zlib from 'zlib';
 import { requestUrl } from './request';
 import { assertSafeUrl } from '../security/netguard';
+import { normalizeUrlForComparison } from '../audit/shared';
 
 export interface SitemapInfo {
   found: boolean;
@@ -57,15 +58,16 @@ async function fetchSitemapFile(url: string): Promise<string | null> {
   try {
     assertSafeUrl(url);
     const res = await requestUrl({ url, timeout: 15000, readBody: true, keepRawBody: true, maxBodySize: 50 * 1024 * 1024 });
-    if (res.status < 200 || res.status >= 300 || !res.rawBody) return null;
+    if (res.status === 404 || res.status === 410) return null;
+    if (res.status < 200 || res.status >= 300 || !res.rawBody) throw new Error(`HTTP ${res.status}`);
     const raw = res.rawBody;
     // Gzip magic bytes (sitemap.xml.gz)
     if (raw.length > 2 && raw[0] === 0x1f && raw[1] === 0x8b) {
       return zlib.gunzipSync(raw, { maxOutputLength: 100 * 1024 * 1024 }).toString('utf-8');
     }
     return res.body ?? null;
-  } catch {
-    return null;
+  } catch (e) {
+    throw new Error(e instanceof Error ? e.message : 'Sitemap request failed');
   }
 }
 
@@ -83,6 +85,17 @@ export async function loadSitemaps(
   const files: string[] = [];
   const urls = new Set<string>();
   let truncated = false;
+  let attempts = 0;
+  const fetchFile = async (url: string) => {
+    if (attempts >= maxFiles) { truncated = true; return null; }
+    attempts++;
+    try { return await fetchSitemapFile(url); }
+    catch (e) { errors.push(`${url}: ${e instanceof Error ? e.message : 'unverified'}`); return null; }
+  };
+  const parse = (xml: string) => {
+    try { return parseSitemapXml(xml); }
+    catch { errors.push('Malformed sitemap XML entity'); return { kind: null, locs: [] }; }
+  };
 
   // Discovery: robots.txt first; common locations only if robots.txt lists none.
   let roots: string[] = robotsSitemaps.filter((u) => {
@@ -93,37 +106,38 @@ export async function loadSitemaps(
       return false;
     }
   }).slice(0, 10);
+  if (roots.length < robotsSitemaps.length) truncated = true;
   let firstDocs: { url: string; xml: string }[] = [];
   if (roots.length > 0) {
-    const docs = await Promise.all(roots.map(async (u) => ({ url: u, xml: await fetchSitemapFile(u) })));
+    const docs = await Promise.all(roots.map(async (u) => ({ url: u, xml: await fetchFile(u) })));
     for (const d of docs) {
-      if (d.xml && parseSitemapXml(d.xml).kind) firstDocs.push({ url: d.url, xml: d.xml });
+      if (d.xml && parse(d.xml).kind) firstDocs.push({ url: d.url, xml: d.xml });
       else errors.push(`Sitemap listed in robots.txt could not be loaded: ${d.url}`);
     }
   }
   if (firstDocs.length === 0 && fallback) {
     roots = COMMON_LOCATIONS.map((p) => new URL(p, origin).href);
-    const docs = await Promise.all(roots.map(async (u) => ({ url: u, xml: await fetchSitemapFile(u) })));
+    const docs = await Promise.all(roots.map(async (u) => ({ url: u, xml: await fetchFile(u) })));
     // Take the first common location that works (they usually duplicate each other).
-    const hit = docs.find((d) => d.xml && parseSitemapXml(d.xml).kind);
+    const hit = docs.find((d) => d.xml && parse(d.xml).kind);
     firstDocs = hit && hit.xml ? [{ url: hit.url, xml: hit.xml }] : [];
   }
 
   if (firstDocs.length === 0) {
-    return { found: false, url: null, files, urls: [], truncated, errors };
+    return { found: false, url: null, files, urls: [], truncated: truncated || errors.length > 0, errors };
   }
 
   // Breadth-first over index files, a few requests at a time.
   const seen = new Set<string>();
   let queue: { url: string; xml?: string }[] = firstDocs;
   while (queue.length > 0) {
-    if (files.length >= maxFiles) {
+    if (files.length >= maxFiles || (attempts >= maxFiles && queue.every(item => !item.xml))) {
       truncated = true;
       break;
     }
     const batch = queue.splice(0, Math.min(4, maxFiles - files.length));
     const loaded = await Promise.all(
-      batch.map(async (item) => ({ url: item.url, xml: item.xml ?? (await fetchSitemapFile(item.url)) }))
+      batch.map(async (item) => ({ url: item.url, xml: item.xml ?? (await fetchFile(item.url)) }))
     );
     for (const { url, xml } of loaded) {
       if (seen.has(url)) continue;
@@ -132,52 +146,39 @@ export async function loadSitemaps(
         errors.push(`Could not load sitemap: ${url}`);
         continue;
       }
-      const parsed = parseSitemapXml(xml);
+      const parsed = parse(xml);
       if (!parsed.kind) {
         errors.push(`Not a valid sitemap: ${url}`);
         continue;
       }
       files.push(url);
       if (parsed.kind === 'index') {
-        for (const child of parsed.locs) if (!seen.has(child)) queue.push({ url: child });
+        for (const child of parsed.locs) {
+          if (seen.has(child) || queue.some(q => q.url === child)) continue;
+          if (queue.length >= maxFiles) { truncated = true; break; }
+          if (normalizeForMatch(child)) queue.push({ url: child }); else errors.push(`Invalid child sitemap URL: ${child}`);
+        }
       } else {
         for (const loc of parsed.locs) {
           if (urls.size >= maxUrls) {
             truncated = true;
             break;
           }
-          urls.add(loc);
+          if (normalizeForMatch(loc)) urls.add(loc); else { truncated = true; }
         }
       }
     }
     queue = queue.filter((q) => !seen.has(q.url));
   }
 
-  return { found: files.length > 0, url: firstDocs[0].url, files, urls: [...urls], truncated, errors };
+  return { found: files.length > 0, url: firstDocs[0].url, files, urls: [...urls], truncated: truncated || errors.length > 0, errors };
 }
 
-/**
- * Normalise a URL for "is this page in the sitemap" comparisons:
- * ignores scheme, www., trailing slash, fragment and percent-encoding case.
- */
-export function normalizeForMatch(url: string): string {
-  try {
-    const u = new URL(url);
-    let path = u.pathname;
-    try {
-      path = decodeURI(path);
-    } catch {
-      /* keep */
-    }
-    path = path.replace(/\/+$/, '') || '/';
-    return `${u.hostname.replace(/^www\./, '').toLowerCase()}${path}${u.search}`;
-  } catch {
-    return url.trim().toLowerCase();
-  }
-}
+/** Exact HTTP URL identity; redirects must be verified, not assumed. */
+export const normalizeForMatch = normalizeUrlForComparison;
 
 export function sitemapContains(info: SitemapInfo, ...candidates: (string | null | undefined)[]): boolean {
-  const wanted = new Set(candidates.filter((c): c is string => !!c).map(normalizeForMatch));
+  const wanted = new Set(candidates.filter((c): c is string => !!c).map(normalizeForMatch).filter(Boolean));
   return info.urls.some((u) => wanted.has(normalizeForMatch(u)));
 }
 
@@ -204,17 +205,17 @@ export async function validateSitemapSample(
       sample.slice(i, i + 5).map(async (url) => {
         try {
           let res = await requestUrl({ url, method: 'HEAD', timeout: 8000, followRedirects: false, readBody: false });
-          if (res.status === 405 || res.status === 501) {
+          if (res.status >= 400) {
             res = await requestUrl({ url, method: 'GET', timeout: 10000, followRedirects: false, readBody: false });
           }
-          if (res.status >= 300 && res.status < 400) {
+          if ([301, 302, 303, 307, 308].includes(res.status) && res.headers.location) {
             const location = res.headers.location || '';
             // A redirect that only adds/removes a trailing slash is still a redirect worth fixing.
             redirects.push({ url, status: res.status, location });
           } else if (res.status === 404 || res.status === 410) {
             notFound.push({ url, status: res.status });
-          } else if (res.status >= 500 && res.status !== 503) {
-            errors.push({ url, error: `Server error: ${res.status}` });
+          } else if (res.status < 200 || res.status >= 300) {
+            errors.push({ url, error: `Unverified HTTP status: ${res.status}` });
           }
         } catch (e) {
           errors.push({ url, error: e instanceof Error ? e.message : 'Connection error' });
@@ -225,3 +226,4 @@ export async function validateSitemapSample(
 
   return { checked: sample.length, redirects, notFound, errors };
 }
+

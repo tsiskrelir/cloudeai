@@ -28,14 +28,10 @@ const resolve = (href: string, base: string): string | null => {
   }
 };
 
-const queryOf = (u: string | null) => { try { return u ? new URL(u).search : ''; } catch { return ''; } };
-/** Grouping key: host and path as normalizeUrlForComparison sees them, plus the query (sites like ?lang=de). */
-const urlKey = (u: string) => normalizeUrlForComparison(u) + queryOf(u);
-/** Same page: same host and path, and the same query when both have one (so ?utm=... on one side does not matter). */
+const urlKey = normalizeUrlForComparison;
 const sameUrl = (a: string | null, b: string | null) => {
-  if (!a || !b || normalizeUrlForComparison(a) !== normalizeUrlForComparison(b)) return false;
-  const qa = queryOf(a), qb = queryOf(b);
-  return !qa || !qb || qa === qb;
+  const key = normalizeUrlForComparison(a);
+  return !!key && key === normalizeUrlForComparison(b);
 };
 
 const header = (h: RequestResult['headers'], name: string) => {
@@ -74,17 +70,16 @@ export async function checkHreflangCluster(hreflangs: HreflangTag[], pageUrls: (
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'Connection error';
       out.error = msg;
-      if (/ENOTFOUND|ECONNREFUSED/.test(msg)) out.state = 'broken';
       return out;
     }
     const s = res.status;
     out.status = s;
-    if (s >= 300 && s < 400) {
+    if ([301, 302, 303, 307, 308].includes(s) && res.headers.location) {
       out.state = 'redirect';
       out.location = resolve(String(res.headers.location || ''), href) ?? String(res.headers.location || '');
       return out;
     }
-    if (s === 404 || s === 410 || (s >= 500 && s !== 503)) { out.state = 'broken'; return out; }
+    if (s === 404 || s === 410) { out.state = 'broken'; return out; }
     if (s < 200 || s >= 300) { out.error = `HTTP ${s}`; return out; } // 401/403/429/503: bot walls, rate limits
 
     out.state = 'ok';
@@ -162,3 +157,4 @@ export function clusterFindings(cluster: HreflangClusterData, ownCodes: string[]
     unverified: cluster.alternates.filter((a) => a.state === 'unverified'),
   };
 }
+

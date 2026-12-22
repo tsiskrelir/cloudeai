@@ -20,6 +20,7 @@ import { collectIssues } from './issues';
 import { analyzeUrlStructure } from './analyzers/url';
 import { analyzeGeo } from './analyzers/geo';
 import { collectPassed } from './passed';
+import { finalizeAudit } from './verification';
 import { calculateScore } from './score';
 
 export type { AuditOptions };
@@ -78,7 +79,7 @@ function analyzeDocument(doc: Document, html: string, sourceUrl: string, options
   // The language guess is internal helper data, not part of the result.
   const { languageGuess: _languageGuess, ...contentData } = content;
 
-  return {
+  return finalizeAudit({
     url: sourceUrl,
     score,
     timestamp: new Date().toISOString(),
@@ -93,5 +94,6 @@ function analyzeDocument(doc: Document, html: string, sourceUrl: string, options
     },
     technical, international, content: contentData, links, images, schema, social, accessibility, dom: domData, performance, security, platform, trustSignals, mobile, externalResources, urlStructure, geo,
     issues, passed,
-  };
+  });
 }
+

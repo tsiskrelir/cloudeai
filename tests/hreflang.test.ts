@@ -118,7 +118,7 @@ describe('hreflang return links', () => {
     expect([...f.broken, ...f.noReturn]).toEqual([]);
   });
 
-  it('keeps ?lang= versions apart and ignores tracking parameters on this page', async () => {
+  it('keeps ?lang= versions apart and does not assume tracking variants are canonical', async () => {
     const base = 'https://example.org/';
     const ours: [string, string][] = [['en', `${base}?lang=en`], ['de', `${base}?lang=de`]];
     const fetcher = site({ [`${base}?lang=de`]: { body: html(set(ours), 'de') } });
@@ -126,7 +126,7 @@ describe('hreflang return links', () => {
     expect(cluster.alternates.map((a) => [a.href, a.returnLink])).toEqual([[`${base}?lang=de`, true]]);
 
     const plain = await checkHreflangCluster([{ hreflang: 'en', href: EN }, { hreflang: 'de', href: DE }], [`${EN}?utm_source=x`], { fetcher: site({ [DE]: { body: html(set([['en', EN], ['de', DE]])) } }) });
-    expect(plain.alternates.map((a) => [a.href, a.returnLink])).toEqual([[DE, true]]);
+    expect(plain.alternates.find((a) => a.href === DE)?.returnLink).toBe(false);
   });
 
   it('caps the number of fetched alternates', async () => {
@@ -136,3 +136,4 @@ describe('hreflang return links', () => {
     expect([cluster.total, cluster.checked, calls]).toEqual([20, 5, 5]);
   });
 });
+

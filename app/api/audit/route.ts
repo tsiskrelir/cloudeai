@@ -1,7 +1,10 @@
 // app/api/audit/route.ts
 
+import { withRequestBudget } from '@/lib/security/requestBudget';
 import { NextRequest, NextResponse } from 'next/server';
-import { runAudit, calculateScore } from '@/lib/audit/runAudit';
+import { finalizeAudit, verificationCheck as check } from '@/lib/audit/verification';
+import { APP_VERSION } from '@/lib/audit/version';
+import { runAudit } from '@/lib/audit/runAudit';
 import type { AuditIssue, AuditResult } from '@/lib/audit/types';
 import {
   fetchHtml,
@@ -33,12 +36,16 @@ const MAX_BODY_SIZE = MAX_HTML_SIZE + 64 * 1024;
 type Severity = AuditIssue['severity'];
 
 const issue = (id: string, severity: Severity, category: string, text: string, location: string, fix: string, details: string): AuditIssue => ({
-  id, severity, category, issue: text, location, fix, details,
+  id, severity, category, issue: text, location, fix, details, ...(['security-headers-missing', 'old-image-formats', 'no-sitemap', 'page-not-in-sitemap', 'www-non-www-both-accessible', 'redirect-links'].includes(id) ? { status: 'warning' as const } : {}),
 });
 
 const settled = <T,>(r: PromiseSettledResult<T>): T | null => (r.status === 'fulfilled' ? r.value : null);
 
 export async function POST(request: NextRequest) {
+  return withRequestBudget(140, 90000, () => handlePost(request));
+}
+
+async function handlePost(request: NextRequest) {
   try {
     const limited = await rateLimit(request, 'audit', 20);
     if (limited) return limited;
@@ -60,10 +67,16 @@ export async function POST(request: NextRequest) {
     let result: AuditResult;
 
     if (providedHtml) {
-      const canonical = providedHtml.match(/<link[^>]*rel=["']canonical["'][^>]*href=["']([^"']+)["']/i);
-      const ogUrl = providedHtml.match(/<meta[^>]*property=["']og:url["'][^>]*content=["']([^"']+)["']/i);
-      const finalUrl = canonical?.[1] || ogUrl?.[1] || url || 'pasted-html';
-      result = await runAudit(providedHtml, finalUrl);
+      // A declared canonical/og:url is a signal, never proof of the page's identity.
+      let sourceUrl = 'pasted-html';
+      if (url) {
+        try {
+          const parsed = new URL(url);
+          if (!/^https?:$/.test(parsed.protocol) || parsed.username || parsed.password) throw new Error('Invalid source URL');
+          sourceUrl = parsed.href;
+        } catch { return NextResponse.json({ error: 'The optional source URL must be an HTTP(S) URL without credentials.' }, { status: 400 }); }
+      }
+      result = await runAudit(providedHtml, sourceUrl);
       result.fetchMethod = 'html';
     } else {
       try {
@@ -78,7 +91,7 @@ export async function POST(request: NextRequest) {
       } catch (e) {
         return NextResponse.json({ error: `URL could not be loaded: ${e instanceof Error ? e.message : 'Error'}` }, { status: 502 });
       }
-      if (page.status >= 400) {
+      if (page.status < 200 || page.status >= 300) {
         const blocked = page.status === 403 || page.status === 429 || page.status === 503;
         return NextResponse.json({
           error: blocked
@@ -87,6 +100,10 @@ export async function POST(request: NextRequest) {
           blocked,
         }, { status: 502 });
       }
+      const mime = String(page.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      if (!page.html.trim() || (mime && !['text/html', 'application/xhtml+xml'].includes(mime))) {
+        return NextResponse.json({ error: 'The URL did not return an HTML document.' }, { status: 422 });
+      }
       if (page.html.length < 1000 && page.html.toLowerCase().includes('cloudflare')) {
         return NextResponse.json({ error: 'Site is protected by Cloudflare. Use "Paste HTML" mode instead.', blocked: true }, { status: 403 });
       }
@@ -94,7 +111,7 @@ export async function POST(request: NextRequest) {
       result = await auditFetchedPage(page.html, page.finalUrl, page.headers);
     }
 
-    finalizeScore(result);
+    if (result.fetchMethod === 'html') finalizeAudit(result);
     return NextResponse.json(signResult(result));
   } catch (error) {
     console.error('[Audit]', error);
@@ -108,7 +125,7 @@ export async function POST(request: NextRequest) {
 }
 
 export async function GET() {
-  return NextResponse.json({ status: 'ok', version: '1.0.0' });
+  return NextResponse.json({ status: 'ok', version: APP_VERSION });
 }
 
 // --------------------------------------------------------------------------
@@ -119,11 +136,12 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
   const isHttps = pageUrl.protocol === 'https:';
 
   // robots.txt first: it lists the sitemaps and decides whether this page is crawlable.
-  const [robotsTxt, llms] = await Promise.all([fetchRobotsTxt(base), checkLlmsTxt(base).catch(() => ({ found: false as const, content: undefined }))]);
+  const [robotsResponse, llms] = await Promise.all([fetchRobotsTxt(base), checkLlmsTxt(base)]);
+  const robotsTxt = robotsResponse.content;
   const robots = robotsTxt != null ? parseRobotsTxt(robotsTxt) : null;
 
   const [result, sitemapResult] = await Promise.all([
-    runAudit(html, finalUrl, { robotsTxt, headers, llmsTxtFound: llms.found, llmsTxt: llms.content ?? null }),
+    runAudit(html, finalUrl, { robotsTxt, robotsTxtState: robotsResponse.state, headers, llmsTxtFound: llms.found, llmsTxt: llms.content ?? null }),
     loadSitemaps(base, robots?.sitemaps ?? []).catch(() => null),
   ]);
   result.fetchMethod = 'url';
@@ -136,7 +154,7 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
   const linkTargets = dedupeLinks([...(result.links.paginationUrls || []), ...(result.links.internalUrls || [])]).slice(0, 20);
   const externalTargets = dedupeLinks(result.links.externalUrls || []).slice(0, 15);
   const canonicalAbs = absolute(tech.canonical.href, finalUrl);
-  const pageUrls = [finalUrl, canonicalAbs];
+  const pageUrls = [finalUrl];
   const [internalR, externalR, sslR, wwwR, httpsR, imagesR, faviconR, sitemapSampleR, hreflangR] = await Promise.allSettled([
     checkLinks(linkTargets, 5),
     checkLinks(externalTargets, 3),
@@ -196,7 +214,7 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
   // ---- TLS certificate
   const ssl = settled(sslR);
   if (ssl) {
-    result.security.ssl = { valid: ssl.valid, issuer: ssl.issuer, validFrom: ssl.validFrom, validTo: ssl.validTo, daysUntilExpiry: ssl.daysUntilExpiry, error: ssl.error };
+    result.security.ssl = { valid: ssl.valid, inconclusive: ssl.inconclusive, issuer: ssl.issuer, validFrom: ssl.validFrom, validTo: ssl.validTo, daysUntilExpiry: ssl.daysUntilExpiry, error: ssl.error };
     if (!ssl.valid && !ssl.inconclusive) {
       issues.push(issue('ssl-invalid', 'critical', 'Security', `SSL certificate problem: ${ssl.error || 'invalid or expired'}`, 'HTTPS',
         'Renew or fix the SSL certificate', 'Critical priority. Browsers show a full-page warning for invalid certificates.'));
@@ -266,7 +284,8 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
   // ---- sitemap
   const sitemap = sitemapResult;
   const canonicalIsOther = !!canonicalAbs && normalizeForMatch(canonicalAbs) !== normalizeForMatch(finalUrl);
-  const pageInSitemap = sitemap?.found ? sitemapContains(sitemap, finalUrl, canonicalAbs) : undefined;
+  const matchesSitemap = sitemap?.found && sitemapContains(sitemap, finalUrl);
+  const pageInSitemap = matchesSitemap ? true : sitemap?.found && !sitemap.truncated && !sitemap.errors.length ? false : undefined;
   tech.sitemap = {
     found: !!sitemap?.found,
     url: sitemap?.url ?? null,
@@ -276,16 +295,16 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
     truncated: sitemap?.truncated,
   };
 
-  if (sitemap && !sitemap.found) {
+  if (sitemap && !sitemap.found && !sitemap.errors.length && !sitemap.truncated) {
     issues.push(issue('no-sitemap', 'low', 'Sitemap', 'No XML sitemap found', '/sitemap.xml',
       'Publish a sitemap and list it in robots.txt with "Sitemap: https://…"',
       'Low priority. Checked the Sitemap lines in robots.txt and the usual locations. Small, well-linked sites do fine without one; larger sites get new pages discovered faster with it.'));
   }
   // Only meaningful for an indexable page that is its own canonical, and when the whole sitemap was read.
-  if (sitemap?.found && !pageInSitemap && !sitemap.truncated && !tech.robots.hasNoindex && !canonicalIsOther) {
+  if (sitemap?.found && pageInSitemap === false && !sitemap.truncated && !tech.robots.hasNoindex && !canonicalIsOther) {
     issues.push(issue('page-not-in-sitemap', 'low', 'Sitemap', 'This page is not listed in the sitemap', sitemap.url || 'sitemap.xml',
       'Add the page URL to the sitemap',
-      `Low priority. Read ${sitemap.files.length} sitemap file(s) with ${sitemap.urls.length} URLs; this URL (or its canonical) is not among them.`));
+      `Low priority. Read ${sitemap.files.length} sitemap file(s) with ${sitemap.urls.length} URLs; this exact URL is not among them.`));
   }
 
   const sample = settled(sitemapSampleR);
@@ -304,30 +323,38 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
   }
 
   if (sitemap?.found && sitemap.urls.length > 0) {
-    tech.siteTree = buildSiteTree(sitemap.urls, finalUrl, (u) => sitemapContains({ ...sitemap, urls: [u] }, finalUrl, canonicalAbs), 1000);
+    tech.siteTree = buildSiteTree(sitemap.urls, finalUrl, (u) => sitemapContains({ ...sitemap, urls: [u] }, finalUrl), 1000);
   }
 
-  return result;
+  const linkCheck = (id: string, label: string, responses: LinkCheck[], total: number) => {
+    const confirmed = responses.filter(x => x.state !== 'unverified').length;
+    const broken = responses.filter(x => x.state === 'broken').length;
+    const redirects = responses.filter(x => x.state === 'redirect').length;
+    return check(id, label, broken ? 'failed' : redirects ? 'warning' : !total ? 'not-applicable' : confirmed === total ? 'passed' : 'not-tested',
+      `${confirmed} of ${total} unique targets verified; ${broken} broken, ${redirects} redirecting, ${total - confirmed} not verified.`);
+  };
+  const imgTotal = result.images.imageTargetCount ?? result.images.imageUrls?.length ?? 0;
+  const clusterComplete = cluster && cluster.checked === cluster.total && cluster.alternates.every(a => a.state === 'ok');
+  const network = [
+    linkCheck('internal-http', 'Internal link HTTP responses', internal, result.links.internalTargetCount ?? linkTargets.length),
+    linkCheck('external-http', 'External link HTTP responses', external, result.links.externalTargetCount ?? externalTargets.length),
+    check('robots-network', 'robots.txt availability and directives', robotsResponse.state === 'unverified' ? 'not-tested' : tech.robotsTxt.blocksPage ? 'failed' : 'passed', robotsResponse.state === 'missing' ? '404/410: no robots.txt directives returned.' : robotsResponse.state === 'found' ? 'Live robots.txt parsed.' : 'Could not verify robots.txt.'),
+    check('llms-network', 'llms.txt availability', llms.state === 'unverified' ? 'not-tested' : llms.found ? 'passed' : 'not-applicable', llms.found ? 'Text file returned.' : 'Optional file missing or unverified.'),
+    check('sitemap-network', 'XML sitemap discovery and coverage', !sitemap || sitemap.truncated || sitemap.errors.length ? 'not-tested' : sitemap.found ? 'passed' : 'warning', sitemap ? `${sitemap.files.length} files; ${sitemap.urls.length} URLs. ${sitemap.truncated ? 'Incomplete. ' : ''}${sitemap.errors.slice(0, 3).join('; ')}` : 'Unable to discover sitemap.'),
+    check('sitemap-sample', 'Sitemap target responses', !sample?.checked ? 'not-tested' : sample.notFound.length ? 'failed' : sample.redirects.length ? 'warning' : sample.errors.length || !sitemap || sample.checked < sitemap.urls.length ? 'not-tested' : 'passed', sample ? `${sample.checked} sampled, ${sample.errors.length} unverified; ${sitemap?.urls.length || 0} listed URLs.` : 'No sample available.'),
+    check('tls', 'TLS certificate', !isHttps ? 'not-applicable' : !ssl || ssl.inconclusive ? 'not-tested' : ssl.valid ? 'passed' : 'failed', ssl?.error || (ssl?.valid ? 'Certificate verified.' : 'No conclusive certificate check.')),
+    check('headers', 'HTTP security headers', sec.issues.length ? 'warning' : 'passed', sec.issues.join('; ') || 'Configured security headers present.'),
+    check('image-http', 'Image response size and format', !imgTotal ? 'not-applicable' : images?.largeCount || images?.oldFormatCount ? 'warning' : images?.checked === imgTotal ? 'passed' : 'not-tested', `${images?.checked || 0} of ${imgTotal} URLs with verified image type and size; maximum 10 sampled.`),
+    check('hreflang-http', 'Hreflang reciprocal targets', !result.international.hreflangs.length ? 'not-applicable' : issues.some(i => i.id.startsWith('hreflang-') && i.status !== 'warning') ? 'failed' : clusterComplete && cluster!.alternates.every(a => a.returnLink && !a.noindex && !a.canonicalIsOther) ? 'passed' : 'not-tested', cluster ? `${cluster.checked} of ${cluster.total} alternate targets checked.` : 'No verified alternate responses.'),
+    check('host-redirect', 'WWW and HTTPS redirect behavior', www?.bothAccessible || (https?.httpAccessible && !https.httpRedirectsToHttps) ? 'warning' : 'not-tested', 'A failed or inaccessible alternate host is not proof of a correct redirect.'),
+  ];
+  return finalizeAudit(result, network);
 }
 
 // --------------------------------------------------------------------------
 
-function finalizeScore(result: AuditResult) {
-  result.score = calculateScore(result.issues, result.passed);
-  const count = (s: Severity) => result.issues.filter((i) => i.severity === s).length;
-  result.summary = {
-    ...result.summary,
-    criticalIssues: count('critical'),
-    highIssues: count('high'),
-    mediumIssues: count('medium'),
-    lowIssues: count('low'),
-    totalChecks: result.issues.length + result.passed.length,
-    passedChecks: result.passed.length,
-  };
-}
-
 function removeIssue(result: AuditResult, id: string) {
-  result.issues = result.issues.filter((i) => i.id !== id);
+  for (let i = result.issues.length - 1; i >= 0; i--) if (result.issues[i].id === id) result.issues.splice(i, 1);
 }
 
 function dedupeLinks(links: { href: string; text: string }[]) {
@@ -361,3 +388,4 @@ async function hasFaviconIco(origin: string): Promise<boolean> {
     return false;
   }
 }
+

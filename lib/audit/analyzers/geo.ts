@@ -93,7 +93,7 @@ const nameTokens = (name: string) => name.toLowerCase().normalize('NFKD').replac
 
 export function analyzeGeo(doc: Document, sourceUrl: string, canonicalHref: string | null, pageLang: string | null, platformCms: string[], options?: AuditOptions): GeoData {
   const robotsTxt = options?.robotsTxt ?? null;
-  const robots: ParsedRobots | null = robotsTxt ? parseRobotsTxt(robotsTxt) : null;
+  const robots: ParsedRobots | null = robotsTxt != null ? parseRobotsTxt(robotsTxt) : options?.robotsTxtState === 'missing' ? parseRobotsTxt('') : null;
   let pagePath = '/';
   try { const u = new URL(sourceUrl); pagePath = u.pathname + u.search; } catch { /* pasted HTML */ }
 
@@ -212,3 +212,4 @@ export function analyzeGeo(doc: Document, sourceUrl: string, canonicalHref: stri
     schemaPageMismatches: [...new Set(schemaPageMismatches)],
   };
 }
+

@@ -17,7 +17,7 @@ export const Section = ({ title, icon: Icon, id, children, badge, expanded, setE
       <div className="flex items-center gap-3"><Icon /><span className="font-semibold text-gray-800">{title}</span>{badge}</div>
       {expanded[id] ? <Icons.ChevronUp /> : <Icons.ChevronDown />}
     </button>
-    {expanded[id] && <div className="px-5 pb-5 border-t border-gray-100">{children}</div>}
+    <div data-report-section-body hidden={!expanded[id]} className="px-5 pb-5 border-t border-gray-100">{children}</div>
   </div>
 );
 
@@ -26,3 +26,4 @@ export const CheckBadge = ({ ok, label }: { ok: boolean; label: string }) => (
     {ok ? <Icons.Check /> : <Icons.Alert />} {label}
   </div>
 );
+

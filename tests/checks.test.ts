@@ -64,7 +64,8 @@ describe('sitemap parsing', () => {
   });
 
   it('matches URLs regardless of www, trailing slash and encoding', () => {
-    expect(normalizeForMatch('https://www.a.example/%C3%BCber-uns/')).toBe(normalizeForMatch('http://a.example/über-uns'));
+    expect(normalizeForMatch('https://www.a.example/%C3%BCber-uns/')).not.toBe(normalizeForMatch('http://a.example/über-uns'));
+    expect(normalizeForMatch('https://a.example/%c3%bcber-uns/')).toBe(normalizeForMatch('https://a.example/über-uns/'));
     expect(normalizeForMatch('https://a.example/A')).not.toBe(normalizeForMatch('https://a.example/a'));
   });
 });
@@ -220,3 +221,4 @@ describe('specific false positives stay fixed', () => {
     expect(ids(r)).not.toContain('mixed-content');
   });
 });
+

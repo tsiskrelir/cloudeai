@@ -253,6 +253,7 @@ export interface CrawlOptions {
   robotsTxt?: string | null;
   /** URLs listed in the sitemap, for orphan detection. */
   sitemapUrls?: string[];
+  sitemapComplete?: boolean;
   onProgress?: (current: number, total: number, url: string) => void;
 }
 
@@ -260,9 +261,13 @@ export interface CrawlOptions {
 const CRAWLER_TOKEN = 'SEOAuditTool';
 
 export async function crawlSite(startUrl: string, options: CrawlOptions = {}): Promise<CrawlResult> {
-  const { maxPages = 50, maxDepth = 3, robotsTxt = null, sitemapUrls = [], onProgress } = options;
+  const { maxPages = 50, maxDepth = 3, robotsTxt = null, sitemapUrls = [], sitemapComplete = false, onProgress } = options;
   const startTime = Date.now();
   const visited = new Set<string>();
+  const queued = new Set<string>();
+  let attempted = 0;
+  let depthLimited = false;
+  let incomplete = false;
   const queue: { url: string; depth: number; parent: string }[] = [];
   const pages: CrawlPage[] = [];
   const brokenLinks: CrawlResult['brokenLinks'] = [];
@@ -308,22 +313,23 @@ export async function crawlSite(startUrl: string, options: CrawlOptions = {}): P
 
   queue.push({ url: normalizeUrl(startUrl), depth: 0, parent: '' });
 
-  while (queue.length > 0 && pages.length < maxPages) {
+  while (queue.length > 0 && attempted < maxPages) {
     const { url, depth, parent } = queue.shift()!;
     if (visited.has(url) || depth > maxDepth) continue;
     visited.add(url);
+    attempted++;
 
     if (!allowedByRobots(url)) {
       blockedByRobots.push(url);
       continue;
     }
-    onProgress?.(pages.length + 1, maxPages, url);
+    onProgress?.(attempted, maxPages, url);
 
     try {
       const pageStart = Date.now();
       // One GET without following redirects: HEAD is not answered reliably
       // (some servers send 404 or 405 to HEAD for pages that exist).
-      const res = await requestUrl({ url, method: 'GET', timeout: 15000, followRedirects: false, readBody: true });
+      const res = await requestUrl({ url, method: 'GET', timeout: 15000, followRedirects: false, readBody: true, headers: { 'User-Agent': CRAWLER_TOKEN } });
       const responseTime = Date.now() - pageStart;
 
       if (res.status >= 300 && res.status < 400) {
@@ -331,14 +337,16 @@ export async function crawlSite(startUrl: string, options: CrawlOptions = {}): P
         if (location) {
           const redirectTo = new URL(location, url).href;
           redirects.push({ from: url, to: redirectTo, status: res.status });
-          if (new URL(redirectTo).host === baseHost) {
-            queue.push({ url: normalizeUrl(redirectTo), depth, parent });
-          }
+          if (new URL(redirectTo).host === baseHost && !queued.has(normalizeUrl(redirectTo))) {
+            queued.add(normalizeUrl(redirectTo)); queue.push({ url: normalizeUrl(redirectTo), depth, parent });
+          } else incomplete = true;
         }
         continue;
       }
-      if (res.status >= 400) {
-        brokenLinks.push({ url, status: res.status, foundOn: parent });
+      if (res.status < 200 || res.status >= 300) {
+        if (res.status === 404 || res.status === 410) brokenLinks.push({ url, status: res.status, foundOn: parent });
+        else errors.push(`Unverified HTTP ${res.status}: ${url}`);
+        incomplete = true;
         continue;
       }
       const contentType = String(res.headers['content-type'] || '');
@@ -364,7 +372,7 @@ export async function crawlSite(startUrl: string, options: CrawlOptions = {}): P
           if (!href || href.startsWith('#') || /^(javascript|mailto|tel|data):/i.test(href)) return;
           let linkUrl: URL;
           try {
-            linkUrl = new URL(href, url);
+            linkUrl = new URL(href, doc.baseURI);
           } catch {
             return;
           }
@@ -376,8 +384,10 @@ export async function crawlSite(startUrl: string, options: CrawlOptions = {}): P
           internalCount++;
           const normalizedLink = normalizeUrl(linkUrl.href);
           linkedPages.add(normalizeForMatch(normalizedLink));
-          if (!visited.has(normalizedLink) && depth + 1 <= maxDepth) {
-            queue.push({ url: normalizedLink, depth: depth + 1, parent: url });
+          if (!visited.has(normalizedLink) && !queued.has(normalizedLink)) {
+            if (depth + 1 > maxDepth) depthLimited = true;
+            else if (queued.size >= maxPages * 2) incomplete = true;
+            else { queued.add(normalizedLink); queue.push({ url: normalizedLink, depth: depth + 1, parent: url }); }
           }
         });
 
@@ -389,7 +399,7 @@ export async function crawlSite(startUrl: string, options: CrawlOptions = {}): P
         else if (metaDesc.length < 70) issues.push('Meta description too short');
         else if (metaDesc.length > 160) issues.push('Meta description too long');
         if (!h1) issues.push('Missing H1');
-        if (wordCount < 300) issues.push('Thin content');
+        if (wordCount < 300) issues.push('Short content (review intent)');
         if (responseTime > 3000) issues.push('Slow response');
 
         pages.push({
@@ -411,12 +421,13 @@ export async function crawlSite(startUrl: string, options: CrawlOptions = {}): P
   // Orphans: sitemap URLs on this host that no crawled page links to. Only
   // meaningful when the crawl saw the whole site: with pages left in the
   // queue, "not linked" may just mean "not crawled yet".
-  const orphanCheckComplete = sitemapUrls.length > 0 && queue.length === 0 && pages.length < maxPages;
+  const orphanCheckComplete = sitemapComplete && sitemapUrls.length > 0 && queue.length === 0 && !depthLimited && !incomplete && !errors.length && !blockedByRobots.length;
+  if (queue.length || depthLimited || incomplete) errors.push('Crawl coverage incomplete (limits or unverified responses); orphan detection not conclusive.');
   const startKey = normalizeForMatch(normalizeUrl(startUrl));
   const orphanPages = orphanCheckComplete
     ? sitemapUrls.filter((u) => {
         try {
-          if (new URL(u).host.replace(/^www\./, '') !== baseHost.replace(/^www\./, '')) return false;
+          if (new URL(u).host !== baseHost) return false;
         } catch {
           return false;
         }
@@ -458,6 +469,7 @@ export interface SitemapData {
   urls: SitemapUrl[];
   sitemapIndexUrls: string[];
   totalUrls: number;
+  complete: boolean;
   errors: string[];
 }
 
@@ -467,6 +479,8 @@ export async function parseSitemap(baseUrl: string, maxUrls: number = 1000, robo
     urls: info.urls.slice(0, maxUrls).map((loc) => ({ loc })),
     sitemapIndexUrls: info.files.slice(1),
     totalUrls: info.urls.length,
+    complete: info.found && !info.truncated && !info.errors.length,
     errors: info.errors,
   };
 }
+
