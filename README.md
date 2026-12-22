@@ -49,6 +49,8 @@ The tool fetches URLs chosen by its users, so every outbound request goes throug
 
 API routes are rate limited per client IP; Redis shares limits across instances when configured. Audit, crawl, sitemap and PageSpeed additionally share a global 60 calls/minute limit. Outbound HTTP/TLS budgets per request: audit 140 hops / 90s, crawl 100 hops / 90s, sitemap 45 hops / 60s. Redirects and fallbacks consume budget. Limits leave checks unverified, not passed.
 
+CI runs `node scripts/audit.mjs`: `npm audit` on production dependencies that fails on high or critical advisories. An advisory can be accepted only through `.github/audit-allowlist.json`, with a reason and an expiry date; once the date passes, CI fails again until someone re-checks it.
+
 ## Local Development
 
 ```bash

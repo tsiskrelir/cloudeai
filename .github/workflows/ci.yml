@@ -27,10 +27,11 @@ jobs:
     - run: npm run typecheck
     - run: npm test
     - run: npm run build
-    # The patched parser requires modern Node's require(esm). Vercel must
-    # opt in through NODE_OPTIONS (see README); verify that mode in CI.
-    - name: Server dependency compatibility
-      run: node --experimental-require-module -e "require('jsdom')"
+    # Vercel's function runtime cannot require() ES modules. jsdom is loaded with
+    # require(), so its whole dependency tree must be CommonJS.
+    - name: Server dependencies load without require(esm)
+      run: node --no-experimental-require-module -e "require('jsdom')"
+    # Fails on high/critical advisories unless .github/audit-allowlist.json lists
+    # them with a reason and an expiry date.
     - name: Check production dependencies for known vulnerabilities
-      run: npm audit --omit=dev --audit-level=high
-
+      run: node scripts/audit.mjs --audit-level=high
