@@ -1,7 +1,8 @@
 // lib/audit/analyzers/technical.ts
 import type { TechnicalData } from '../types';
 import { parseRobotsTxt, blocksEverything, isAllowed } from '../../checks/robots';
-import { AuditOptions, headerValue, getCanonicalLinks } from '../shared';
+import { AuditOptions, headerValue } from '../shared';
+import { analyzeCanonical } from '../../checks/canonical';
 import { xRobotsTagNoindex } from '../../checks/hreflang';
 
 export function analyzeTechnical(doc: Document, sourceUrl: string, htmlLower: string, options?: AuditOptions): TechnicalData {
@@ -9,16 +10,7 @@ export function analyzeTechnical(doc: Document, sourceUrl: string, htmlLower: st
   const h1Element = doc.querySelector('h1');
   const visibleTitle = h1Element?.textContent?.trim() || title; // H1 is the visible title, fallback to <title>
   const metaDesc = doc.querySelector('head meta[name="description" i]')?.getAttribute('content')?.trim() || '';
-  const canonicals = getCanonicalLinks(doc);
-  const canonicalHref = canonicals[0]?.getAttribute('href')?.trim() || null;
-  let canonicalValid = false;
-  try { const u = new URL(canonicalHref || '', doc.baseURI); canonicalValid = !!canonicalHref && /^https?:$/.test(u.protocol) && !u.username && !u.password; } catch {}
-  let isCrossDomain = false;
-  if (canonicalHref && sourceUrl) {
-    try {
-      isCrossDomain = new URL(canonicalHref, doc.baseURI).hostname !== new URL(sourceUrl).hostname;
-    } catch {}
-  }
+  const canonical = analyzeCanonical(doc, sourceUrl, headerValue(options?.headers, 'link'));
 
   const robotsMeta = Array.from(doc.querySelectorAll('head meta[name="robots" i]')).map(e => e.getAttribute('content') || '').join(', ').toLowerCase() || null;
   const googlebotMeta = Array.from(doc.querySelectorAll('head meta[name="googlebot" i]')).map(e => e.getAttribute('content') || '').join(', ').toLowerCase();
@@ -47,7 +39,7 @@ export function analyzeTechnical(doc: Document, sourceUrl: string, htmlLower: st
   return {
     title: { value: title, visibleTitle, length: title.length, isOptimal: title.length >= 30 && title.length <= 60 },
     metaDesc: { value: metaDesc, length: metaDesc.length, isOptimal: metaDesc.length >= 120 && metaDesc.length <= 160 },
-    canonical: { href: canonicalHref, count: canonicals.length, valid: canonicalValid, isCrossDomain },
+    canonical,
     robots: { meta: robotsMeta, hasNoindex: metaNoindex || xRobotsNoindex, hasNofollow: /\b(nofollow|none)\b/.test(robotsMeta || ''), xRobotsTag },
     robotsTxt: {
       state: options?.robotsTxtState ?? (robotsTxt != null ? 'found' : undefined),

@@ -71,16 +71,50 @@ export interface TextMeta {
   isOptimal: boolean;
 }
 
+export interface CanonicalTargetCheck {
+  url: string;
+  status: number;
+  /** ok: 2xx; redirect: 3xx; broken: 404/410; unverified: timeout, bot wall, 5xx. */
+  state: 'ok' | 'redirect' | 'broken' | 'unverified';
+  location?: string;
+  error?: string;
+  contentType?: string | null;
+  notHtml?: boolean;
+  noindex?: boolean;
+  /** The canonical the target itself declares. */
+  canonical?: string | null;
+  canonicalIsOther?: boolean;
+  blockedByRobots?: boolean;
+}
+
+export interface CanonicalData {
+  /** The canonical as written (HTML <head> first, else the HTTP Link header). */
+  href: string | null;
+  /** Number of canonical tags in <head>. */
+  count: number;
+  isCrossDomain: boolean;
+  valid?: boolean;
+  /** Absolute canonical URL, when valid. Missing in reports saved before v1.2. */
+  resolved?: string | null;
+  source?: 'html' | 'header' | null;
+  headerHref?: string | null;
+  /** Canonical tags outside <head>, which Google ignores. */
+  bodyCount?: number;
+  /** Different URLs declared across <head> and the Link header. */
+  distinctCount?: number;
+  /** True when the canonical is this URL; null when the page URL is unknown (pasted HTML). */
+  isSelf?: boolean | null;
+  relative?: boolean;
+  ogUrl?: string | null;
+  /** URL audits: the fetched canonical URL, when it is not this page. */
+  target?: CanonicalTargetCheck;
+}
+
 export interface TechnicalData {
   title: TextMeta;
   metaDesc: TextMeta;
 
-  canonical: {
-    href: string | null;
-    count: number;
-    isCrossDomain: boolean;
-    valid?: boolean;
-  };
+  canonical: CanonicalData;
 
   robots: {
     meta: string | null;

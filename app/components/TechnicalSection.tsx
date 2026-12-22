@@ -45,6 +45,8 @@ export const TechnicalSection = ({ results, expanded, setExpanded }: TechnicalSe
       </div>
     </div>
 
+    <CanonicalPanel results={results} />
+
     {/* WWW Redirect Check */}
     {results.technical.wwwRedirect && (
       <div className="mt-4 p-4 bg-gray-50 rounded-lg">
@@ -131,3 +133,42 @@ export const TechnicalSection = ({ results, expanded, setExpanded }: TechnicalSe
   </Section>
 );
 
+
+const TARGET_STATE: Record<string, string> = { ok: 'loads', redirect: 'redirects', broken: 'not found', unverified: 'could not be verified' };
+
+/** What the page declares as canonical, and whether Google can use it. */
+const CanonicalPanel = ({ results }: { results: AuditResult }) => {
+  const c = results.technical.canonical;
+  const t = c.target;
+  const canonicalIssues = results.issues.filter((i) => /canonical|og-url-mismatch/.test(i.id));
+  const failed = canonicalIssues.filter((i) => i.status !== 'warning');
+  const relation = c.isSelf === true ? 'This page (self-referencing)' : c.isSelf === false ? (c.isCrossDomain ? 'Another domain' : 'Another URL') : 'Unknown: pasted HTML without a source URL';
+  return (
+    <div className="mt-4 p-4 bg-gray-50 rounded-lg">
+      <div className="text-sm font-medium text-gray-700 mb-3 flex items-center gap-2">
+        Canonical
+        <span className={`px-2 py-0.5 rounded-full text-xs ${!c.href ? 'bg-yellow-100 text-yellow-700' : failed.length ? 'bg-red-100 text-red-700' : canonicalIssues.length ? 'bg-yellow-100 text-yellow-700' : 'bg-green-100 text-green-700'}`}>
+          {!c.href ? 'Missing' : failed.length ? `${failed.length} problem${failed.length > 1 ? 's' : ''}` : canonicalIssues.length ? 'Check warnings' : 'OK'}
+        </span>
+      </div>
+      {c.href ? (
+        <dl className="grid grid-cols-1 md:grid-cols-[10rem_1fr] gap-x-4 gap-y-1 text-sm">
+          <dt className="text-gray-500">URL</dt><dd className="break-all font-mono text-xs">{c.resolved || c.href}</dd>
+          <dt className="text-gray-500">Points to</dt><dd>{relation}</dd>
+          <dt className="text-gray-500">Declared in</dt><dd>{c.source === 'header' ? 'HTTP Link header' : '<head>'}{c.count > 1 ? ` (${c.count} tags)` : ''}{c.headerHref && c.source === 'html' ? ' and HTTP Link header' : ''}{c.bodyCount ? `; ${c.bodyCount} more in <body> (ignored)` : ''}</dd>
+          {c.ogUrl && <><dt className="text-gray-500">og:url</dt><dd className="break-all font-mono text-xs">{c.ogUrl}</dd></>}
+          {t && <><dt className="text-gray-500">Target check</dt><dd>{t.status ? `HTTP ${t.status}, ` : ''}{TARGET_STATE[t.state]}{t.location ? ` → ${t.location}` : ''}{t.state === 'ok' ? `${t.noindex ? ', noindex' : ', indexable'}${t.canonicalIsOther ? `, declares ${t.canonical} as canonical` : ', self-canonical'}${t.blockedByRobots ? ', blocked by robots.txt' : ''}` : ''}{t.error ? ` (${t.error})` : ''}</dd></>}
+        </dl>
+      ) : (
+        <div className="text-sm text-gray-600">No canonical in &lt;head&gt; or the HTTP Link header{c.bodyCount ? ` (${c.bodyCount} found in <body>, which Google ignores)` : ''}.</div>
+      )}
+      {canonicalIssues.length > 0 && (
+        <ul className="mt-3 space-y-1">
+          {canonicalIssues.map((i) => (
+            <li key={i.id} className={`text-sm p-2 rounded ${i.status === 'warning' ? 'bg-yellow-50 text-yellow-800' : 'bg-red-50 text-red-700'}`}>{i.issue}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+};

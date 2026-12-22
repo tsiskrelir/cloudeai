@@ -72,7 +72,7 @@ function analyzeDocument(doc: Document, html: string, sourceUrl: string, options
   const geo = analyzeGeo(doc, sourceUrl, technical.canonical.href, technical.language, platform.cms, options);
 
   const analysis: PageAnalysis = { technical, international, content, links, images, schema, social, accessibility, dom: domData, performance, security, platform, trustSignals, mobile, urlStructure, geo };
-  const issues = collectIssues(analysis);
+  const issues = collectIssues(analysis, sourceUrl);
   const passed = collectPassed(analysis);
   const score = calculateScore(issues, passed);
 
