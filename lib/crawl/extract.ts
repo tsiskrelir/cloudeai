@@ -2,7 +2,7 @@
 // Turns a fetched HTML page into the compact record the crawler works with.
 import { createHash } from 'crypto';
 import { JSDOM } from 'jsdom';
-import type { CrawledPage, PageLink, PageResource, LinkPosition, ResourceKind, ContentBlock } from './types';
+import type { CrawledPage, PageLink, PageResource, LinkPosition, ResourceKind, ContentBlock, PageDirectives } from './types';
 import { normaliseText, minhash, fnv1a } from './hash';
 
 const MAX_LINKS = 1500;
@@ -52,6 +52,17 @@ function positionOf(el: Element): LinkPosition {
   return 'content';
 }
 
+/** "Not found" and "no results" wording in the supported languages (title or H1 of a page that answered 200). */
+const NOT_FOUND = /\b(?:404\b|page not found|not found|nothing (?:was )?found|no results(?: found)?|page (?:does not|doesn't) exist|seite nicht gefunden|nicht gefunden|keine ergebnisse|p[áa]gina no encontrada|no se encontr|p[áa]gina n[ãa]o encontrada|n[ãa]o encontrad|nenhum resultado)|страница не найдена|не найден|ничего не найдено|сторінк\S* не знайдено|не знайдено|нічого не знайдено|ვერ მოიძებნა|არ მოიძებნა/i;
+
+export function notFoundWording(title: string | null, h1: string | null): string | null {
+  for (const t of [title, h1]) {
+    const m = (t ?? '').match(NOT_FOUND);
+    if (m) return m[0];
+  }
+  return null;
+}
+
 function robotsFlags(values: string[]): { noindex: boolean; nofollow: boolean } {
   const v = values.join(',').toLowerCase();
   return { noindex: /\b(noindex|none)\b/.test(v), nofollow: /\b(nofollow|none)\b/.test(v) };
@@ -87,18 +98,30 @@ export function extractPage(input: ExtractInput): Omit<CrawledPage, 'url' | 'fin
   const doc = dom.window.document;
   const base = doc.baseURI || input.finalUrl;
 
-  const metaRobots = Array.from(doc.querySelectorAll('meta[name="robots" i], meta[name="googlebot" i]')).map((m) => m.getAttribute('content') || '');
+  const metaTags = Array.from(doc.querySelectorAll('meta[name="robots" i], meta[name="googlebot" i]'));
+  const metaRobots = metaTags.map((m) => m.getAttribute('content') || '');
   const fromMeta = robotsFlags(metaRobots);
-  const fromHeader = robotsFlags(headerRobots(input.headers['x-robots-tag']));
+  const headerValues = headerRobots(input.headers['x-robots-tag']);
+  const fromHeader = robotsFlags(headerValues);
   const noindex = fromMeta.noindex || fromHeader.noindex;
   const nofollowPage = fromMeta.nofollow || fromHeader.nofollow;
 
-  let canonical = resolveUrl(doc.querySelector('link[rel~="canonical" i][href]')?.getAttribute('href'), base);
-  if (!canonical) {
-    const link = String(input.headers['link'] || '');
-    const m = link.match(/<([^>]+)>\s*;[^,]*rel="?canonical"?/i);
-    if (m) canonical = resolveUrl(m[1], input.finalUrl);
-  }
+  const canonicalTags = Array.from(doc.querySelectorAll('link[rel~="canonical" i][href]'));
+  let canonical = resolveUrl(canonicalTags[0]?.getAttribute('href'), base);
+  const headerCanonicals = [...String(input.headers['link'] || '').matchAll(/<([^>]+)>\s*;[^,]*rel="?canonical"?/gi)].map((m) => resolveUrl(m[1], input.finalUrl)).filter((u): u is string => !!u);
+  if (!canonical) canonical = headerCanonicals[0] ?? null;
+  const refresh = doc.querySelector('meta[http-equiv="refresh" i]')?.getAttribute('content') ?? null;
+  const refreshUrl = refresh === null ? null : (() => { const m = refresh.match(/url\s*=\s*['"]?([^'"]+)/i); return m ? resolveUrl(m[1], base) ?? '' : ''; })();
+  const h1First = clean(doc.querySelector('h1')?.textContent);
+  const titleText = doc.querySelector('head title, title') ? clean(doc.querySelector('head title, title')!.textContent) : null;
+  const directives: PageDirectives = {
+    metaRobots: metaTags.map((m) => `${(m.getAttribute('name') || '').toLowerCase()}: ${clean(m.getAttribute('content'))}`),
+    headerRobots: headerValues.map(clean),
+    canonicals: [...new Set([...canonicalTags.map((l) => resolveUrl(l.getAttribute('href'), base)).filter((u): u is string => !!u), ...headerCanonicals])],
+    canonicalInBody: canonicalTags.some((l) => !!l.closest('body')),
+    metaRefresh: refreshUrl,
+    notFoundText: notFoundWording(titleText, h1First),
+  };
 
   const links: PageLink[] = [];
   for (const a of Array.from(doc.querySelectorAll('a[href], area[href]'))) {
@@ -156,7 +179,8 @@ export function extractPage(input: ExtractInput): Omit<CrawledPage, 'url' | 'fin
     noindex,
     nofollowPage,
     canonical,
-    title: doc.querySelector('head title, title') ? clean(doc.querySelector('head title, title')!.textContent) : null,
+    directives,
+    title: titleText,
     metaDescription: (() => { const m = doc.querySelector('meta[name="description" i]'); return m ? clean(m.getAttribute('content')) : null; })(),
     h1: Array.from(doc.querySelectorAll('h1')).map((h) => clean(h.textContent)).filter(Boolean).slice(0, 5),
     h2Count: doc.querySelectorAll('h2').length,

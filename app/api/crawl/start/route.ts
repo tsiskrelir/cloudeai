@@ -12,7 +12,9 @@ import { requestUrl } from '@/lib/fetch/request';
 import { loadSitemaps } from '@/lib/fetch/sitemap';
 import { parseRobotsTxt, ROBOTS_MAX_BYTES } from '@/lib/checks/robots';
 import { parseFetchConfig } from '@/lib/crawl/config';
-import { followHops, headersFor, robotsTokenFor } from '@/lib/crawl/fetchPage';
+import { followHops, headersFor, robotsTokenFor, crawlPage } from '@/lib/crawl/fetchPage';
+import type { CrawlStartInfo } from '@/lib/crawl/engine';
+import { randomUUID } from 'crypto';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -73,8 +75,18 @@ async function handlePost(request: NextRequest) {
     sitemap = { urls: info.urls.slice(0, 10_000), files: info.files, truncated: info.truncated, errors: info.errors.slice(0, 10) };
   }
 
+  // How the site answers a URL that cannot exist: 404/410 is right; 200 or a redirect to the
+  // home page makes every missing page a soft 404.
+  let probe: CrawlStartInfo['probe'] = null;
+  try {
+    const probeUrl = new URL(`/${randomUUID().slice(0, 8)}-seo-audit-missing-page-check/`, start.origin).href;
+    const p = await crawlPage(probeUrl, config);
+    probe = { url: probeUrl, status: p.status, finalUrl: p.finalUrl, redirects: p.redirects.length, title: p.title, wordCount: p.wordCount, contentHash: p.contentHash, minhash: p.minhash, error: p.error };
+  } catch { /* unverified */ }
+
   return NextResponse.json({
     start: start.href,
+    probe,
     robots: { ...robots, token: robotsTokenFor(config), sitemaps: parsed?.sitemaps ?? [] },
     sitemap,
   });

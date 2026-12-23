@@ -5,6 +5,28 @@
 // Without PAGESPEED_API_KEY the API uses a shared anonymous quota that is
 // usually exhausted, so production needs a key (free, 25,000 tests a day).
 
+const KEY_NAMES = new Set(['PAGESPEEDAPIKEY', 'PAGESPEEDKEY', 'GOOGLEPAGESPEEDAPIKEY', 'PSIAPIKEY', 'PAGESPEEDINSIGHTSAPIKEY']);
+
+/**
+ * The PageSpeed Insights key and the variable it came from. PAGESPEED_API_KEY is
+ * the documented name; lowercase or near-miss names (pagespeed_api_key,
+ * PAGESPEED-API-KEY, PSI_API_KEY) are accepted too, because environment variable
+ * names are case-sensitive and that mistake is easy to make. Quotes and
+ * whitespace pasted around the value are removed.
+ */
+export function pagespeedKey(env: Record<string, string | undefined> = process.env): { key: string | null; name: string | null; empty: string[] } {
+  const clean = (v: string | undefined) => (v ?? '').trim().replace(/^(['"])(.*)\1$/, '$2').trim();
+  const names = Object.keys(env).filter((n) => KEY_NAMES.has(n.toUpperCase().replace(/[^A-Z]/g, '')));
+  names.sort((a, b) => (a === 'PAGESPEED_API_KEY' ? -1 : b === 'PAGESPEED_API_KEY' ? 1 : a.localeCompare(b)));
+  const empty: string[] = [];
+  for (const n of names) {
+    const v = clean(env[n]);
+    if (v) return { key: v, name: n, empty };
+    empty.push(n);
+  }
+  return { key: null, name: null, empty };
+}
+
 export type FieldCategory = 'good' | 'needs-improvement' | 'poor';
 export type PageSpeedStrategy = 'mobile' | 'desktop';
 
@@ -113,7 +135,7 @@ const pct = (v: number | null | undefined) => (typeof v === 'number' ? Math.roun
 /** Turns an API response (or error body) into a result. Exported for tests. */
 export function parsePageSpeed(data: PsiResponse, httpStatus = 200): PageSpeedResult {
   if (httpStatus === 429 || data.error?.code === 429) {
-    return failed(process.env.PAGESPEED_API_KEY
+    return failed(pagespeedKey().key
       ? 'The PageSpeed Insights quota for the configured API key is used up. Try again later.'
       : 'PageSpeed Insights needs an API key: the shared anonymous quota is used up. Set PAGESPEED_API_KEY on the server (a free Google Cloud key).', 'quota');
   }
@@ -162,7 +184,8 @@ export function parsePageSpeed(data: PsiResponse, httpStatus = 200): PageSpeedRe
 export async function getPageSpeedInsights(url: string, strategy: PageSpeedStrategy = 'mobile', fetchImpl: typeof fetch = fetch): Promise<PageSpeedResult> {
   const params = new URLSearchParams({ url, strategy });
   for (const c of ['performance', 'accessibility', 'best-practices', 'seo']) params.append('category', c);
-  if (process.env.PAGESPEED_API_KEY) params.set('key', process.env.PAGESPEED_API_KEY);
+  const { key } = pagespeedKey();
+  if (key) params.set('key', key);
   try {
     const response = await fetchImpl(`https://www.googleapis.com/pagespeedonline/v5/runPagespeed?${params}`, {
       headers: { Accept: 'application/json' },
