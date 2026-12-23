@@ -6,7 +6,7 @@
 // site: results are a sample, and their result counts are the engine's rough
 // estimate, so they are shown as "about N", never as an index count.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ENGINE_NAME, OUTCOME_LABEL, countLabel, domainRecord, latest, searchHref, type VisibilityEngine, type VisibilityOutcome, type VisibilityRecord } from '@/lib/visibility/search';
+import { ENGINE_NAME, OUTCOME_LABEL, countLabel, domainOutcome, domainRecord, latest, searchHref, type VisibilityEngine, type VisibilityOutcome, type VisibilityRecord } from '@/lib/visibility/search';
 import { useVisibility } from './crawl/SearchVisibility';
 import { btn } from './shell/Brand';
 
@@ -38,7 +38,7 @@ export function siteQuery(url: string, whole = false): string {
 const TONE: Record<VisibilityOutcome, string> = { 'found-exact': 'text-good', 'found-other': 'text-[#6B4300]', 'not-observed': 'text-bad', failed: 'text-bad', 'not-checked': 'text-ink-muted' };
 const PAGE_LABEL: Partial<Record<VisibilityOutcome, string>> = { 'found-exact': 'Indexed', 'found-other': 'Other URL shown', 'not-observed': 'Not found' };
 
-async function providerCheck(url: string, engine: VisibilityEngine, query: string): Promise<{ outcome: VisibilityOutcome; returnedUrl?: string; evidence?: string; total?: number | null; error?: string; at?: string }> {
+async function providerCheck(url: string, engine: VisibilityEngine, query: string): Promise<{ outcome: VisibilityOutcome; returnedUrl?: string; evidence?: string; total?: number | null; results?: string[]; error?: string; at?: string }> {
   try {
     const res = await fetch('/api/visibility', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, engine, query }) });
     const data = await res.json();
@@ -72,8 +72,7 @@ export function IndexStatus({ url, host, crawledIndexable, autoRun = true }: { u
     const a = await providerCheck(target, engine, query);
     setBusy((b) => ({ ...b, [key]: false }));
     setErrors((e) => ({ ...e, [key]: a.error ?? '' }));
-    // For site:domain, any result is a page of the domain: that answers "is the site indexed".
-    const outcome: VisibilityOutcome = kind === 'domain-site' && a.outcome !== 'failed' ? ((a.total ?? 0) > 0 ? 'found-exact' : 'not-observed') : a.outcome;
+    const outcome = kind === 'domain-site' ? domainOutcome(a) : a.outcome;
     add({ url: target, engine, kind, query, outcome, ...(a.returnedUrl && kind === 'url-site' ? { returnedUrl: a.returnedUrl } : {}), at: a.at || new Date().toISOString(),
       evidence: a.error || a.evidence, source: 'provider', ...(typeof a.total === 'number' ? { count: a.total } : {}) });
   }, [add, url, domainUrl]);

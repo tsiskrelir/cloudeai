@@ -102,6 +102,16 @@ export function domainRecord(records: VisibilityRecord[], host: string, engine: 
   return latest(records).get(`${url}\u0000${engine}\u0000domain-site`) ?? null;
 }
 
+/**
+ * Outcome of a site:domain search: any result is a page of the domain. An
+ * unknown estimate (null) is not zero: then the returned results decide.
+ */
+export function domainOutcome(a: { outcome: VisibilityOutcome; total?: number | null; results?: string[] }): VisibilityOutcome {
+  if (a.outcome === 'failed') return 'failed';
+  if (typeof a.total === 'number') return a.total > 0 ? 'found-exact' : 'not-observed';
+  return (a.results?.length ?? 0) > 0 || a.outcome === 'found-exact' || a.outcome === 'found-other' ? 'found-exact' : 'not-observed';
+}
+
 /** "about 1,230" style label for a site: estimate. */
 export function countLabel(n: number | undefined): string {
   if (n === undefined) return 'Not checked';

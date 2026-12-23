@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { visibilityQueries, outcomeFromResults, urlOutcome, sameUrl, type VisibilityRecord } from '../lib/visibility/search';
+import { visibilityQueries, outcomeFromResults, urlOutcome, sameUrl, domainOutcome, type VisibilityRecord } from '../lib/visibility/search';
 import { providerSearch, providerStatus, ProviderError, totalFrom } from '../lib/visibility/provider';
 import { webmasterStatus } from '../lib/integrations/webmaster';
 
@@ -63,6 +63,16 @@ describe('optional search-results provider', () => {
     const n = await providerSearch('google', 'site:count-c.example', 'https://count-c.example/', none, env);
     expect(n).toMatchObject({ total: 0, outcome: 'not-observed' });
     expect(totalFrom(undefined, 3)).toBeNull();
+  });
+});
+
+describe('site:domain outcome', () => {
+  it('reads an unknown estimate from the results, not as zero', () => {
+    expect(domainOutcome({ outcome: 'found-other', total: null, results: ['https://site.example/a'] })).toBe('found-exact');
+    expect(domainOutcome({ outcome: 'not-observed', total: null, results: [] })).toBe('not-observed');
+    expect(domainOutcome({ outcome: 'found-other', total: 0, results: [] })).toBe('not-observed');
+    expect(domainOutcome({ outcome: 'not-observed', total: 412 })).toBe('found-exact');
+    expect(domainOutcome({ outcome: 'failed', total: null })).toBe('failed');
   });
 });
 
