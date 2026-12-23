@@ -26,11 +26,15 @@ export function contentPassages(root: Element): { passages: ContentPassage[]; tr
   const flush = (text: string, el: Element) => {
     const t = clean(text);
     if (!t || !/[\p{L}\p{N}]/u.test(t)) return;
-    const n = t.split(' ').length;
-    if (words + n > PASSAGE_WORDS) { truncated = true; return; }
-    words += n;
+    const all = t.split(' ');
+    // Keep the part that fits the word budget, then stop.
+    const room = PASSAGE_WORDS - words;
+    const part = all.length > room ? all.slice(0, room).join(' ') : t;
+    if (all.length > room) truncated = true;
+    if (room <= 0 || !part) return;
+    words += Math.min(all.length, room);
     const k = kindOf(el);
-    passages.push(k ? { t, k } : { t });
+    passages.push(k ? { t: part, k } : { t: part });
   };
   const walk = (el: Element) => {
     let run = '';

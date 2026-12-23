@@ -93,6 +93,13 @@ export function useSiteCrawl() {
     }
   }, []);
 
+  // A restored crawl has no credentials: take the ones entered in the settings since.
+  const settingsRef = useRef(settings);
+  useEffect(() => { settingsRef.current = settings; }, [settings]);
+  const withCredentials = useCallback((e: CrawlEngine) => {
+    const f = settingsRef.current.fetch;
+    if (restoredFrom.current && f.authorised && f.auth) e.setCredentials(f);
+  }, []);
   const onProgress = useCallback((p: CrawlProgress) => {
     setProgress(p);
     // Re-render the report at most every 1.5 s while crawling, and save the crawl every 5 s.
@@ -119,7 +126,7 @@ export function useSiteCrawl() {
     setVersion((v) => v + 1);
   }, [onProgress]);
   const discardSaved = useCallback(() => { void clearSnapshot(); setSaved(null); }, []);
-  const retryFailed = useCallback(() => { void engine.current?.retryFailed(); }, []);
+  const retryFailed = useCallback(() => { const e = engine.current; if (!e) return; withCredentials(e); void e.retryFailed(); }, [withCredentials]);
 
   const start = useCallback(() => {
     engine.current?.stop();
@@ -143,7 +150,7 @@ export function useSiteCrawl() {
   }, [settings, rules, pump, onProgress]);
 
   const stop = useCallback(() => engine.current?.stop(), []);
-  const resume = useCallback(() => { void engine.current?.resume(); }, []);
+  const resume = useCallback(() => { const e = engine.current; if (!e) return; withCredentials(e); void e.resume(); }, [withCredentials]);
 
   const derived = useMemo(() => {
     const e = engine.current;

@@ -105,3 +105,54 @@ describe('crawl completeness', () => {
     expect(r.settings.fetch.auth).toBeUndefined();
   });
 });
+
+import { JSDOM } from 'jsdom';
+import { contentPassages } from '../lib/crawl/extract';
+import { PASSAGE_WORDS } from '../lib/crawl/hash';
+describe('review fixes', () => {
+  it('keeps the first words of a passage longer than the budget', () => {
+    const words = Array.from({ length: PASSAGE_WORDS + 500 }, (_, i) => `w${i}`).join(' ');
+    const doc = new JSDOM(`<main><p>${words}</p></main>`).window.document;
+    const r = contentPassages(doc.querySelector('main')!);
+    expect(r.truncated).toBe(true);
+    expect(r.passages).toHaveLength(1);
+    expect(r.passages[0].t.split(' ')).toHaveLength(PASSAGE_WORDS);
+  });
+  it('saves file checks in flight back into the queue', async () => {
+    let release: () => void = () => {};
+    let snapDuring: ReturnType<CrawlEngine['snapshot']> | null = null;
+    const base = makePost().post;
+    const SITE_IMG = page('Home', ['/one/']).replace('</main>', '<img src="/a.png"><img src="/b.png"></main>');
+    let e!: CrawlEngine;
+    const post = async (path: string, b: unknown): Promise<Response> => {
+      if (path === '/api/crawl/pages' && (b as { resources?: string[] }).resources) {
+        snapDuring = e.snapshot();
+        await new Promise<void>((r) => { release = r; setTimeout(r, 50); });
+        return new Response(JSON.stringify({ resources: (b as { resources: string[] }).resources.map((url) => ({ url, status: 200 })) }), { status: 200 });
+      }
+      if (path === '/api/crawl/pages') {
+        const res = await base(path, b);
+        const data = await res.json() as { pages: CrawledPage[] };
+        for (const p of data.pages) if (p.url === `${A}/`) Object.assign(p, (await crawlPage(`${A}/`, { userAgent: 'chrome-mobile', render: 'html' }, (async () => ({ status: 200, headers: { 'content-type': 'text/html' }, body: SITE_IMG, finalUrl: `${A}/` })) as never)));
+        return new Response(JSON.stringify(data), { status: 200 });
+      }
+      return base(path, b);
+    };
+    e = new CrawlEngine(settings({ subdomains: 'same-host', resources: { ...DEFAULT_SETTINGS.resources, image: true } }), { post });
+    await e.run();
+    release();
+    expect(snapDuring).not.toBeNull();
+    expect(snapDuring!.resourceQueue).toEqual(expect.arrayContaining([`${A}/a.png`, `${A}/b.png`]));
+  });
+  it('applies credentials entered again to a restored crawl', async () => {
+    const e = new CrawlEngine(settings(), { post: makePost().post });
+    await e.run();
+    const r = CrawlEngine.restore(JSON.parse(JSON.stringify(e.snapshot())));
+    expect(r.settings.fetch.auth).toBeUndefined();
+    r.setCredentials({ authorised: true, auth: { host: 'a.example', kind: 'basic', user: 'u', password: 'p' } });
+    expect(r.settings.fetch.auth?.host).toBe('a.example');
+    expect(r.settings.fetch.authorised).toBe(true);
+    r.setCredentials({ authorised: false, auth: { host: 'a.example', kind: 'basic' } });
+    expect(r.settings.fetch.auth).toBeUndefined();
+  });
+});

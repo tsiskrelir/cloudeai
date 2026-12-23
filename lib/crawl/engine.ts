@@ -153,6 +153,8 @@ export class CrawlEngine {
   /** Linked files not checked because the file limit was reached. */
   resourcesSkipped = 0;
   private attempts = new Map<string, number>();
+  /** Files being checked right now: saved back into the queue by snapshot(). */
+  private resourcesInFlight = new Set<string>();
   /** Sitemap URLs fetched only to verify them (their links are not followed). */
   readonly verifyOnly = new Set<string>();
 
@@ -466,6 +468,7 @@ export class CrawlEngine {
     const workers = Array.from({ length: speed.parallel }, async () => {
       while (!this.stopped && this.resourceQueue.length) {
         const batch = this.resourceQueue.splice(0, 25);
+        for (const u of batch) this.resourcesInFlight.add(u);
         try {
           const data = await this.call<{ resources: ResourceCheck[] }>('/api/crawl/pages', { resources: batch, config: this.settings.fetch });
           for (const c of data.resources) {
@@ -474,6 +477,8 @@ export class CrawlEngine {
           }
         } catch (e) {
           for (const u of batch) { const r = this.resources.get(u); if (r) r.error = e instanceof Error ? e.message : 'Failed'; }
+        } finally {
+          for (const u of batch) this.resourcesInFlight.delete(u);
         }
         this.emit({ resourcesChecked: this.resources.size - this.resourceQueue.length });
         if (speed.pause) await sleep(speed.pause);
@@ -530,6 +535,14 @@ export class CrawlEngine {
   resume() { return this.run(); }
 
   /**
+   * Credentials entered again for a restored crawl (snapshots never hold them).
+   * headersFor() still sends them only to their own host, over HTTPS.
+   */
+  setCredentials(fetch: Pick<CrawlSettings['fetch'], 'auth' | 'authorised'>) {
+    this.settings.fetch = { ...this.settings.fetch, auth: fetch.authorised ? fetch.auth : undefined, authorised: !!fetch.authorised && !!fetch.auth };
+  }
+
+  /**
    * Everything needed to show the report again and continue, as plain data.
    * Credentials are never included: a restored crawl of a protected site
    * needs them entered again before it can continue.
@@ -556,7 +569,7 @@ export class CrawlEngine {
       limitHit: this.limitHit,
       // URLs in flight when the snapshot was taken go back to the queue.
       queue: [...this.progress.current, ...this.queue],
-      resourceQueue: [...this.resourceQueue],
+      resourceQueue: [...this.resourcesInFlight, ...this.resourceQueue],
       verifyOnly: [...this.verifyOnly],
     };
   }
