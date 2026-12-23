@@ -3,6 +3,7 @@
 import { createHash } from 'crypto';
 import { JSDOM } from 'jsdom';
 import type { CrawledPage, PageLink, PageResource, LinkPosition, ResourceKind, ContentBlock, PageDirectives, ContentPassage, SearchEngine, EngineDirectives } from './types';
+import { htmlAlternates, headerAlternates, MAX_ALTERNATES } from './hreflang';
 import { normaliseText, minhash, fnv1a, PASSAGE_WORDS } from './hash';
 
 const MAX_LINKS = 1500;
@@ -22,7 +23,7 @@ export function contentPassages(root: Element): { passages: ContentPassage[]; tr
   let truncated = false;
   // Listing pages repeat the excerpts of the pages they list.
   const listing = root.querySelectorAll('article').length > 1;
-  const kindOf = (el: Element): ContentPassage['k'] => (el.closest('table, dl') ? 'spec' : el.closest(TEASER) || (listing && el.closest('article')) ? 'teaser' : undefined);
+  const kindOf = (el: Element): ContentPassage['k'] => (el.closest('table, dl') ? 'spec' : el.closest('[class~="booking"], [class~="booking-conditions"], [class~="legal-notice"], [class~="terms-and-conditions"], [class~="cookie-notice"]') ? 'legal' : el.closest('[class~="hero"], [class~="cta"], [class~="call-to-action"], [class~="newsletter"], [class~="social-share"]') ? 'template' : el.closest(TEASER) || (listing && el.closest('article')) ? 'teaser' : undefined);
   const flush = (text: string, el: Element) => {
     const t = clean(text);
     if (!t || !/[\p{L}\p{N}]/u.test(t)) return;
@@ -252,6 +253,7 @@ export function extractPage(input: ExtractInput): Omit<CrawledPage, 'url' | 'fin
     blocks.push({ h, text: raw.slice(0, 160) });
   });
 
+  const hreflangs = [...htmlAlternates(doc, base), ...headerAlternates(input.headers.link, input.finalUrl)];
   return {
     noindex,
     nofollowPage,
@@ -262,7 +264,9 @@ export function extractPage(input: ExtractInput): Omit<CrawledPage, 'url' | 'fin
     h1: Array.from(doc.querySelectorAll('h1')).map((h) => clean(h.textContent)).filter(Boolean).slice(0, 5),
     h2Count: doc.querySelectorAll('h2').length,
     lang: doc.documentElement.getAttribute('lang'),
-    hreflangCount: doc.querySelectorAll('link[rel~="alternate" i][hreflang]').length,
+    hreflangCount: hreflangs.length,
+    hreflangs: hreflangs.slice(0, MAX_ALTERNATES),
+    ...(hreflangs.length > MAX_ALTERNATES ? { hreflangsTruncated: true } : {}),
     wordCount,
     contentHash: mainText ? createHash('sha1').update(mainText).digest('hex') : null,
     minhash: minhash(mainText),

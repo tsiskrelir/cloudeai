@@ -313,3 +313,14 @@ sudo systemctl restart apache2
 
 MIT
 
+
+### v1.8 distributed production security and crawl comparisons
+
+1. Connect the Vercel project to a shared HTTPS Redis REST database (Production and Preview should use separate databases). Use the existing KV or UPSTASH variables.
+2. Generate a dedicated random signing secret (at least 32 characters; e.g. `openssl rand -hex 32`) and set `SHARE_SECRET` in the relevant deployment environment. Keep it out of source and client variables.
+3. Confirm `/api/health` reports `security.ready: true`, then set `REQUIRE_SHARED_SECURITY=1` and redeploy. Under this policy missing/unavailable Redis or a missing strong signing secret prevents API work and share storage; routes return 503 rather than silently using per-instance counters. Verify `security.enforced: true`. Single-server development can leave the flag unset. Configure the proxy to overwrite forwarded client headers and set `TRUST_PROXY_HOPS` to the actual trusted chain length. Restrict direct access to the origin.
+4. Verify a real shared audit across instances and check health and rate-limit responses. Rotating a key invalidates older unshared signatures. Render attachments from pre-1.8 must be regenerated: their rendered snapshot was not fully covered by the old HMAC.
+
+Crawls now check HTML, HTTP Link and sitemap alternate annotations against URLs actually observed in scope. Spider mode discovers internal alternates subject to existing crawl limits. Cross-domain or uncrawled URLs are explicitly unverified; sitemap parsing is bounded to 20,000 annotations, HTML/HTTP extraction to 250 per page, and truncated/incomplete inputs are identified. Historical comparison keeps the latest 20 terminal public crawl snapshots in IndexedDB on this browser, not on a server. Authenticated crawls are excluded. It stores URL/metadata/status/link counts, content hashes and observed findings, not full page bodies. Snapshots from different settings, versions, or incomplete runs are not treated as proof of removal; clear the history through the comparison panel. Do not enter secret-bearing URLs into a public crawl.
+
+The headline score uses the same derived result in the UI, history, PDF, HTML and CSV; JSON retains the signed original and includes a separate derived `reportMetrics` view. Render evidence replaces superseded HTML heuristics, warnings deduct bounded points, and measured mobile-first performance deducts up to 15 points. The verification coverage is reported separately and scores with incomplete evidence are provisional. Scores are diagnostic, not a ranking prediction.

@@ -3,6 +3,7 @@
 // Liveness check for monitors and the post-deploy smoke test. Reports which
 // backends are in use, never any secret or its value.
 
+import { strictSecurity, productionSecurityReady } from '@/lib/security/production';
 import { APP_VERSION } from '@/lib/audit/version';
 import { NextResponse } from 'next/server';
 import { redisCommand, redisConfig } from '@/lib/storage/redis';
@@ -26,11 +27,15 @@ export async function GET() {
 
   const shares = shareBackend();
   const signing = signingKeySource();
+  const ready = productionSecurityReady() && redis === 'ok';
+  const enforced = strictSecurity();
   const warnings: string[] = [];
+  if (!ready) warnings.push('Distributed security readiness requires HTTPS Redis and a dedicated SHARE_SECRET of at least 32 characters.');
+  if (!enforced) warnings.push('Fail-closed policy is not enabled: set REQUIRE_SHARED_SECURITY=1 after checking readiness.');
   if (shares === 'file-ephemeral') warnings.push('Share links are stored per instance and will break: connect Upstash Redis.');
-  if (redis === 'error') warnings.push('Redis is configured but not answering: shares fail and rate limits are per instance.');
+  if (redis === 'error') warnings.push('Redis is configured but not answering: shares fail; rate limits ' + (enforced ? 'fail closed.' : 'are per instance.'));
   if (signing === 'ephemeral' && process.env.NODE_ENV === 'production') warnings.push('No stable signing key: set SHARE_SECRET.');
-  if (!redisConfig() && process.env.VERCEL) warnings.push('Rate limits are per instance: connect Upstash Redis.');
+  if (!redisConfig() && process.env.VERCEL) warnings.push(enforced ? 'Rate limits are unavailable: connect Redis.' : 'Rate limits are per instance: connect Upstash Redis.');
   // Names only, never values.
   const psi = pagespeedKey();
   if (psi.name && psi.name !== 'PAGESPEED_API_KEY') warnings.push(`The PageSpeed key is read from ${psi.name}; rename the variable to PAGESPEED_API_KEY.`);
@@ -40,11 +45,12 @@ export async function GET() {
   return NextResponse.json(
     {
       version: APP_VERSION,
-      ok: redis !== 'error',
+      ok: redis !== 'error' && (!enforced || ready),
+      security: { enforced, ready },
       redis,
       shares,
       signing,
-      rateLimit: redis === 'ok' ? 'shared' : 'per-instance',
+      rateLimit: enforced && !ready ? 'unavailable' : redis === 'ok' ? 'shared' : 'per-instance',
       pagespeedKey: Boolean(psi.key),
       pagespeedKeyVariable: psi.name,
       searchProvider: (({ configured, provider, dailyBudget }) => ({ configured, provider, dailyBudget }))(providerStatus()),
@@ -52,7 +58,7 @@ export async function GET() {
       commit: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) ?? null,
       warnings,
     },
-    { status: redis === 'error' ? 503 : 200, headers: { 'Cache-Control': 'no-store' } }
+    { status: redis === 'error' || (enforced && !ready) ? 503 : 200, headers: { 'Cache-Control': 'no-store' } }
   );
 }
 

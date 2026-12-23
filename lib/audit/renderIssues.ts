@@ -94,7 +94,7 @@ export function renderedIssues(r: RenderedAudit | undefined): AuditIssue[] {
 /** The audit's issues plus those measured in the browser, without the HTML guesses the browser replaced. */
 export function effectiveIssues(result: { issues: AuditIssue[]; rendered?: RenderedAudit }): AuditIssue[] {
   const extra = renderedIssues(result.rendered);
-  const measured = !!result.rendered?.mobile && !(result.rendered.status && result.rendered.status >= 400);
+  const measured = !!result.rendered?.rendered && !result.rendered.error && !!result.rendered.mobile && !(result.rendered.status && result.rendered.status >= 400);
   if (!extra.length && !measured) return result.issues;
   const kept = measured ? result.issues.filter((i) => !SUPERSEDED.includes(i.id)) : result.issues;
   return [...kept, ...extra];

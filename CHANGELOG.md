@@ -3,6 +3,14 @@
 All notable changes to the SEO Audit Tool. Versions follow the `version` in
 `package.json`, which the interface, `/api/health` and exported reports show.
 
+## 1.8.0 — 2026-12-23
+
+- Conservative structurally evidenced boilerplate exclusion; repeated substantive passages remain comparable.
+- Site-wide hreflang annotations, reciprocal/target/cluster validation and URL-level exports.
+- Local bounded historical crawl comparisons, explicit coverage and settings comparability.
+- Consistent attachment-aware scores, coverage, severity totals and reports; measured performance contributes to headline score.
+- Production readiness and opt-in fail-closed shared rate limits, exact attachment identity and signed rendered snapshot, additional response headers.
+
 ## 1.7.0 — 2026-12-23
 
 ### Score

@@ -5,6 +5,7 @@ import { CrawlEngine, DEFAULT_SETTINGS, type CrawlProgress, type CrawlSettings, 
 import { saveSnapshot, loadSnapshot, clearSnapshot } from './persist';
 import type { Coverage } from './CrawlCoverage';
 import { analyseSite, type SiteAnalysis } from '@/lib/crawl/analyze';
+import { validateHreflang } from '@/lib/crawl/hreflang';
 import { buildFindings, type Finding } from '@/lib/crawl/findings';
 import { extractFromPage, JsSandbox, type ExtractionRule, type ExtractionValues } from '@/lib/crawl/extraction';
 import { toGraphML } from '@/lib/crawl/graphml';
@@ -154,12 +155,13 @@ export function useSiteCrawl() {
 
   const derived = useMemo(() => {
     const e = engine.current;
-    if (!e) return { records: [], analysis: null as SiteAnalysis | null, findings: [] as Finding[], resources: [], coverage: null as Coverage | null };
+    if (!e) return { records: [], analysis: null as SiteAnalysis | null, findings: [] as Finding[], hreflang: null, resources: [], coverage: null as Coverage | null };
     const records = [...e.records.values()];
     const resources = [...e.resources.values()];
-    if (!records.some((r) => r.ms !== 0)) return { records, analysis: null, findings: [], resources, coverage: null };
+    if (!records.some((r) => r.ms !== 0)) return { records, analysis: null, findings: [], hreflang: null, resources, coverage: null };
     const analysis = analyseSite(records, { probes: e.probes, probeState: e.probeState, robotsByHost: e.robotsByHost, rendered: e.settings.fetch.render === 'js', complete: e.complete, startUrl: e.info?.start || e.settings.startUrl, key: (u) => e.key(u), isInternal: e.scope.isInternal, sitemapKeys: e.sitemapKeys });
-    const findings = buildFindings(records, analysis, resources, { mode: e.settings.mode, dup: dup ? { result: dup, threshold: dupThreshold } : null });
+    const hreflang = validateHreflang(records, e.info?.sitemap?.alternates, !!(e.info?.sitemap?.truncated || e.info?.sitemap?.alternatesTruncated));
+    const findings = buildFindings(records, analysis, resources, { hreflang, mode: e.settings.mode, dup: dup ? { result: dup, threshold: dupThreshold } : null });
     const failedSet = new Set(e.failedKeys());
     const coverage: Coverage = {
       state: e.state, counts: e.counts, skipped: [...e.skipped.values()], skippedTotal: e.skippedTotal,
@@ -168,7 +170,7 @@ export function useSiteCrawl() {
       sitemap: e.info?.sitemap ? { urls: e.info.sitemap.urls.length, files: e.info.sitemap.files, truncated: e.info.sitemap.truncated, errors: e.info.sitemap.errors } : null,
       verified: e.verifyOnly.size, restored: restoredFrom.current,
     };
-    return { records, analysis, findings, resources, coverage };
+    return { records, analysis, findings, hreflang, resources, coverage };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version, dup, dupThreshold]);
 
@@ -228,6 +230,9 @@ export function useSiteCrawl() {
       download(name('search-visibility', 'csv'), visibilityCsv(loadVisibility(new URL(e.info?.start || e.settings.startUrl).host)), 'text/csv;charset=utf-8');
     } else if (what === 'graphml') {
       download(name('link-graph', 'graphml'), toGraphML(e.records.values(), rows, (u) => e.key(u), e.scope.isInternal), 'application/graphml+xml');
+    } else if (what === 'hreflang') {
+      if (!derived.hreflang) return;
+      download(name('hreflang', 'csv'), toCsv([['Type', 'Source URL', 'Language', 'Target URL', 'Status / Evidence'], ...derived.hreflang.annotations.map(a => ['Declaration (' + a.source + ')', a.page, a.lang, a.target, '']), ...derived.hreflang.problems.map(p => [p.code, p.page, p.lang, p.target, p.severity + ': ' + p.detail])]), 'text/csv;charset=utf-8');
     } else if (what === 'findings') {
       // Every row of every finding; the finding's own column names are in "Columns".
       const width = Math.max(1, ...derived.findings.map((f) => f.columns.length));
@@ -244,7 +249,7 @@ export function useSiteCrawl() {
       download(name('crawl', 'json'), JSON.stringify({
         settings: { ...rest, fetch: { ...f, auth: f.auth ? { host: f.auth.host, kind: f.auth.kind } : undefined } },
         robots: e.info?.robots, sitemap: e.info?.sitemap ? { files: e.info.sitemap.files, urls: e.info.sitemap.urls.length } : null,
-        urls: rows, findings: derived.findings, duplicates: derived.analysis?.duplicates, internal: derived.analysis?.internal,
+        urls: rows, findings: derived.findings, hreflang: derived.hreflang, duplicates: derived.analysis?.duplicates, internal: derived.analysis?.internal,
         searchVisibility: (() => { try { return loadVisibility(new URL(e.info?.start || e.settings.startUrl).host); } catch { return []; } })(),
         duplicateContent: dup ? duplicateJson(dup, rows, dupThreshold, { complete: e.complete, crawled: e.records.size }) : null,
         indexability: derived.analysis?.indexability, linkGraph: derived.analysis?.graph, anchors: derived.analysis?.anchors, missingPageTest: derived.analysis?.indexability.missingPages ?? null,

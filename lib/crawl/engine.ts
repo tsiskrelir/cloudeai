@@ -4,7 +4,8 @@
 // many minutes without hitting a serverless time limit.
 import { parseRobotsTxt, isAllowed, type ParsedRobots } from '../checks/robots';
 import { probeBases, type MissingProbe } from './soft404';
-import type { CrawledPage, FetchConfig, ResourceCheck, ResourceKind } from './types';
+import type { CrawledPage, FetchConfig, ResourceCheck, ResourceKind, SitemapAlternate } from './types';
+import { identity as alternateIdentity } from './hreflang';
 import { normaliseUrl, makeScope, type Scope, type ScopeSettings } from './url';
 
 export type CrawlMode = 'spider' | 'sitemap' | 'list';
@@ -70,7 +71,7 @@ export interface CrawlProgress {
 export interface CrawlStartInfo {
   start: string;
   robots: { state: string; status?: number; content: string | null; token: string; sitemaps: string[] };
-  sitemap: { urls: string[]; files: string[]; truncated: boolean; errors: string[] } | null;
+  sitemap: { urls: string[]; files: string[]; truncated: boolean; errors: string[]; alternates?: SitemapAlternate[]; alternatesTruncated?: boolean } | null;
 }
 
 /** How a crawl ended: everything reachable, stopped, cut by limits, or with failed fetches. */
@@ -94,6 +95,7 @@ const MAX_ATTEMPTS = 2;
 /** A crawl saved in the browser (IndexedDB), to survive a reload. No credentials. */
 export interface CrawlSnapshot {
   version: 1;
+  runId?: string;
   savedAt: string;
   settings: CrawlSettings;
   hadCredentials: boolean;
@@ -129,6 +131,7 @@ const SPEED: Record<CrawlSpeed, { parallel: number; batch: number; pause: number
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export class CrawlEngine {
+  runId = globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36);
   readonly settings: CrawlSettings;
   readonly scope: Scope;
   readonly records = new Map<string, CrawlRecord>();
@@ -442,6 +445,9 @@ export class CrawlEngine {
     if (s.mode !== 'spider' || this.verifyOnly.has(rec.key)) return;
     const targets = rec.links.filter((l) => (l.follow || s.followNofollow)).map((l) => l.url);
     if (rec.canonical) targets.push(rec.canonical);
+    for (const a of rec.hreflangs ?? []) {
+      if (!a.inBody && alternateIdentity(a.href)) targets.push(a.href);
+    }
     if (rec.foundDepth >= s.maxDepth) {
       // Pages beyond the depth limit were left out, so the crawl cannot confirm orphans.
       for (const u of targets) {
@@ -551,6 +557,7 @@ export class CrawlEngine {
     const { fetch: f, ...rest } = this.settings;
     return {
       version: 1,
+      runId: this.runId,
       savedAt: new Date().toISOString(),
       settings: { ...rest, fetch: { ...f, auth: undefined } },
       hadCredentials: !!f.auth,
@@ -580,6 +587,7 @@ export class CrawlEngine {
     e.robots = snap.info?.robots.content ? parseRobotsTxt(snap.info.robots.content) : null;
     for (const r of snap.records) e.records.set(r.key, r);
     for (const r of snap.resources) e.resources.set(r.url, r);
+    e.runId = snap.runId ?? snap.savedAt;
     for (const k of snap.sitemapKeys) e.sitemapKeys.add(k);
     e.probes = snap.probes;
     e.probeState = snap.probeState;

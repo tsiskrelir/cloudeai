@@ -30,7 +30,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Only results produced by this server can be shared.
-    if (!verifyResult(audit)) {
+    if (!('issues' in audit) || !Array.isArray(audit.issues) || !('score' in audit) || typeof audit.score !== 'number' || !('summary' in audit) || !('technical' in audit) || !verifyResult(audit)) {
       return NextResponse.json(
         { error: 'This audit cannot be shared: it was not produced by this server, or the server\'s signing key has changed since. Run the audit again, then share.' },
         { status: 400 }
@@ -38,6 +38,7 @@ export async function POST(request: NextRequest) {
     }
 
     // PageSpeed and rendering results are signed on their own; unsigned ones are dropped.
+    delete (audit as Record<string, unknown>).reportMetrics;
     verifyAttachments(audit as Record<string, unknown>);
 
     const id = crypto.randomBytes(12).toString('hex');

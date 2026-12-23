@@ -3,6 +3,7 @@
 // linked resources (images, PDFs, …) with HEAD requests.
 import { requestUrl, type RequestResult } from '../fetch/request';
 import type { CrawledPage, CrawlAuth, FetchConfig, RedirectHop, ResourceCheck, UserAgentPreset, SearchEngine } from './types';
+import { headerAlternates, MAX_ALTERNATES } from './hreflang';
 import { extractPage } from './extract';
 
 export const USER_AGENTS: Record<Exclude<UserAgentPreset, 'custom'>, string> = {
@@ -128,6 +129,10 @@ export async function crawlPage(url: string, config: FetchConfig, fetcher: Fetch
       Object.assign(page, extractPage({ url, finalUrl, status: res.status, html: body, headers: res.headers as Record<string, string | string[] | undefined>, engine: engineFor(config) }));
       if (config.includeHtml) page.html = body.length > HTML_KEEP ? body.slice(0, HTML_KEEP) : body;
     } else {
+      const hreflangs = headerAlternates(res.headers.link, finalUrl);
+      page.hreflangCount = hreflangs.length;
+      page.hreflangs = hreflangs.slice(0, MAX_ALTERNATES);
+      page.hreflangsTruncated = hreflangs.length > MAX_ALTERNATES;
       const robots = header(res.headers, 'x-robots-tag').toLowerCase();
       page.noindex = /\b(noindex|none)\b/.test(robots);
     }

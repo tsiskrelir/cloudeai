@@ -1,9 +1,8 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { SCORE_RULES } from '@/lib/audit/score';
 import { computeCategoryScores, profileScore } from '@/lib/audit/categories';
-import { effectiveChecks, effectiveSummary } from '@/lib/audit/attachments';
+import { effectiveChecks, effectiveSummary, effectiveScore, auditCoverage, EFFECTIVE_SCORE_RULES } from '@/lib/audit/attachments';
 import { effectiveIssues } from '@/lib/audit/renderIssues';
 import { APP_VERSION } from '@/lib/audit/version';
 import type { AuditIssue, AuditResult } from '../types';
@@ -196,6 +195,7 @@ const TICK = { failed: '#FF6B45', warning: '#FFD25E', other: '#6373BD', passed: 
 
 export function OverviewHero({ r }: { r: AuditResult }) {
   const checks = effectiveChecks(r);
+  const score = effectiveScore(r), coverage = auditCoverage(r);
   const n = (s: string) => checks.filter((c) => c.status === s).length;
   const failed = n('failed'), warn = n('warning'), passed = n('passed');
   const other = checks.length - failed - warn - passed;
@@ -209,9 +209,9 @@ export function OverviewHero({ r }: { r: AuditResult }) {
       <div className="mt-7 flex flex-wrap gap-x-14 gap-y-8 items-end">
         <div className="flex-none">
           <div className="font-display font-bold leading-[0.8] tracking-[-0.03em] text-[clamp(88px,9vw,128px)]" style={{ fontStretch: '120%' }}>
-            {r.score}<span className="text-[24px] font-medium tracking-normal text-hero-soft"> / 100</span>
+            {score}<span className="text-[24px] font-medium tracking-normal text-hero-soft"> / 100</span>
           </div>
-          <div className="mt-5 font-semibold text-[18px]">{scoreWord(r.score)}</div>
+          <div className="mt-5 font-semibold text-[18px]">{scoreWord(score)}</div>
         </div>
         <div className="flex-[1_1_420px] min-w-0">
           <div className="font-semibold text-[18px]">{checks.length} checks: {failed} failed, {passed} passed</div>
@@ -226,8 +226,8 @@ export function OverviewHero({ r }: { r: AuditResult }) {
         </div>
       </div>
       <div className="mt-7 pt-4 border-t border-hero-rule text-[15px] text-hero-soft">
-        The score reflects detected failures. It does not measure search rankings.
-        <details className="mt-1"><summary className="cursor-pointer underline underline-offset-2">How is it calculated?</summary><p className="mt-2 mb-0">{SCORE_RULES} Core Web Vitals feed the Performance area, not this score.</p></details>
+        The score reflects detected failures, warnings and measured performance. It does not measure search rankings. {coverage.percent !== null ? `Verification coverage: ${coverage.percent}% (${coverage.measured}/${coverage.applicable}); ${coverage.provisional ? "provisional score" : "all applicable checks assessed"}.` : "Verification coverage unavailable."}
+        <details className="mt-1"><summary className="cursor-pointer underline underline-offset-2">How is it calculated?</summary><p className="mt-2 mb-0">{EFFECTIVE_SCORE_RULES}</p></details>
       </div>
     </section>
   );

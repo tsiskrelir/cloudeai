@@ -6,6 +6,7 @@
 // loaded once per audit.
 
 import zlib from 'zlib';
+import type { SitemapAlternate } from '../crawl/types';
 import { requestUrl } from './request';
 import { assertSafeUrl } from '../security/netguard';
 import { normalizeUrlForComparison } from '../audit/shared';
@@ -23,6 +24,8 @@ export interface SitemapInfo {
   errors: string[];
   /** Problems in the files themselves, counted over everything read. */
   findings?: SitemapFindings;
+  alternates?: SitemapAlternate[];
+  alternatesTruncated?: boolean;
   /** Found at a common location rather than through robots.txt. */
   discoveredBy?: 'robots' | 'common-location';
 }
@@ -128,6 +131,25 @@ export function parseSitemapXml(xml: string): { kind: 'index' | 'urlset' | null;
   return { kind: isIndex ? 'index' : 'urlset', locs };
 }
 
+/** Parse XHTML alternates without changing the ordinary sitemap URL parser. */
+export function sitemapAlternates(xml: string, limit = 20_000): { alternates: SitemapAlternate[]; truncated: boolean } {
+  const alternates: SitemapAlternate[] = [];
+  const prefixes = [...xml.matchAll(/xmlns:([\w-]+)\s*=\s*["']http:\/\/www\.w3\.org\/1999\/xhtml["']/gi)].map(m => m[1]);
+  for (const block of xml.matchAll(/<(?:\w+:)?url[\s>][\s\S]*?<\/(?:\w+:)?url>/gi)) {
+    const page = parseSitemapXml('<urlset>' + block[0] + '</urlset>').locs[0];
+    if (!page) continue;
+    for (const tag of block[0].matchAll(/<([\w-]+):link\b([^>]*?)\/?>/gi)) {
+      if (!prefixes.includes(tag[1])) continue;
+      const pairs = [...tag[2].matchAll(/([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)];
+      const get = (name: string) => pairs.find(p => p[1].toLowerCase() === name)?.slice(2).find(v => v !== undefined);
+      if (get('rel')?.toLowerCase() !== 'alternate' || get('hreflang') === undefined) continue;
+      if (alternates.length >= limit) return { alternates, truncated: true };
+      alternates.push({ page, href: decodeXml(get('href') ?? ''), lang: decodeXml(get('hreflang') ?? ''), source: 'sitemap' });
+    }
+  }
+  return { alternates, truncated: false };
+}
+
 /** Request headers for a URL; called again for every redirect hop (credentials stay on their host). */
 export type HeadersForUrl = (url: string) => Record<string, string>;
 
@@ -179,6 +201,8 @@ export async function loadSitemaps(
   const errors: string[] = [];
   const files: string[] = [];
   const urls = new Set<string>();
+  const alternates: SitemapAlternate[] = [];
+  let alternatesTruncated = false;
   let truncated = false;
   let attempts = 0;
   const fetchFile = async (url: string) => {
@@ -259,6 +283,11 @@ export async function loadSitemaps(
           if (normalizeForMatch(child)) queue.push({ url: child }); else errors.push(`Invalid child sitemap URL: ${child}`);
         }
       } else {
+        try {
+          const found = sitemapAlternates(xml, 20_000 - alternates.length);
+          alternates.push(...found.alternates);
+          alternatesTruncated ||= found.truncated;
+        } catch { alternatesTruncated = true; }
         for (const loc of parsed.locs) {
           if (urls.size >= maxUrls) {
             truncated = true;
@@ -273,7 +302,7 @@ export async function loadSitemaps(
     queue = queue.filter((q) => !seen.has(q.url));
   }
 
-  return { found: files.length > 0, url: rootUrl, files, urls: [...urls], truncated: truncated || errors.length > 0, errors, findings, discoveredBy };
+  return { found: files.length > 0, url: rootUrl, files, urls: [...urls], truncated: truncated || errors.length > 0, errors, findings, discoveredBy, alternates, alternatesTruncated };
 }
 
 /** Exact HTTP URL identity; redirects must be verified, not assumed. */

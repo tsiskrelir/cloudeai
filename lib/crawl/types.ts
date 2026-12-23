@@ -68,7 +68,7 @@ export interface ContentPassage {
   /** The text, whitespace collapsed. */
   t: string;
   /** spec: inside a table or definition list; teaser: an excerpt or card of another page. */
-  k?: 'spec' | 'teaser';
+  k?: 'spec' | 'teaser' | 'template' | 'legal';
 }
 
 export interface RedirectHop { url: string; status: number }
@@ -121,6 +121,8 @@ export interface CrawledPage {
   h2Count: number;
   lang: string | null;
   hreflangCount: number;
+  hreflangs?: HreflangAnnotation[];
+  hreflangsTruncated?: boolean;
   /** Words in the main content (navigation, header, footer and sidebars removed). */
   wordCount: number;
   /** SHA-1 of the normalised main content: equal hashes = identical content. */
@@ -147,3 +149,12 @@ export interface ResourceCheck {
   bytes: number | null;
   error?: string;
 }
+
+/** A declaration, preserving invalid raw values and the delivery method. */
+export interface HreflangAnnotation {
+  lang: string;
+  href: string;
+  source: 'html' | 'http' | 'sitemap';
+  inBody?: boolean;
+}
+export interface SitemapAlternate extends HreflangAnnotation { page: string }

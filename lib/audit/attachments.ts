@@ -5,9 +5,32 @@
 // signed and stay as they are; these helpers give the view that includes the
 // attached results, for the report, exports and counts.
 import type { AuditResult, VerificationCheck } from './types';
+import { effectiveIssues } from './renderIssues';
+import { calculateScore, SCORE_RULES } from './score';
+import { pageSpeedScore, computeCategoryScores, profileScore } from './categories';
+
+export const EFFECTIVE_SCORE_RULES = SCORE_RULES + ' Rendered findings replace HTML guesses when measured. Measured performance deducts up to 15 additional points (15% of the gap from a perfect performance score); mobile first, desktop fallback. Coverage is reported separately and an incomplete score is provisional.';
+
+/** The signed original remains untouched; views and exports derive identical results. */
+export function effectiveScore(result: AuditResult): number {
+  if (!result.checks && !result.rendered && !result.pageSpeed) return result.score;
+  const performance = pageSpeedScore(result);
+  return Math.max(0, calculateScore(effectiveIssues(result)) - (performance ? Math.round((100 - performance.score) * 0.15) : 0));
+}
+
+export function auditCoverage(result: AuditResult) {
+  const checks = effectiveChecks(result).filter(c => !c.id.startsWith('finding-') && c.status !== 'not-applicable');
+  const measured = checks.filter(c => ['passed', 'failed', 'warning'].includes(c.status)).length;
+  return { measured, applicable: checks.length, percent: checks.length ? Math.round(100 * measured / checks.length) : null, provisional: !checks.length || measured < checks.length };
+}
+
+export function auditMetrics(result: AuditResult) {
+  return { score: effectiveScore(result), summary: effectiveSummary(result), coverage: auditCoverage(result), profileScore: profileScore(computeCategoryScores(result)), rules: EFFECTIVE_SCORE_RULES };
+}
+
 
 function pageSpeedCheck(result: AuditResult): VerificationCheck | null {
-  const run = result.pageSpeed?.mobile ?? result.pageSpeed?.desktop;
+  const run = [result.pageSpeed?.mobile, result.pageSpeed?.desktop].find(r => r && !r.result.error) ?? result.pageSpeed?.mobile ?? result.pageSpeed?.desktop;
   if (!run) return null;
   const r = run.result;
   if (r.error) return { id: 'field-performance', label: 'Core Web Vitals / PageSpeed', status: 'not-tested', evidence: r.error };
@@ -29,7 +52,10 @@ function pageSpeedCheck(result: AuditResult): VerificationCheck | null {
 /** Verification checks with attached results applied. */
 export function effectiveChecks(result: AuditResult): VerificationCheck[] {
   const replacements = [pageSpeedCheck(result), ...(result.rendered?.check ? [result.rendered.check] : [])].filter((c): c is VerificationCheck => !!c);
-  return (result.checks ?? []).map((c) => replacements.find((r) => r.id === c.id) ?? c);
+  const base = (result.checks ?? []).filter(c => !c.id.startsWith('finding-'));
+  const findings = (Array.isArray(result.issues) ? effectiveIssues(result) : []).map((i, n): VerificationCheck => ({ id: 'finding-' + n + '-' + i.id, label: i.issue, status: i.status || 'failed', evidence: i.details || i.fix }));
+  const checks = base.map(c => replacements.find(r => r.id === c.id) ?? c);
+  return [...findings, ...checks, ...replacements.filter(r => !base.some(c => c.id === r.id))];
 }
 
 /** Summary counts matching effectiveChecks. */
@@ -37,5 +63,7 @@ export function effectiveSummary(result: AuditResult): AuditResult['summary'] {
   if (!result.checks) return result.summary;
   const checks = effectiveChecks(result);
   const n = (s: VerificationCheck['status']) => checks.filter((c) => c.status === s).length;
-  return { ...result.summary, totalChecks: checks.length, passedChecks: n('passed'), warnings: n('warning'), failedChecks: n('failed'), notTestedChecks: n('not-tested'), notApplicableChecks: n('not-applicable'), inconclusiveChecks: n('inconclusive') };
+  const issues = (Array.isArray(result.issues) ? effectiveIssues(result) : []).filter(i => i.status !== 'warning');
+  const count = (severity: string) => issues.filter(i => i.severity === severity).length;
+  return { ...result.summary, criticalIssues: count('critical'), highIssues: count('high'), mediumIssues: count('medium'), lowIssues: count('low'), totalChecks: checks.length, passedChecks: n('passed'), warnings: n('warning'), failedChecks: n('failed'), notTestedChecks: n('not-tested'), notApplicableChecks: n('not-applicable'), inconclusiveChecks: n('inconclusive') };
 }

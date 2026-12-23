@@ -9,6 +9,7 @@
 
 import { promises as fs } from 'fs';
 import path from 'path';
+import { requireProductionSecurity } from '../security/production';
 import { redisCommand, redisConfig } from './redis';
 
 export const SHARE_TTL_MS = 1000 * 60 * 60 * 24 * 30; // 30 days
@@ -33,6 +34,7 @@ let warnedEphemeral = false;
 
 /** Store a new share. Never overwrites an existing id. */
 export async function saveShare(id: string, payload: unknown): Promise<void> {
+  requireProductionSecurity();
   const entry: Entry = { payload, createdAt: Date.now() };
 
   if (redisConfig()) {
@@ -54,6 +56,7 @@ export async function saveShare(id: string, payload: unknown): Promise<void> {
 
 /** Load a share, or null when it does not exist or has expired. The id must already be validated. */
 export async function loadShare(id: string): Promise<unknown | null> {
+  requireProductionSecurity();
   if (redisConfig()) {
     const raw = await redisCommand(['GET', KEY_PREFIX + id]);
     if (typeof raw !== 'string') return null;
