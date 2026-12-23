@@ -3,6 +3,9 @@
 // depth, orphans, link score) and duplicate content. Pure functions.
 import type { CrawlRecord } from './engine';
 import type { LinkPosition } from './types';
+import { engineVerdict, ENGINES, ENGINE_STATUS_LABEL, type EngineStatus, type EngineVerdict } from './engineStatus';
+import type { ParsedRobots } from '../checks/robots';
+import type { SearchEngine } from './types';
 import { classifyProbe, siteProbeClass, assessSoft404, type MissingProbe, type ProbeClass } from './soft404';
 
 export interface AnchorCount { text: string; count: number }
@@ -41,6 +44,8 @@ export interface UrlRow {
   soft404: string | null;
   /** Indexing signals on this URL that contradict each other. */
   conflicts: string[];
+  /** Technical indexability per search engine (not proof of being indexed). */
+  engines: Record<SearchEngine, EngineVerdict>;
 }
 
 export type ConflictKind = 'robots' | 'canonical' | 'sitemap' | 'refresh';
@@ -82,6 +87,10 @@ export interface SiteAnalysis {
     soft404: Soft404Row[];
     /** Internal URLs that redirect to the start page (Google treats these as soft 404s). */
     toHome: { url: string; status: number; chain: string }[];
+    /** URLs per technical status, per search engine. */
+    engines: { engine: SearchEngine; counts: Record<EngineStatus, number> }[];
+    /** URLs whose status differs between Google and Bing (engine-specific robots rules or directives). */
+    engineDifferences: { url: string; google: EngineVerdict; bing: EngineVerdict }[];
     /** How the site answers URLs that cannot exist, per folder tested. */
     missingPages: {
       verdict: ProbeClass | 'untested';
@@ -124,6 +133,10 @@ export interface AnalyseOptions {
   complete?: boolean;
   /** The site's answer to a made-up URL (soft 404 check). */
   probes?: MissingProbe[];
+  /** robots.txt of the start host, for per-engine checks. */
+  robots?: ParsedRobots | null;
+  /** The crawl rendered JavaScript. */
+  rendered?: boolean;
   probeState?: { skippedByRobots: string[]; error?: string };
 }
 
@@ -332,6 +345,7 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
       wordCount: r.wordCount,
       responseMs: Math.max(0, r.ms),
       soft404: null,
+      engines: {} as Record<SearchEngine, EngineVerdict>,
       conflicts: [],
     };
   });
@@ -444,6 +458,18 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
     if (!end || end.key !== startKey) return false;
     try { return !HOME_LIKE.test(new URL(r.key).pathname); } catch { return false; }
   }).map((r) => ({ url: r.key, status: r.status, chain: [...r.redirects.map((h) => `${h.url} (${h.status})`), answer(r)?.key ?? ''].join(' → ') }));
+
+  // ---- indexability per engine ----
+  let robotsHost: string | null = null;
+  try { robotsHost = new URL(opts.startUrl).host; } catch { /* none */ }
+  const ectx = { robots: opts.robots ?? null, robotsHost, rendered: !!opts.rendered };
+  for (const r of records) {
+    const row = rowOf.get(r.key);
+    if (!row) continue;
+    for (const e of ENGINES) row.engines[e] = engineVerdict(r, e, ectx, { redirectTo: row.redirectTo, canonical: row.canonical, canonicalised: row.canonicalised, soft404: row.soft404 });
+  }
+  const engineBreakdown = ENGINES.map((engine) => ({ engine, counts: Object.fromEntries((Object.keys(ENGINE_STATUS_LABEL) as EngineStatus[]).map((s) => [s, rows.filter((x) => x.engines[engine]?.status === s).length])) as Record<EngineStatus, number> }));
+  const engineDifferences = rows.filter((x) => x.engines.google && x.engines.bing && x.engines.google.status !== x.engines.bing.status).map((x) => ({ url: x.url, google: x.engines.google, bing: x.engines.bing }));
 
   // ---- indexability: conflicting signals ----
   const conflicts: Conflict[] = [];
@@ -582,6 +608,8 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
       breakdown: [...breakdown.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count),
       soft404,
       toHome,
+      engines: engineBreakdown,
+      engineDifferences,
       missingPages: { verdict, probes: probes.map((p) => ({ url: p.url, base: p.base, status: p.status, finalUrl: p.finalUrl, chain: [...(p.chain ?? []).map((h) => `${h.url} (${h.status})`), `${p.finalUrl} (${p.status || 'no answer'})`], title: p.title, cls: p.verdict.cls, detail: p.verdict.detail })), skippedByRobots: opts.probeState?.skippedByRobots ?? [], error: opts.probeState?.error ?? null },
       conflicts,
     },

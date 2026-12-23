@@ -35,6 +35,8 @@ const UA: [UserAgentPreset, string][] = [
   ['chrome-desktop', 'Chrome on a desktop'],
   ['googlebot-smartphone', 'Googlebot Smartphone'],
   ['googlebot-desktop', 'Googlebot Desktop'],
+  ['bingbot-desktop', 'Bingbot Desktop'],
+  ['bingbot-smartphone', 'Bingbot Mobile'],
   ['custom', 'Custom user agent'],
 ];
 const RESOURCE_LABEL: [Exclude<ResourceKind, 'page'>, string][] = [['image', 'Images'], ['pdf', 'PDFs'], ['css', 'CSS files'], ['js', 'JavaScript files'], ['media', 'Video and audio'], ['other', 'Other files (ZIP, DOCX …)']];

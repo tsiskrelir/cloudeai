@@ -6,6 +6,7 @@ import type { CrawlRecord } from '@/lib/crawl/engine';
 import type { SiteAnalysis, UrlRow, ConflictKind } from '@/lib/crawl/analyze';
 import { isGenericAnchor } from '@/lib/crawl/analyze';
 import { PROBE_LABEL, type ProbeClass } from '@/lib/crawl/soft404';
+import { ENGINE_LABEL, ENGINE_STATUS_LABEL, type EngineStatus } from '@/lib/crawl/engineStatus';
 import type { LinkPosition } from '@/lib/crawl/types';
 import { btn, H2 } from '../shell/Brand';
 import { card, Url, Paged } from './ui';
@@ -72,6 +73,19 @@ export function Indexability({ a }: { a: SiteAnalysis }) {
           <p className="mt-2 mb-0 text-[13px] text-ink-muted">Detected by this crawl from page signals. Only Search Console (Google) or Bing Webmaster Tools can confirm that a search engine classified a page as a soft 404.</p>
         </div>
       </div>
+      <h3 className="mt-7 mb-2 text-[18px]">Google and Bing</h3>
+      <p className="mt-0 mb-3 text-ink-muted max-w-[85ch]">Technical indexability per search engine: robots.txt for Googlebot and bingbot, the robots meta tags and X-Robots-Tag values each engine reads (robots plus googlebot; robots plus bingbot and msnbot), status, redirects, canonical and soft 404 signals. Technically indexable means nothing stops the engine; it does not mean the URL is in its index. Check that with the search visibility tools below, Search Console or Bing Webmaster Tools.</p>
+      <div className={`${card} overflow-hidden`}>
+        <div className="overflow-x-auto">
+          <table className="data-table">
+            <thead><tr><th scope="col">Status</th>{ix.engines.map((e) => <th key={e.engine} scope="col" className="text-right">{ENGINE_LABEL[e.engine]}</th>)}</tr></thead>
+            <tbody>{(Object.keys(ENGINE_STATUS_LABEL) as EngineStatus[]).map((s) => (
+              <tr key={s}><td>{ENGINE_STATUS_LABEL[s]}</td>{ix.engines.map((e) => <td key={e.engine} className="text-right tabular-nums">{e.counts[s]}</td>)}</tr>
+            ))}</tbody>
+          </table>
+        </div>
+      </div>
+      {ix.engineDifferences.length > 0 && <p className="mt-2 mb-0"><a href="#finding-engine-differences">{ix.engineDifferences.length} URL{ix.engineDifferences.length === 1 ? '' : 's'} with a different status for Google and Bing</a></p>}
       <h3 className="mt-7 mb-2 text-[18px]">Conflicting signals ({ix.conflicts.length})</h3>
       {ix.conflicts.length === 0 ? <p className="m-0 text-good">No conflicting robots, canonical, sitemap or refresh signals found.</p> : (
         <>

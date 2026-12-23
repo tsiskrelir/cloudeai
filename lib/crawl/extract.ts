@@ -2,7 +2,7 @@
 // Turns a fetched HTML page into the compact record the crawler works with.
 import { createHash } from 'crypto';
 import { JSDOM } from 'jsdom';
-import type { CrawledPage, PageLink, PageResource, LinkPosition, ResourceKind, ContentBlock, PageDirectives, ContentPassage } from './types';
+import type { CrawledPage, PageLink, PageResource, LinkPosition, ResourceKind, ContentBlock, PageDirectives, ContentPassage, SearchEngine, EngineDirectives } from './types';
 import { normaliseText, minhash, fnv1a, PASSAGE_WORDS } from './hash';
 
 const MAX_LINKS = 1500;
@@ -110,12 +110,36 @@ function robotsFlags(values: string[]): { noindex: boolean; nofollow: boolean } 
   return { noindex: /\b(noindex|none)\b/.test(v), nofollow: /\b(nofollow|none)\b/.test(v) };
 }
 
-/** X-Robots-Tag values that apply to Google: unprefixed or googlebot-prefixed. */
-function headerRobots(header: string | string[] | undefined): string[] {
+/** Robots tokens of each engine (meta name or X-Robots-Tag prefix); "robots" and unprefixed values apply to all. */
+const ENGINE_TOKENS: Record<SearchEngine, string[]> = { google: ['googlebot'], bing: ['bingbot', 'msnbot'] };
+// Directive names that contain a colon themselves, so they are no user-agent prefix.
+const VALUE_WITH_COLON = /^(?:unavailable_after|max-snippet|max-image-preview|max-video-preview)\s*:/i;
+
+/** X-Robots-Tag split into its parts: [user agent or null, value]. */
+function headerParts(header: string | string[] | undefined): [string | null, string][] {
   const all = Array.isArray(header) ? header : header ? [header] : [];
-  return all.flatMap((h) => h.split(/,(?=\s*[a-z-]+\s*:)/i)).map((p) => p.trim())
-    .filter((p) => !/^[a-z-]+\s*:/i.test(p) || /^googlebot\s*:/i.test(p))
-    .map((p) => p.replace(/^googlebot\s*:/i, ''));
+  return all.flatMap((h) => h.split(/,(?=\s*[a-z][a-z0-9_-]*\s*:)/i)).map((p) => p.trim()).filter(Boolean).map((p): [string | null, string] => {
+    const m = p.match(/^([a-z][a-z0-9_-]*)\s*:\s*(.*)$/i);
+    return m && !VALUE_WITH_COLON.test(p) ? [m[1].toLowerCase(), m[2]] : [null, p];
+  });
+}
+
+/** X-Robots-Tag values that apply to one engine: unprefixed, or prefixed with one of its tokens. */
+function headerRobots(header: string | string[] | undefined, engine: SearchEngine = 'google'): string[] {
+  return headerParts(header).filter(([ua]) => ua === null || ENGINE_TOKENS[engine].includes(ua)).map(([, v]) => v);
+}
+
+/** Robots directives per engine from meta tags and X-Robots-Tag. */
+export function engineDirectives(meta: { name: string; content: string }[], header: string | string[] | undefined): Record<SearchEngine, EngineDirectives> {
+  const out = {} as Record<SearchEngine, EngineDirectives>;
+  for (const engine of Object.keys(ENGINE_TOKENS) as SearchEngine[]) {
+    const names = ['robots', ...ENGINE_TOKENS[engine]];
+    const m = meta.filter((t) => names.includes(t.name));
+    const h = headerParts(header).filter(([ua]) => ua === null || ENGINE_TOKENS[engine].includes(ua));
+    const flags = robotsFlags([...m.map((t) => t.content), ...h.map(([, v]) => v)]);
+    out[engine] = { ...flags, sources: [...m.map((t) => `meta ${t.name}: ${t.content}`), ...h.map(([ua, v]) => `X-Robots-Tag${ua ? ` ${ua}:` : ':'} ${v}`)] };
+  }
+  return out;
 }
 
 /** The page's main content: <main>/<article> when present, else the body without navigation, header, footer and sidebars. */
@@ -133,6 +157,8 @@ export interface ExtractInput {
   status: number;
   html: string;
   headers: Record<string, string | string[] | undefined>;
+  /** Whose directives decide noindex/nofollow: the crawl's user agent. Default Google. */
+  engine?: SearchEngine;
 }
 
 export function extractPage(input: ExtractInput): Omit<CrawledPage, 'url' | 'finalUrl' | 'status' | 'redirects' | 'contentType' | 'bytes' | 'ms' | 'isHtml'> {
@@ -140,13 +166,15 @@ export function extractPage(input: ExtractInput): Omit<CrawledPage, 'url' | 'fin
   const doc = dom.window.document;
   const base = doc.baseURI || input.finalUrl;
 
-  const metaTags = Array.from(doc.querySelectorAll('meta[name="robots" i], meta[name="googlebot" i]'));
-  const metaRobots = metaTags.map((m) => m.getAttribute('content') || '');
-  const fromMeta = robotsFlags(metaRobots);
-  const headerValues = headerRobots(input.headers['x-robots-tag']);
-  const fromHeader = robotsFlags(headerValues);
-  const noindex = fromMeta.noindex || fromHeader.noindex;
-  const nofollowPage = fromMeta.nofollow || fromHeader.nofollow;
+  // Robots meta for every engine; noindex/nofollow below are the crawl's engine (Google unless crawling as Bingbot).
+  const engine = input.engine ?? 'google';
+  const allMeta = Array.from(doc.querySelectorAll('meta[name]')).map((m) => ({ el: m, name: (m.getAttribute('name') || '').trim().toLowerCase(), content: clean(m.getAttribute('content')) }))
+    .filter((m) => m.name === 'robots' || Object.values(ENGINE_TOKENS).flat().includes(m.name));
+  const engines = engineDirectives(allMeta, input.headers['x-robots-tag']);
+  const metaTags = allMeta.filter((m) => m.name === 'robots' || ENGINE_TOKENS[engine].includes(m.name)).map((m) => m.el);
+  const headerValues = headerRobots(input.headers['x-robots-tag'], engine);
+  const noindex = engines[engine].noindex;
+  const nofollowPage = engines[engine].nofollow;
 
   const canonicalTags = Array.from(doc.querySelectorAll('link[rel~="canonical" i][href]'));
   let canonical = resolveUrl(canonicalTags[0]?.getAttribute('href'), base);
@@ -159,6 +187,8 @@ export function extractPage(input: ExtractInput): Omit<CrawledPage, 'url' | 'fin
   const directives: PageDirectives = {
     metaRobots: metaTags.map((m) => `${(m.getAttribute('name') || '').toLowerCase()}: ${clean(m.getAttribute('content'))}`),
     headerRobots: headerValues.map(clean),
+    headerRobotsAll: headerParts(input.headers['x-robots-tag']).map(([ua, v]) => clean(ua ? `${ua}: ${v}` : v)),
+    engines,
     canonicals: [...new Set([...canonicalTags.map((l) => resolveUrl(l.getAttribute('href'), base)).filter((u): u is string => !!u), ...headerCanonicals])],
     canonicalInBody: canonicalTags.some((l) => !!l.closest('body')),
     metaRefresh: refreshUrl,

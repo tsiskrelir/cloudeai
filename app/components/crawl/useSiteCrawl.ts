@@ -6,6 +6,7 @@ import { analyseSite, type SiteAnalysis } from '@/lib/crawl/analyze';
 import { buildFindings, type Finding } from '@/lib/crawl/findings';
 import { extractFromPage, JsSandbox, type ExtractionRule, type ExtractionValues } from '@/lib/crawl/extraction';
 import { toGraphML } from '@/lib/crawl/graphml';
+import { ENGINE_STATUS_LABEL } from '@/lib/crawl/engineStatus';
 import type { ContentDuplicates, DupInputPage } from '@/lib/crawl/duplicates';
 import { runDuplicateAnalysis, type DupJob } from '@/lib/crawl/dupClient';
 import { duplicateJson, duplicateRows } from '@/lib/crawl/dupExport';
@@ -103,7 +104,7 @@ export function useSiteCrawl() {
     const records = [...e.records.values()];
     const resources = [...e.resources.values()];
     if (!records.some((r) => r.ms !== 0)) return { records, analysis: null, findings: [], resources };
-    const analysis = analyseSite(records, { probes: e.probes, probeState: e.probeState, complete: e.complete, startUrl: e.info?.start || e.settings.startUrl, key: (u) => e.key(u), isInternal: e.scope.isInternal, sitemapKeys: e.sitemapKeys });
+    const analysis = analyseSite(records, { probes: e.probes, probeState: e.probeState, robots: e.robots, rendered: e.settings.fetch.render === 'js', complete: e.complete, startUrl: e.info?.start || e.settings.startUrl, key: (u) => e.key(u), isInternal: e.scope.isInternal, sitemapKeys: e.sitemapKeys });
     const findings = buildFindings(records, analysis, resources, { mode: e.settings.mode, dup: dup ? { result: dup, threshold: dupThreshold } : null });
     return { records, analysis, findings, resources };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -145,8 +146,8 @@ export function useSiteCrawl() {
     const rows = derived.analysis?.rows ?? [];
     if (what === 'urls') {
       download(name('urls', 'csv'), toCsv([
-        ['URL', 'Status', 'Indexable', 'Reason', 'Soft 404 signal', 'Conflicting signals', 'Title', 'Meta description', 'H1', 'Canonical', 'Redirects to', 'Click depth', 'Inlinks', 'Unique linking pages', 'Follow inlinks', 'Nofollow inlinks', 'Outlinks', 'External outlinks', 'Link score', 'Top anchors', 'In sitemap', 'Orphan', 'Words', 'Response ms'],
-        ...rows.map((r) => { const rec = e.records.get(r.url); return [r.url, r.statusLabel, r.indexable ? 'yes' : 'no', r.reason ?? '', r.soft404 ?? '', r.conflicts.join(' | '), rec?.title ?? '', rec?.metaDescription ?? '', rec?.h1[0] ?? '', r.canonical ?? '', r.redirectTo ?? '', r.depth === null ? '' : String(r.depth), String(r.inlinks), String(r.uniqueInlinks), String(r.followInlinks), String(r.nofollowInlinks), String(r.outlinks), String(r.externalOutlinks), String(r.linkScore), r.anchors.map((a) => `${a.text} (${a.count})`).join(' | '), r.inSitemap ? 'yes' : 'no', r.orphan ? 'yes' : 'no', String(r.wordCount), String(r.responseMs)]; }),
+        ['URL', 'Status', 'Indexable', 'Reason', 'Google: technical status', 'Google: why', 'Bing: technical status', 'Bing: why', 'Soft 404 signal', 'Conflicting signals', 'Title', 'Meta description', 'H1', 'Canonical', 'Redirects to', 'Click depth', 'Inlinks', 'Unique linking pages', 'Follow inlinks', 'Nofollow inlinks', 'Outlinks', 'External outlinks', 'Link score', 'Top anchors', 'In sitemap', 'Orphan', 'Words', 'Response ms'],
+        ...rows.map((r) => { const rec = e.records.get(r.url); return [r.url, r.statusLabel, r.indexable ? 'yes' : 'no', r.reason ?? '', ENGINE_STATUS_LABEL[r.engines.google?.status ?? 'not-tested'], r.engines.google?.reason ?? '', ENGINE_STATUS_LABEL[r.engines.bing?.status ?? 'not-tested'], r.engines.bing?.reason ?? '', r.soft404 ?? '', r.conflicts.join(' | '), rec?.title ?? '', rec?.metaDescription ?? '', rec?.h1[0] ?? '', r.canonical ?? '', r.redirectTo ?? '', r.depth === null ? '' : String(r.depth), String(r.inlinks), String(r.uniqueInlinks), String(r.followInlinks), String(r.nofollowInlinks), String(r.outlinks), String(r.externalOutlinks), String(r.linkScore), r.anchors.map((a) => `${a.text} (${a.count})`).join(' | '), r.inSitemap ? 'yes' : 'no', r.orphan ? 'yes' : 'no', String(r.wordCount), String(r.responseMs)]; }),
       ]), 'text/csv;charset=utf-8');
     } else if (what === 'links') {
       const rowOf = new Map(rows.map((r) => [r.url, r]));

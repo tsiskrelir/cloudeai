@@ -3,10 +3,10 @@
 // Soft 404 check for a single-page audit: the page's own signals, and how the
 // site answers URLs that cannot exist in the root and in the page's folder.
 import { randomUUID } from 'crypto';
-import { extractPage } from '@/lib/crawl/extract';
-import { crawlPage } from '@/lib/crawl/fetchPage';
-import { isAllowed, type ParsedRobots } from '@/lib/checks/robots';
-import { assessSoft404, classifyProbe, probePath, siteProbeClass, toProbe, type ProbeClass, type Soft404Result } from '@/lib/crawl/soft404';
+import { extractPage } from '../crawl/extract';
+import { crawlPage } from '../crawl/fetchPage';
+import { isAllowed, type ParsedRobots } from '../checks/robots';
+import { assessSoft404, classifyProbe, probePath, siteProbeClass, toProbe, type ProbeClass, type Soft404Result } from '../crawl/soft404';
 
 export interface SinglePageSoft404 {
   verdict: ProbeClass | 'untested';

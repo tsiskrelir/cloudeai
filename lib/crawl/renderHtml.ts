@@ -6,7 +6,7 @@ import type { HTTPRequest, HTTPResponse } from 'puppeteer-core';
 import { launchBrowser } from '../render/renderPage';
 import { startSafeProxy } from '../render/safeProxy';
 import { extractPage } from './extract';
-import { headersFor, userAgentFor, pool } from './fetchPage';
+import { headersFor, userAgentFor, engineFor, pool } from './fetchPage';
 import type { CrawledPage, FetchConfig, RedirectHop } from './types';
 
 const MOBILE = { width: 412, height: 823, deviceScaleFactor: 1, isMobile: true, hasTouch: true };
@@ -41,12 +41,20 @@ export async function renderPages(urls: string[], config: FetchConfig): Promise<
         });
         // The main document's last response, kept even when waiting for the network times out.
         let mainResponse: HTTPResponse | null = null;
-        page.on('response', (r: HTTPResponse) => { if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) mainResponse = r; });
+        // Scripts that failed: the rendered page may be missing what they would have added.
+        const failedScripts: string[] = [];
+        page.on('response', (r: HTTPResponse) => {
+          if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) mainResponse = r;
+          else if (r.request().resourceType() === 'script' && r.status() >= 400) failedScripts.push(`${r.url()} (HTTP ${r.status()})`);
+        });
+        page.on('requestfailed', (req: HTTPRequest) => { if (req.resourceType() === 'script') failedScripts.push(`${req.url()} (${req.failure()?.errorText ?? 'failed'})`); });
         let response: HTTPResponse | null = null;
+        const notes: string[] = [];
         try {
           response = await page.goto(url, { waitUntil: 'networkidle2', timeout: 20_000 });
         } catch (e) {
           if (!/timeout/i.test(String((e as Error)?.message))) throw e;
+          notes.push('The network was still busy after 20 s: the page was read as it was, and the render may be incomplete');
         }
         response ??= mainResponse;
         if (!response) throw new Error('No response for the page within 20 s');
@@ -65,9 +73,11 @@ export async function renderPages(urls: string[], config: FetchConfig): Promise<
             html = await page.content();
           }
           out.bytes = Buffer.byteLength(html);
-          Object.assign(out, extractPage({ url, finalUrl: out.finalUrl, status: out.status, html, headers }));
+          Object.assign(out, extractPage({ url, finalUrl: out.finalUrl, status: out.status, html, headers, engine: engineFor(config) }));
           if (config.includeHtml) out.html = html.length > HTML_KEEP ? html.slice(0, HTML_KEEP) : html;
         }
+        if (failedScripts.length) notes.push(`${failedScripts.length} script${failedScripts.length === 1 ? '' : 's'} failed to load: ${failedScripts.slice(0, 5).join(', ')}${failedScripts.length > 5 ? ' …' : ''}`);
+        if (notes.length) { out.renderIncomplete = true; out.renderNotes = notes; }
       } catch (e) {
         out.error = e instanceof Error ? e.message : 'Rendering failed';
       } finally {

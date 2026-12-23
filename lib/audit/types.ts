@@ -169,6 +169,8 @@ export interface TechnicalData {
     hasNoindex: boolean;
     hasNofollow: boolean;
     xRobotsTag: string | null;
+    /** Directives per search engine (robots + googlebot; robots + bingbot and msnbot). */
+    engines?: Record<import('@/lib/crawl/types').SearchEngine, import('@/lib/crawl/types').EngineDirectives>;
   };
 
   robotsTxt: {
@@ -187,6 +189,8 @@ export interface TechnicalData {
     blocksAll: boolean;
     /** robots.txt disallows this page for Googlebot. */
     blocksPage?: boolean;
+    /** robots.txt disallows this page for bingbot. */
+    blocksBingbot?: boolean;
     hasSitemap: boolean;
     sitemaps?: string[];
   };

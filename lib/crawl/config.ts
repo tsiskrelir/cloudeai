@@ -3,7 +3,7 @@
 import type { CrawlAuth, FetchConfig, UserAgentPreset } from './types';
 import { checkAuth } from './fetchPage';
 
-const PRESETS: UserAgentPreset[] = ['chrome-mobile', 'chrome-desktop', 'googlebot-smartphone', 'googlebot-desktop', 'custom'];
+const PRESETS: UserAgentPreset[] = ['chrome-mobile', 'chrome-desktop', 'googlebot-smartphone', 'googlebot-desktop', 'bingbot-desktop', 'bingbot-smartphone', 'custom'];
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.slice(0, max) : undefined);
 
 export function parseFetchConfig(raw: unknown): { config: FetchConfig; error?: string } {

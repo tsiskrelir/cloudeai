@@ -1,7 +1,12 @@
 // lib/crawl/types.ts
 // Shared by the crawl API (server) and the crawler running in the browser.
 
-export type UserAgentPreset = 'chrome-mobile' | 'chrome-desktop' | 'googlebot-smartphone' | 'googlebot-desktop' | 'custom';
+export type UserAgentPreset = 'chrome-mobile' | 'chrome-desktop' | 'googlebot-smartphone' | 'googlebot-desktop' | 'bingbot-desktop' | 'bingbot-smartphone' | 'custom';
+
+/** The search engines whose directives are read separately. */
+export type SearchEngine = 'google' | 'bing';
+/** Robots directives that apply to one search engine, and where they came from. */
+export interface EngineDirectives { noindex: boolean; nofollow: boolean; sources: string[] }
 export type ResourceKind = 'page' | 'image' | 'pdf' | 'css' | 'js' | 'media' | 'other';
 export type LinkPosition = 'nav' | 'header' | 'footer' | 'aside' | 'content';
 
@@ -72,8 +77,12 @@ export interface RedirectHop { url: string; status: number }
 export interface PageDirectives {
   /** meta robots / googlebot values, prefixed with the tag name, e.g. "robots: noindex". */
   metaRobots: string[];
-  /** X-Robots-Tag values that apply to Google. */
+  /** X-Robots-Tag values that apply to the crawl's engine (Google unless crawling as Bingbot). */
   headerRobots: string[];
+  /** Every X-Robots-Tag value as sent, prefixes included ("bingbot: noindex"). */
+  headerRobotsAll?: string[];
+  /** Directives per search engine: generic tags plus the engine's own (googlebot; bingbot and msnbot). */
+  engines?: Record<SearchEngine, EngineDirectives>;
   /** Every distinct canonical URL: <link rel=canonical> tags, then the HTTP Link header. */
   canonicals: string[];
   /** A canonical <link> sits in <body>, where Google ignores it. */
@@ -95,6 +104,9 @@ export interface CrawledPage {
   ms: number;
   error?: string;
   rendered?: boolean;
+  /** The JavaScript render may be incomplete (timeout, failed scripts); renderNotes say why. */
+  renderIncomplete?: boolean;
+  renderNotes?: string[];
 
   isHtml: boolean;
   /** noindex from meta robots or X-Robots-Tag. */

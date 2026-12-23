@@ -12,6 +12,7 @@ import { ReportNav, VersionLine, ReportCta, type NavGroup } from '../shell/Repor
 import { CHIP, card, kb, path, Url, Cell, Paged } from './ui';
 import { Indexability, LinkGraph, LinkExplorer, Anchors } from './SiteStructure';
 import { DuplicateContent } from './DuplicateContent';
+import { ENGINES, ENGINE_LABEL, ENGINE_STATUS_LABEL } from '@/lib/crawl/engineStatus';
 import type { ContentDuplicates } from '@/lib/crawl/duplicates';
 import { pairCountAt } from '@/lib/crawl/duplicates';
 
@@ -177,6 +178,8 @@ function UrlDetail({ row, rec, values, rules, onAudit }: { row: UrlRow; rec?: Cr
           <dt className="text-ink-muted">H1</dt><dd className="m-0">{rec?.h1.join(' | ') || '—'}</dd>
           <dt className="text-ink-muted">Canonical</dt><dd className="m-0">{row.canonical ? <Url u={row.canonical} full /> : '—'}{row.canonicalised ? ' (another page)' : ''}</dd>
           {row.redirectTo && <><dt className="text-ink-muted">Redirects to</dt><dd className="m-0"><Url u={row.redirectTo} full /> ({rec?.redirects.map((h) => h.status).join(' → ')})</dd></>}
+          {ENGINES.map((e) => row.engines[e] && <React.Fragment key={e}><dt className="text-ink-muted">{ENGINE_LABEL[e]}</dt><dd className="m-0"><span className={row.engines[e].status === 'indexable' ? 'text-good' : row.engines[e].status === 'not-tested' || row.engines[e].status === 'inconclusive' ? '' : 'text-bad'}>{ENGINE_STATUS_LABEL[row.engines[e].status]}</span> · <span className="text-ink-muted">{row.engines[e].reason}</span></dd></React.Fragment>)}
+          {rec?.renderIncomplete && <><dt className="text-ink-muted">Render</dt><dd className="m-0 text-[#6B4300]">{rec.renderNotes?.join('; ')}</dd></>}
           <dt className="text-ink-muted">In sitemap</dt><dd className="m-0">{row.inSitemap ? 'Yes' : 'No'}</dd>
           <dt className="text-ink-muted">Language</dt><dd className="m-0">{rec?.lang || '—'}{rec?.hreflangCount ? ` · ${rec.hreflangCount} hreflang` : ''}</dd>
           <dt className="text-ink-muted">Content links</dt><dd className="m-0">{row.contentInlinks} of {row.inlinks} inlinks are in the page content (not menus or footers)</dd>
@@ -336,7 +339,7 @@ function Resources({ resources }: { resources: Res[] }) {
 /* ---------------------------------------------------------------- settings */
 
 function SettingsUsed({ s, info }: { s: CrawlSettings; info: CrawlStartInfo | null }) {
-  const ua: Record<string, string> = { 'chrome-mobile': 'Chrome on a phone', 'chrome-desktop': 'Chrome on a desktop', 'googlebot-smartphone': 'Googlebot Smartphone', 'googlebot-desktop': 'Googlebot Desktop', custom: `Custom: ${s.fetch.customUserAgent || ''}` };
+  const ua: Record<string, string> = { 'chrome-mobile': 'Chrome on a phone', 'chrome-desktop': 'Chrome on a desktop', 'googlebot-smartphone': 'Googlebot Smartphone', 'googlebot-desktop': 'Googlebot Desktop', 'bingbot-desktop': 'Bingbot Desktop', 'bingbot-smartphone': 'Bingbot Mobile', custom: `Custom: ${s.fetch.customUserAgent || ''}` };
   const items: [string, React.ReactNode][] = [
     ['Mode', s.mode === 'spider' ? `Follow links from ${s.startUrl}` : s.mode === 'sitemap' ? `Sitemap only${s.sitemapUrl ? ` (${s.sitemapUrl})` : ''}` : `URL list (${s.urlList.length})`],
     ['Crawler', `${ua[s.fetch.userAgent]} · ${s.fetch.render === 'js' ? 'JavaScript rendered' : 'HTML only'}`],

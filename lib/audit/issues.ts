@@ -87,6 +87,11 @@ export function collectIssues(data: PageAnalysis, sourceUrl = ''): AuditIssue[] 
   // Robots
   if (technical.robots.hasNoindex) issues.push({ id: 'noindex', severity: 'critical', category: 'Technical', issue: 'Page blocked from indexing (noindex)', location: technical.robots.meta && /noindex|none/.test(technical.robots.meta) ? `<meta name="robots" content="${technical.robots.meta}">` : technical.robots.xRobotsTag ? `X-Robots-Tag: ${technical.robots.xRobotsTag}` : '<meta name="googlebot">', fix: 'Remove noindex if page should be indexed', details: `${SEVERITY_PHRASES.critical} noindex meta tag blocks page indexing in Google. Page will not appear in search results!` });
 
+  // Bing reads robots plus bingbot/msnbot tags and its own robots.txt group.
+  const bing = technical.robots.engines?.bing;
+  if (bing?.noindex && !technical.robots.hasNoindex) issues.push({ id: 'bing-noindex', severity: 'high', category: 'Technical', issue: 'Page is noindex for Bing only', location: bing.sources.filter((s) => /noindex|none/i.test(s)).join('; '), fix: 'Remove the bingbot or msnbot noindex if the page should appear in Bing (and in search tools that use Bing results)', details: 'A bingbot, msnbot or "bingbot:" X-Robots-Tag directive keeps the page out of Bing while Google may index it.' });
+  if (technical.robotsTxt?.blocksBingbot && !technical.robotsTxt.blocksPage) issues.push({ id: 'robots-blocks-bingbot', severity: 'high', category: 'Technical', issue: 'robots.txt blocks this page for bingbot only', location: '/robots.txt', fix: 'Allow bingbot to crawl the page if it should appear in Bing', details: 'The bingbot group in robots.txt disallows this URL while Googlebot may crawl it.' });
+
   // llms.txt - NOTE: This check is now done in the API route after actual fetch
   // The issue is added there to avoid false positives when llms.txt exists but wasn't fetched yet
 
