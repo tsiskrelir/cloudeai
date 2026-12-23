@@ -16,6 +16,8 @@ import { CHIP, card, kb, path, Url, Cell, Paged } from './ui';
 import { Indexability, LinkGraph, LinkExplorer, Anchors } from './SiteStructure';
 import { DuplicateContent } from './DuplicateContent';
 import { SearchVisibility } from './SearchVisibility';
+import { FileTypes, StructureTree, MetaHealth } from './SiteOverview';
+import { metaOverview } from '@/lib/crawl/overview';
 import { CrawlCoverage, type Coverage } from './CrawlCoverage';
 import { ENGINES, ENGINE_LABEL, ENGINE_STATUS_LABEL } from '@/lib/crawl/engineStatus';
 import type { ContentDuplicates } from '@/lib/crawl/duplicates';
@@ -408,13 +410,18 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
   const ticks: [string, number, string][] = [['#FF6B45', errors, 'errors'], ['#FFD25E', redirects, 'redirects'], ['#6373BD', other, 'not indexable, blocked or not crawled'], ['#99FF00', indexable, 'indexable']];
   const tickTotal = Math.max(1, rows.length);
   const fixCount = findings.filter((f) => f.severity !== 'advice').length;
+  const metaProblems = useMemo(() => {
+    if (!analysis) return 0;
+    const ok = new Set(rows.filter((r) => r.indexable).map((r) => r.url));
+    return metaOverview(records.values(), (r) => ok.has(r.key)).rows.filter((r) => r.titleProblems.some((p) => p === 'missing' || p === 'duplicate') || r.descriptionProblems.some((p) => p === 'missing' || p === 'duplicate')).length;
+  }, [analysis, rows, records]);
 
   const nav: NavGroup[] = [
     { items: [{ id: 'overview', label: 'Overview' }, { id: 'findings', label: 'Issues found', count: fixCount, alert: fixCount > 0 }] },
-    { title: 'Crawl', items: [{ id: 'urls', label: 'All URLs', count: rows.length }, { id: 'resources', label: 'Files', count: resources.length || undefined }, { id: 'hreflang', label: 'Hreflang', count: hreflang?.problems.length || undefined }, { id: 'crawl-history', label: 'Crawl comparison' }, { id: 'settings', label: 'Settings' }] },
+    { title: 'Crawl', items: [{ id: 'urls', label: 'All URLs', count: rows.length }, { id: 'file-types', label: 'File types' }, { id: 'resources', label: 'Files', count: resources.length || undefined }, { id: 'hreflang', label: 'Hreflang', count: hreflang?.problems.length || undefined }, { id: 'crawl-history', label: 'Crawl comparison' }, { id: 'settings', label: 'Settings' }] },
     { title: 'Crawl', items: [{ id: 'coverage', label: 'Coverage', count: coverage ? coverage.counts.failed + coverage.counts.skipped || undefined : undefined, alert: !!coverage && coverage.state !== 'complete' && coverage.state !== 'running' }] }, { title: 'Indexing', items: [{ id: 'search-visibility', label: 'Search visibility' }, { id: 'indexability', label: 'Indexability', count: analysis?.indexability.conflicts.length || undefined, alert: !!analysis && (analysis.indexability.soft404.length > 0 || ['soft-404', 'redirect-home', 'redirect'].includes(analysis.indexability.missingPages.verdict)) }] },
-    { title: 'Site structure', items: [{ id: 'linking', label: 'Internal linking' }, ...(analysis?.internal.orphans.length ? [{ id: 'finding-orphans', label: 'Orphan pages', count: analysis.internal.orphans.length, alert: true }] : []), { id: 'linkgraph', label: 'Link graph' }, { id: 'links', label: 'All links' }, { id: 'anchors', label: 'Anchor texts' }] },
-    { title: 'Content', items: [{ id: 'duplicate-content', label: 'Duplicate content', count: dup ? pairCountAt(dup, dupThreshold) || undefined : undefined }, { id: 'duplicates', label: 'Duplicate overview', count: findings.filter((f) => f.group === 'duplicates').reduce((n, f) => n + (f.severity === 'advice' ? 0 : 1), 0) || undefined }, { id: 'extraction', label: 'Custom extraction', count: rules.length ? `${rules.length} rule${rules.length > 1 ? 's' : ''}` : undefined }] },
+    { title: 'Site structure', items: [{ id: 'site-tree', label: 'Folder tree' }, { id: 'linking', label: 'Internal linking' }, ...(analysis?.internal.orphans.length ? [{ id: 'finding-orphans', label: 'Orphan pages', count: analysis.internal.orphans.length, alert: true }] : []), { id: 'linkgraph', label: 'Link graph' }, { id: 'links', label: 'All links' }, { id: 'anchors', label: 'Anchor texts' }] },
+    { title: 'Content', items: [{ id: 'meta-health', label: 'Titles & descriptions', count: metaProblems || undefined, alert: metaProblems > 0 }, { id: 'duplicate-content', label: 'Duplicate content', count: dup ? pairCountAt(dup, dupThreshold) || undefined : undefined }, { id: 'duplicates', label: 'Duplicate overview', count: findings.filter((f) => f.group === 'duplicates').reduce((n, f) => n + (f.severity === 'advice' ? 0 : 1), 0) || undefined }, { id: 'extraction', label: 'Custom extraction', count: rules.length ? `${rules.length} rule${rules.length > 1 ? 's' : ''}` : undefined }] },
   ];
   const pick = (id: string) => {
     setActive(id);
@@ -460,7 +467,7 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
         {running && <div className="max-w-[1360px] mx-auto mt-3 h-1.5 bg-line-row rounded-full overflow-hidden" aria-hidden><div className="h-full bg-ink transition-all" style={{ width: `${Math.min(100, pct)}%` }} /></div>}
       </header>
 
-      <div className="max-w-[1360px] mx-auto px-[clamp(16px,2.6vw,40px)] pt-6 pb-14 flex gap-10 items-start">
+      <div className="max-w-[1360px] mx-auto px-[clamp(16px,2.6vw,40px)] pt-6 pb-14 flex flex-col gap-6 min-[901px]:flex-row min-[901px]:gap-10 min-[901px]:items-start">
         <ReportNav groups={nav} active={active} onPick={pick} onActive={setActive} />
         <main className="flex-1 min-w-0 flex flex-col gap-10">
           <section id="overview" className="scroll-mt-4 bg-ink text-white rounded-[14px] p-[clamp(20px,2.8vw,36px)]">
@@ -495,13 +502,16 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
           </section>}
           {analysis && <CrawlHistory runId={runId} settings={settings} info={info} rows={rows} records={records} findings={findings} coverage={coverage} running={running} />}
           <UrlTable rows={rows} records={records} extraction={extraction} rules={rules} onAudit={onAudit} />
+          {rows.length > 0 && <FileTypes records={records} rows={rows} resources={resources} />}
           {coverage && <CrawlCoverage c={coverage} onRetry={onRetryFailed} busy={running} />}
           {analysis && <Indexability a={analysis} />}
           {analysis && <SearchVisibility host={(() => { try { return new URL(info?.start || settings.startUrl).host; } catch { return 'site'; } })()} rows={rows} onExport={() => onExport('visibility')} />}
+          {rows.length > 0 && <StructureTree records={records} rows={rows} />}
           {analysis && <Linking a={analysis} rows={rows} />}
           {analysis && <LinkGraph a={analysis} onDownload={() => onExport('graphml')} />}
           {analysis && <LinkExplorer records={records} rows={rows} keyOf={keyOf} isInternal={isInternal} />}
           {analysis && <Anchors a={analysis} />}
+          {analysis && <MetaHealth records={records} rows={rows} />}
           {analysis && <DuplicateContent dup={dup} busy={dupBusy} error={dupError} threshold={dupThreshold} onThreshold={onDupThreshold} records={records} rows={rows} complete={complete} onExport={onExport} />}
           {analysis && <Duplicates a={analysis} findings={findings} />}
           <Extraction rules={rules} extraction={extraction} rows={rows} />

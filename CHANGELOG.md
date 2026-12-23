@@ -3,6 +3,18 @@
 All notable changes to the SEO Audit Tool. Versions follow the `version` in
 `package.json`, which the interface, `/api/health` and exported reports show.
 
+## 1.9.0 — 2026-12-23
+
+### Single-page report
+- "Scores by area" is now a full-width table. The page-type checklist and site profiles moved into a new section, **About this page**, with three cards: what is expected on this kind of page (Found, Missing or Unclear), page facts (words, images, schema, links, readability) and points to check for the detected kind of site.
+- Fixed the phone layout of the single-page and crawl reports: below 900 px the section picker sits above the report instead of squeezing it to a few pixels.
+
+### Site crawl
+- **File types found**: a bar chart of unique URLs by type (HTML pages, images, CSS, JavaScript, PDF, fonts, media, documents, other), with known total size per type and a table view.
+- **Site structure**: a folder tree of the crawled URLs. Each folder shows how many URLs it holds and their state (indexable, noindex, redirect, error); folders open and close, with Expand all and Collapse all.
+- **Titles and meta descriptions**: counts of missing, duplicate, too long and too short titles and descriptions, and descriptions that repeat the title, on indexable pages. Pick a count to list those pages; search and CSV export.
+- New issues: titles over 60 or under 30 characters, descriptions over 160 or under 70 characters, and descriptions identical to the title. Limits match the single-page audit.
+
 ## 1.8.0 — 2026-12-23
 
 - Conservative structurally evidenced boilerplate exclusion; repeated substantive passages remain comparable.

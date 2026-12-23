@@ -9,6 +9,7 @@ import { clustersAt, pairsAt, type ContentDuplicates } from './duplicates';
 import { pairStatus } from './dupExport';
 import { PROBE_LABEL } from './soft404';
 import { ENGINE_STATUS_LABEL } from './engineStatus';
+import { metaOverview, META_LIMITS, type MetaProblem } from './overview';
 
 export type FindingSeverity = 'critical' | 'high' | 'medium' | 'low' | 'advice';
 export type FindingGroup = 'links' | 'duplicates' | 'indexing' | 'content' | 'resources' | 'international';
@@ -115,6 +116,17 @@ export function buildFindings(records: CrawlRecord[], a: SiteAnalysis, resources
   add({ id: 'duplicate-descriptions', severity: 'low', group: 'duplicates', title: `${plural(dupD.reduce((n, g) => n + g.urls.length, 0), 'indexable page')} share a meta description`, fix: 'Write a unique description for each page', why: 'Repeated descriptions are usually replaced by Google and suggest template text.', columns: ['Description', 'Pages', 'URLs'], rows: dupD.map((g) => [g.value, String(g.urls.length), g.urls.join('\n')]), count: dupD.reduce((n, g) => n + g.urls.length, 0) , rowUnit: 'group of pages with the same description' });
   const noH1 = indexable.filter((r) => !r.h1.length);
   add({ id: 'missing-h1', severity: 'low', group: 'content', title: `${plural(noH1.length, 'indexable page')} without an H1`, fix: 'Add one main heading that names the topic', why: 'The main heading helps readers and search engines confirm what the page is about.', columns: ['URL'], rows: noH1.map((r) => [r.key]) });
+  // Lengths, with the same limits as the single-page audit and the Titles and meta descriptions section.
+  const meta = metaOverview(indexable, () => true);
+  const L = META_LIMITS;
+  const withProblem = (field: 'titleProblems' | 'descriptionProblems', p: MetaProblem) => meta.rows.filter((r) => r[field].includes(p));
+  const longT = withProblem('titleProblems', 'too-long'), shortT = withProblem('titleProblems', 'too-short');
+  const longD = withProblem('descriptionProblems', 'too-long'), shortD = withProblem('descriptionProblems', 'too-short'), sameD = withProblem('descriptionProblems', 'same-as-title');
+  add({ id: 'long-titles', severity: 'low', group: 'content', title: `${plural(longT.length, 'indexable page')} with a title over ${L.titleMax} characters`, fix: 'Put the topic and the brand first and keep the title within about 60 characters', why: 'Google cuts titles by pixel width (around 600 px) and often rewrites long ones; the end of the title is then lost.', columns: ['URL', 'Title', 'Characters'], rows: longT.map((r) => [r.url, r.title ?? '', String(r.titleLength)]) });
+  add({ id: 'short-titles', severity: 'advice', group: 'content', title: `${plural(shortT.length, 'indexable page')} with a title under ${L.titleMin} characters`, fix: 'Describe the page more fully: topic, qualifier and brand', why: 'Very short titles often say too little to win the click, and Google may replace them with text from the page.', columns: ['URL', 'Title', 'Characters'], rows: shortT.map((r) => [r.url, r.title ?? '', String(r.titleLength)]) });
+  add({ id: 'long-descriptions', severity: 'advice', group: 'content', title: `${plural(longD.length, 'indexable page')} with a meta description over ${L.descMax} characters`, fix: 'Put the key information in the first 150 characters', why: 'Google shows roughly 150-160 characters on desktop and fewer on phones; the rest is cut.', columns: ['URL', 'Description', 'Characters'], rows: longD.map((r) => [r.url, r.description ?? '', String(r.descriptionLength)]) });
+  add({ id: 'short-descriptions', severity: 'advice', group: 'content', title: `${plural(shortD.length, 'indexable page')} with a meta description under ${L.descMin} characters`, fix: 'Sum up what the page offers and why to click, in about 120-160 characters', why: 'Short descriptions are often replaced by Google with text taken from the page.', columns: ['URL', 'Description', 'Characters'], rows: shortD.map((r) => [r.url, r.description ?? '', String(r.descriptionLength)]) });
+  add({ id: 'description-same-as-title', severity: 'advice', group: 'content', title: `${plural(sameD.length, 'indexable page')} whose meta description repeats the title`, fix: 'Write a description that adds to the title: what the page offers and why to click', why: 'A description identical to the title wastes the snippet and is usually rewritten by Google.', columns: ['URL', 'Text'], rows: sameD.map((r) => [r.url, r.title ?? '']) });
   const dupH = a.duplicates.h1s;
   add({ id: 'duplicate-h1', severity: 'low', group: 'duplicates', title: `${plural(dupH.reduce((n, g) => n + g.urls.length, 0), 'indexable page')} share an H1`, fix: 'Make the main heading specific to each page', why: 'Identical main headings on different pages blur which page answers which query.', columns: ['H1', 'Pages', 'URLs'], rows: dupH.map((g) => [g.value, String(g.urls.length), g.urls.join('\n')]), count: dupH.reduce((n, g) => n + g.urls.length, 0) , rowUnit: 'group of pages with the same H1' });
 

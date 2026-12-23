@@ -152,6 +152,7 @@ export function auditNav(r: AuditResult): NavGroup[] {
       { id: 'overview', label: 'Overview' },
       { id: 'issues', label: 'Issues found', count: issues.length },
       { id: 'areas', label: 'Scores by area', count: areas },
+      { id: 'page-profile', label: 'About this page' },
       { id: 'sec-passed', label: 'Verification status', count: `${summary.passedChecks} passed` },
     ] },
     { title: 'Crawling', items: [
@@ -332,16 +333,39 @@ export function FixFirst({ r, ignored, toggleIgnore }: { r: AuditResult; ignored
 
 const WEIGHT = ['Not relevant', 'Minor', 'Normal', 'Major'];
 
+const H3 = ({ children }: { children: React.ReactNode }) => (
+  <h3 className="m-0 font-display font-bold text-[19px] leading-snug" style={{ fontStretch: '112%' }}>{children}</h3>
+);
+const panel = 'bg-white border border-line rounded-[14px] p-[clamp(16px,2vw,24px)] min-w-0';
+const MET = {
+  true: { label: 'Found', cls: 'bg-[#E9F7DF] text-good' },
+  false: { label: 'Missing', cls: 'bg-[#FFF1EC] text-bad' },
+  unclear: { label: 'Unclear', cls: 'bg-[#EEF0F6] text-ink-muted' },
+} as const;
+
 export function AreasPanel({ r }: { r: AuditResult }) {
   const cats = computeCategoryScores(r).filter((c) => c.applicable).sort((a, b) => a.score - b.score || b.weight - a.weight);
   const weighted = profileScore(computeCategoryScores(r));
   const pt = r.pageType;
   const brokenLinks = (r.links.brokenInternalList?.length || 0) + (r.links.brokenExternalList?.length || 0);
   const pageLabel = pt?.label ? pt.label.toLowerCase() : 'page';
+  const facts: { label: string; value: string | number; bad?: boolean }[] = [
+    { label: 'Words', value: r.content.wordCount.toLocaleString('en') },
+    { label: 'Images', value: r.images.total },
+    { label: 'Schema items', value: r.schema.count },
+    { label: 'Internal links', value: r.links.internal },
+    { label: 'External links', value: r.links.external },
+    { label: 'Broken links', value: brokenLinks, bad: brokenLinks > 0 },
+    ...(r.content.readability?.fleschScore ? [{ label: 'Readability (Flesch)', value: r.content.readability.fleschScore.toFixed(0) }] : []),
+  ];
+  const profiles = r.siteProfile?.profiles ?? [];
   return (
-    <div className="flex flex-wrap gap-10 items-start">
-      <section id="areas" className="scroll-mt-4 flex-[999_1_520px] min-w-0">
-        <H2>Scores by area</H2>
+    <div className="flex flex-col gap-10">
+      <section id="areas" className="scroll-mt-4 min-w-0">
+        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1">
+          <H2>Scores by area</H2>
+          {pt && <p className="m-0 text-ink-muted">Weighted for a {pageLabel}: <strong className="text-ink tabular-nums">{weighted}</strong></p>}
+        </div>
         <p className="mt-1 mb-0 text-ink-muted">Lowest first. Weight shows how much an area matters for a {pageLabel}.</p>
         <div className="mt-5 overflow-x-auto bg-white border border-line rounded-[14px]">
           <table className="w-full min-w-[520px] text-[15px] border-separate border-spacing-0 tabular-nums">
@@ -368,48 +392,62 @@ export function AreasPanel({ r }: { r: AuditResult }) {
         </div>
       </section>
 
-      <div className="flex-[1_1_280px] min-w-0 flex flex-col gap-9">
-        {pt && (
-          <section>
-            <h2 className="m-0 font-display font-bold text-[20px] leading-snug" style={{ fontStretch: '112%' }}>Expected on a {pageLabel}</h2>
-            {pt.expectations.length ? (
-              <ul className="mt-3 p-0 list-none flex flex-col gap-3 text-[15px]">
-                {pt.expectations.map((e) => (
-                  <li key={e.id} className="flex gap-3">
-                    <span className={`flex-[0_0_62px] font-semibold ${e.met === true ? 'text-good' : e.met === false ? 'text-bad' : 'text-ink-muted'}`}>{e.met === true ? 'Found' : e.met === false ? 'Missing' : 'Unclear'}</span>
-                    <span>{e.label}{e.detail ? <span className="text-ink-muted"> ({e.detail})</span> : null}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : <p className="mt-3 mb-0 text-[15px]">{pt.focus}</p>}
-            <p className="mt-4 mb-0 text-[15px] text-ink-muted">Weighted for a {pageLabel}, the areas average {weighted}. Missing items here do not lower it.{pt.confidence === 'low' ? ' The page type is a guess.' : ''}</p>
-          </section>
-        )}
-        {r.siteProfile && r.siteProfile.profiles.length > 0 && (
-          <section id="site-profile">
-            <h2 className="m-0 font-display font-bold text-[20px] leading-snug" style={{ fontStretch: '112%' }}>Site profile</h2>
-            <p className="mt-1 mb-0 text-[14px] text-ink-muted">Considerations for this kind of site. Suggestions only; they do not change any score.</p>
-            {r.siteProfile.profiles.map((p) => (
-              <div key={p.id} className="mt-3">
-                <div className="font-semibold">{p.label} <span className="font-normal text-ink-muted text-[14px]">({p.reason})</span></div>
-                <ul className="mt-1 mb-0 pl-5 flex flex-col gap-1 text-[15px]">{p.considerations.map((c) => <li key={c}>{c}</li>)}</ul>
+      <section id="page-profile" className="scroll-mt-4 min-w-0">
+        <H2>About this page</H2>
+        <p className="mt-1 mb-0 text-ink-muted">What a {pageLabel} usually needs, the page in numbers{profiles.length ? ', and points to check for this kind of site' : ''}. None of this changes the score.</p>
+        <div className="mt-5 grid gap-4 grid-cols-1 md:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
+          {pt && (
+            <div className={panel}>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <H3>Expected on a {pageLabel}</H3>
+                {pt.confidence === 'low' && <span className="text-[13px] text-ink-muted">Page type is a guess</span>}
               </div>
-            ))}
-          </section>
-        )}
-        <section>
-          <h2 className="m-0 font-display font-bold text-[20px] leading-snug" style={{ fontStretch: '112%' }}>Page facts</h2>
-          <dl className="mt-3 grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 text-[15px] tabular-nums">
-            <dt>Words</dt><dd className="m-0 text-right font-semibold">{r.content.wordCount}</dd>
-            <dt>Images</dt><dd className="m-0 text-right font-semibold">{r.images.total}</dd>
-            <dt>Schema items</dt><dd className="m-0 text-right font-semibold">{r.schema.count}</dd>
-            <dt>Internal links</dt><dd className="m-0 text-right font-semibold">{r.links.internal}</dd>
-            <dt>External links</dt><dd className="m-0 text-right font-semibold">{r.links.external}</dd>
-            <dt>Broken links</dt><dd className={`m-0 text-right font-semibold ${brokenLinks ? 'text-bad' : ''}`}>{brokenLinks}</dd>
-            {r.content.readability?.fleschScore ? <><dt>Readability (Flesch)</dt><dd className="m-0 text-right font-semibold">{r.content.readability.fleschScore.toFixed(0)}</dd></> : null}
-          </dl>
-        </section>
-      </div>
+              {pt.expectations.length ? (
+                <ul className="mt-3 mb-0 p-0 list-none">
+                  {pt.expectations.map((e, i) => {
+                    const m = MET[e.met === true ? 'true' : e.met === false ? 'false' : 'unclear'];
+                    return (
+                      <li key={e.id} className={`flex items-start gap-3 py-2.5 text-[15px] ${i ? 'border-t border-line-row' : ''}`}>
+                        <span className={`shrink-0 w-[74px] text-center rounded-full px-2 py-0.5 text-[13px] font-semibold ${m.cls}`}>{m.label}</span>
+                        <span className="min-w-0 [overflow-wrap:anywhere]">{e.label}{e.detail ? <span className="text-ink-muted"> ({e.detail})</span> : null}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : <p className="mt-3 mb-0 text-[15px]">{pt.focus}</p>}
+            </div>
+          )}
+          <div className={panel}>
+            <H3>Page facts</H3>
+            <dl className="mt-3 mb-0 grid grid-cols-[repeat(auto-fill,minmax(120px,1fr))] gap-2 tabular-nums">
+              {facts.map((f) => (
+                <div key={f.label} className="rounded-[10px] bg-[#F7F9FD] px-3 py-2.5">
+                  <dd className={`m-0 font-display font-bold text-[22px] leading-tight ${f.bad ? 'text-bad' : ''}`}>{f.value}</dd>
+                  <dt className="text-[13px] text-ink-muted">{f.label}</dt>
+                </div>
+              ))}
+            </dl>
+          </div>
+          {profiles.length > 0 && (
+            <div id="site-profile" className={`${panel} md:col-span-2`}>
+              <H3>Points to check for this kind of site</H3>
+              <div className="mt-4 grid gap-x-8 gap-y-5 grid-cols-[repeat(auto-fit,minmax(min(100%,260px),1fr))]">
+                {profiles.map((p) => (
+                  <div key={p.id} className="min-w-0">
+                    <div className="font-semibold">{p.label}</div>
+                    <div className="text-[13px] text-ink-muted">Detected: {p.reason}</div>
+                    <ul className="mt-2 mb-0 p-0 list-none flex flex-col gap-2 text-[15px]">
+                      {p.considerations.map((c) => (
+                        <li key={c} className="flex gap-2.5"><span aria-hidden className="mt-[9px] shrink-0 w-1.5 h-1.5 rounded-full bg-ink-muted" />{c}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   );
 }
