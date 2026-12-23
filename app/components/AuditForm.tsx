@@ -3,6 +3,8 @@
 import React from 'react';
 import { SitemapUrlList } from './SitemapUrlList';
 import { btn } from './shell/Brand';
+import { SITE_PROFILES } from '@/lib/audit/siteProfile';
+import type { SiteProfileId } from '@/lib/audit/types';
 
 export type InputMode = 'url' | 'html' | 'sitemap' | 'crawl';
 
@@ -35,7 +37,21 @@ interface AuditFormProps {
   shownUrl?: string;
   /** The site crawl set-up, shown in its own tab. */
   crawlPanel: React.ReactNode;
+  siteProfile: string;
+  setSiteProfile: (v: string) => void;
 }
+
+/** Recommendations only: the checks and scores are the same for every profile. */
+const ProfilePicker = ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
+  <div className="flex flex-wrap items-center gap-3 text-[15px]">
+    <label htmlFor="site-profile" className="font-semibold">Site profile</label>
+    <select id="site-profile" value={value} onChange={(e) => onChange(e.target.value)} className="h-11 px-3 border-[1.5px] border-line-field rounded-lg bg-white text-ink">
+      <option value="">Detect from the page</option>
+      {(Object.entries(SITE_PROFILES) as [SiteProfileId, { label: string }][]).map(([id, p]) => <option key={id} value={id}>{p.label}</option>)}
+    </select>
+    <span className="text-ink-muted">Adds considerations for this kind of site; it does not change checks or scores.</span>
+  </div>
+);
 
 const TABS: [InputMode, string][] = [['url', 'By URL'], ['html', 'Paste HTML'], ['sitemap', 'Sitemap crawler'], ['crawl', 'Site crawl']];
 const area = 'box-border border-[1.5px] border-line-field rounded-lg bg-white text-ink font-mono px-4 py-3.5 resize-y';
@@ -47,7 +63,7 @@ export const AuditForm = ({
   loading, error, isDragging, setIsDragging,
   totalUrls, currentUrlIndex, handleAnalyze, setError, handleDrop,
   sitemapUrl, setSitemapUrl, sitemapLoading, sitemapStatus,
-  foundSitemapUrls, handleSitemapFetch, handleSitemapScan, sitemapScan, showSitemapResult, shownUrl, crawlPanel,
+  foundSitemapUrls, handleSitemapFetch, handleSitemapScan, sitemapScan, showSitemapResult, shownUrl, crawlPanel, siteProfile, setSiteProfile,
 }: AuditFormProps) => (
   <section aria-label="New audit" className="bg-white rounded-[14px] shadow-[0_18px_40px_-18px_rgba(11,20,64,0.35)] overflow-hidden" data-export-exclude="true">
     <div role="tablist" aria-label="Audit type" className="flex flex-wrap border-b border-line px-[clamp(8px,2vw,24px)]">
@@ -74,6 +90,7 @@ export const AuditForm = ({
             <button type="submit" disabled={loading || !url.trim()} className={go}>{loading ? 'Analyzing…' : 'Analyze'}</button>
           </div>
           <p className={hint}>Site protected by Cloudflare? Use Paste HTML instead. To audit a whole site, use Site crawl.</p>
+          <ProfilePicker value={siteProfile} onChange={setSiteProfile} />
         </form>
       )}
 
@@ -92,6 +109,7 @@ export const AuditForm = ({
             </div>
             <button type="button" onClick={handleAnalyze} disabled={loading || !htmlInput} className={go}>{loading ? 'Analyzing…' : 'Analyze'}</button>
           </div>
+          <ProfilePicker value={siteProfile} onChange={setSiteProfile} />
         </div>
       )}
 

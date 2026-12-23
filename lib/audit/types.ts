@@ -607,6 +607,13 @@ export interface SocialSignals {
  * TECHNOLOGY
  * ========================================================================== */
 
+export type SiteProfileId = 'general' | 'wordpress' | 'ecommerce' | 'local' | 'professional' | 'publisher' | 'multilingual' | 'travel';
+/** The kinds of site detected (or chosen), with considerations for each. They never change scores. */
+export interface SiteProfileData {
+  chosen: SiteProfileId | null;
+  profiles: { id: SiteProfileId; label: string; reason: string; considerations: string[] }[];
+}
+
 export interface TechStack {
   /** Server-side languages, each with the evidence it was inferred from. */
   languages: { name: string; evidence: string }[];
@@ -1089,6 +1096,7 @@ export interface AuditResult {
   security: SecurityData;
   platform: PlatformData;
   techStack?: TechStack;
+  siteProfile?: SiteProfileData;
   socialSignals?: SocialSignals;
   css?: CssReport;
   trustSignals: TrustSignalsData;

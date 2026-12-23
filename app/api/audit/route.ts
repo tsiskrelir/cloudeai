@@ -35,6 +35,8 @@ import { assertPublicDestination } from '@/lib/security/netguard';
 import { rateLimit } from '@/lib/security/rateLimit';
 import { readJsonBody, BodyError } from '@/lib/security/body';
 import { signResult } from '@/lib/security/signature';
+import { isSiteProfileId } from '@/lib/audit/siteProfile';
+import type { SiteProfileId } from '@/lib/audit/types';
 
 const MAX_HTML_SIZE = 10 * 1024 * 1024; // 10MB max HTML payload
 const MAX_BODY_SIZE = MAX_HTML_SIZE + 64 * 1024;
@@ -56,7 +58,7 @@ async function handlePost(request: NextRequest) {
     const limited = await rateLimit(request, 'audit', 20);
     if (limited) return limited;
 
-    let body: { url?: unknown; html?: unknown };
+    let body: { url?: unknown; html?: unknown; profile?: unknown };
     try {
       body = await readJsonBody(request, MAX_BODY_SIZE);
     } catch (e) {
@@ -65,6 +67,7 @@ async function handlePost(request: NextRequest) {
     }
     const url = typeof body?.url === 'string' ? body.url.trim() : '';
     const providedHtml = typeof body?.html === 'string' ? body.html : '';
+    const chosenProfile = isSiteProfileId(body?.profile) ? body.profile : null;
 
     if (!url && !providedHtml) {
       return NextResponse.json({ error: 'URL or HTML is required' }, { status: 400 });
@@ -82,7 +85,7 @@ async function handlePost(request: NextRequest) {
           sourceUrl = parsed.href;
         } catch { return NextResponse.json({ error: 'The optional source URL must be an HTTP(S) URL without credentials.' }, { status: 400 }); }
       }
-      result = await runAudit(providedHtml, sourceUrl);
+      result = await runAudit(providedHtml, sourceUrl, { siteProfile: chosenProfile });
       result.fetchMethod = 'html';
     } else {
       try {
@@ -114,7 +117,7 @@ async function handlePost(request: NextRequest) {
         return NextResponse.json({ error: 'Site is protected by Cloudflare. Use "Paste HTML" mode instead.', blocked: true }, { status: 403 });
       }
 
-      result = await auditFetchedPage(page.html, page.finalUrl, page.headers);
+      result = await auditFetchedPage(page.html, page.finalUrl, page.headers, chosenProfile);
     }
 
     if (result.fetchMethod === 'html') finalizeAudit(result);
@@ -136,7 +139,7 @@ export async function GET() {
 
 // --------------------------------------------------------------------------
 
-async function auditFetchedPage(html: string, finalUrl: string, headers: import('http').IncomingHttpHeaders): Promise<AuditResult> {
+async function auditFetchedPage(html: string, finalUrl: string, headers: import('http').IncomingHttpHeaders, chosenProfile: SiteProfileId | null = null): Promise<AuditResult> {
   const pageUrl = new URL(finalUrl);
   const base = pageUrl.origin;
   const isHttps = pageUrl.protocol === 'https:';
@@ -148,7 +151,7 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
   const robots = robotsTxt != null ? parseRobotsTxt(robotsTxt) : null;
 
   const [result, sitemapResult] = await Promise.all([
-    runAudit(html, finalUrl, { robotsTxt, robotsTxtState: robotsResponse.state, headers, llmsTxtFound: llms.found, llmsTxt: llms.content ?? null }),
+    runAudit(html, finalUrl, { robotsTxt, robotsTxtState: robotsResponse.state, headers, llmsTxtFound: llms.found, llmsTxt: llms.content ?? null, siteProfile: chosenProfile }),
     loadSitemaps(base, robots?.sitemaps ?? []).catch(() => null),
     // Informational; never fails the audit.
     getHostingInfo(finalUrl, headers).then((h) => { hosting = h; }, () => {}),

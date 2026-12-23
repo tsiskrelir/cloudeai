@@ -78,6 +78,9 @@ export function reportToHtml(m: ReportModel): string {
     ${pt.expectations.length ? `<ul class="plain" style="list-style:none;padding-left:0">${pt.expectations.map((e) => `<li class="${e.met === true ? 'good' : e.met === false ? 'warn' : 'muted'}">${e.met === true ? '✓' : e.met === false ? '✗' : '–'} ${esc(e.label)}${e.detail ? ` <span class="muted">(${esc(e.detail)})</span>` : ''}</li>`).join('')}</ul>` : ''}</section>`);
   }
 
+  if (m.siteProfiles.length) {
+    parts.push(`<section><h2>Site profile</h2><p class="muted small">Considerations for this kind of site. They are suggestions and do not change any score.</p>${m.siteProfiles.map((p) => `<h3>${esc(p.label)} <span class="muted small">(${esc(p.reason)})</span></h3><ul>${p.considerations.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>`).join('')}</section>`);
+  }
   if (m.issuesByArea.length) {
     parts.push(`<section><h2>All issues by area</h2>${m.issuesByArea.map((g) => `<h3>${esc(g.area)}${g.score != null ? ` <span class="${scoreClass(g.score)}">${g.score}</span>` : ''}</h3><ul class="issues">${g.issues.map(issue).join('')}</ul>`).join('')}</section>`);
   }

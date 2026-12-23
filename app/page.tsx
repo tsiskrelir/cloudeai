@@ -50,6 +50,8 @@ import {
 export default function SEOChecker() {
   const [url, setUrl] = useState('');
   const [htmlInput, setHtmlInput] = useState('');
+  // Site profile for recommendations; empty: detected from the page.
+  const [siteProfile, setSiteProfile] = useState('');
   const [inputMode, setInputMode] = useState<InputMode>('url');
   const crawl = useSiteCrawl();
   const [showCrawl, setShowCrawl] = useState(false);
@@ -119,7 +121,7 @@ export default function SEOChecker() {
             res = await fetch('/api/audit', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ url: urls[i] })
+              body: JSON.stringify({ url: urls[i], ...(siteProfile ? { profile: siteProfile } : {}) })
             });
             if (res.status !== 429) break;
             const wait = Math.min(Number(res.headers.get('Retry-After')) || 30, 60);
@@ -183,7 +185,7 @@ export default function SEOChecker() {
       const res = await fetch('/api/audit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ html: htmlInput, url })
+        body: JSON.stringify({ html: htmlInput, url, ...(siteProfile ? { profile: siteProfile } : {}) })
       });
 
       const data = await readJson(res);
@@ -264,9 +266,10 @@ export default function SEOChecker() {
    * Adds data that arrives after the audit (PageSpeed, rendering) to the shown
    * result, the batch list and the saved history entry.
    */
-  const attachToResult = (target: AuditResult, patch: Partial<AuditResult>) => {
+  /** Adds data to the audit it was made for (same URL and timestamp), never to whichever report is open now. */
+  const attachToResult = (target: AuditResult, patch: Partial<AuditResult> | ((r: AuditResult) => Partial<AuditResult>)) => {
     const same = (r: AuditResult) => r.url === target.url && r.timestamp === target.timestamp;
-    const apply = (r: AuditResult) => (same(r) ? { ...r, ...patch } : r);
+    const apply = (r: AuditResult) => (same(r) ? { ...r, ...(typeof patch === 'function' ? patch(r) : patch) } : r);
     setResults((r) => (r ? apply(r) : r));
     setMultiResults((list) => list.map(apply));
     setAuditHistory((prev) => {
@@ -537,6 +540,7 @@ export default function SEOChecker() {
     <AuditForm
       url={url} setUrl={setUrl}
       htmlInput={htmlInput} setHtmlInput={setHtmlInput}
+      siteProfile={siteProfile} setSiteProfile={setSiteProfile}
       inputMode={inputMode} setInputMode={setInputMode}
       loading={loading} error={error}
       isDragging={isDragging} setIsDragging={setIsDragging}
@@ -650,7 +654,7 @@ export default function SEOChecker() {
             <ImagesSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <SchemaSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <SocialSection results={results} expanded={expanded} setExpanded={setExpanded} />
-            <PageSpeedSection results={results} expanded={expanded} setExpanded={setExpanded} autoRun={multiResults.length <= 1} onAttach={(run) => attachToResult(results, { pageSpeed: { ...results.pageSpeed, [run.strategy]: run } })} />
+            <PageSpeedSection results={results} expanded={expanded} setExpanded={setExpanded} autoRun={multiResults.length <= 1} onAttach={(run) => { if (run.url === results.url) attachToResult(results, (r) => ({ pageSpeed: { ...r.pageSpeed, [run.strategy]: run } })); }} />
             <RenderedSection results={results} expanded={expanded} setExpanded={setExpanded} autoRun={multiResults.length <= 1} onAttach={(rendered) => attachToResult(results, { rendered })} />
             <MobileSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <PerformanceSection results={results} expanded={expanded} setExpanded={setExpanded} />

@@ -320,8 +320,9 @@ export class CrawlEngine {
       if (s.mode === 'spider' && this.sitemapKeys.size) {
         for (const k of this.sitemapKeys) {
           if (this.records.has(k) || !this.scope.shouldCrawl(k) || /\.(kml|xml|jpe?g|png|webp|gif|pdf)$/i.test(k)) continue;
-          this.verifyOnly.add(k);
           this.register(k, s.maxDepth, null, { sitemap: true });
+          // Only URLs the limit let in are fetched; the others are listed as skipped.
+          if (this.records.has(k)) this.verifyOnly.add(k);
         }
         if (this.queue.length) { this.emit({ message: 'Checking sitemap URLs that no link led to' }); await this.drain(); this.emit({ message: undefined }); }
       }

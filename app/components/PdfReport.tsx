@@ -153,6 +153,18 @@ export const PdfReport = ({ result }: { result: AuditResult }) => {
             ))}
           </View>
         )}
+        {m.siteProfiles.length > 0 && (
+          <View wrap={false}>
+            <Text style={s.h2}>Site profile</Text>
+            <Text style={[s.small, s.muted]}>Considerations for this kind of site. Suggestions only; they do not change any score.</Text>
+            {m.siteProfiles.map((p, k) => (
+              <View key={k} style={{ marginTop: 4 }}>
+                <Text style={{ fontWeight: 700 }}>{p.label} ({p.reason})</Text>
+                {p.considerations.map((c, j) => <Text key={j}>• {c}</Text>)}
+              </View>
+            ))}
+          </View>
+        )}
         <Footer url={m.url} />
       </Page>
 

@@ -18,7 +18,8 @@ import { analyzeTrustSignals } from './analyzers/trust';
 import { analyzeMobile } from './analyzers/mobile';
 import { analyzeExternalResources } from './analyzers/externalResources';
 import { collectIssues } from './issues';
-import { analyzePageType, pageTypeIssues, PROFILES } from './pageType';
+import { analyzePageType, pageTypeIssues, PROFILES, jsonLdObjects } from './pageType';
+import { siteProfile } from './siteProfile';
 import { analyzeUrlStructure } from './analyzers/url';
 import { analyzeGeo } from './analyzers/geo';
 import { collectPassed } from './passed';
@@ -80,6 +81,9 @@ function analyzeDocument(doc: Document, html: string, sourceUrl: string, options
   const passed = collectPassed(analysis);
   const score = calculateScore(issues, passed);
 
+  const techStack = analyzeStack(doc, html, options?.headers, platform, sourceUrl);
+  const profile = siteProfile({ objects: jsonLdObjects(doc), techStack, international, pageType, html }, options?.siteProfile);
+
   // The language guess is internal helper data, not part of the result.
   const { languageGuess: _languageGuess, ...contentData } = content;
 
@@ -97,7 +101,8 @@ function analyzeDocument(doc: Document, html: string, sourceUrl: string, options
       passedChecks: passed.length,
     },
     technical, international, content: contentData, links, images, schema, social, accessibility, dom: domData, performance, security, platform, trustSignals, mobile, externalResources, urlStructure, geo,
-    techStack: analyzeStack(doc, html, options?.headers, platform, sourceUrl),
+    techStack,
+    siteProfile: profile,
     socialSignals: analyzeSocialSignals(doc, html, social),
     pageType,
     issues, passed,

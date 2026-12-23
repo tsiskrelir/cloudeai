@@ -327,10 +327,10 @@ describe('crawl: custom extraction', () => {
 
   it('runs CSS, XPath and regex rules', () => {
     const preset = (name: string) => ({ ...RULE_PRESETS.find((p) => p.name === name)!, id: name });
-    const out = runStaticRules([preset('Author name'), preset('Elementor widgets'), preset('Tour duration'), preset('H2 headings'), preset('Call to action')], html, doc);
+    const out = runStaticRules([preset('Author name'), preset('Elementor widgets'), preset('Duration'), preset('H2 headings'), preset('Call to action')], html, doc);
     expect(out['Author name']).toEqual(['Nino Beridze']);
     expect(out['Elementor widgets']).toEqual(['heading.default', 'button.default']);
-    expect(out['Tour duration']).toEqual(['7 days']);
+    expect(out['Duration']).toEqual(['7 days']);
     expect(out['H2 headings']).toEqual(['Day 1', 'Day 2']);
     expect(out['Call to action']).toEqual(['Book now']);
     expect(runStaticRules([rule({ name: 'n', type: 'regex', expr: '(\\d+) nights', all: true })], html, doc).n).toEqual(['6']);

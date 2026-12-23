@@ -47,7 +47,7 @@ const PATH_RULES: [RegExp, PageType][] = [
 
 const LABELS: Record<PageType, string> = {
   home: 'Home page', article: 'Article or blog post', product: 'Product page', category: 'Category or listing', 'local-business': 'Local business page',
-  service: 'Service page', event: 'Tour, trip or event', contact: 'Contact page', about: 'About page', legal: 'Legal page', other: 'General page',
+  service: 'Service page', event: 'Event, trip or bookable offer', contact: 'Contact page', about: 'About page', legal: 'Legal page', other: 'General page',
 };
 
 interface Profile {

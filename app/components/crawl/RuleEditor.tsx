@@ -18,7 +18,7 @@ export function saveRules(rules: ExtractionRule[]) {
 const TYPES: [RuleType, string][] = [['css', 'CSS selector'], ['xpath', 'XPath'], ['regex', 'Regular expression'], ['js', 'JavaScript']];
 const OUTPUTS: [RuleOutput, string][] = [['text', 'Text'], ['attr', 'Attribute'], ['inner', 'Inner HTML'], ['html', 'Element HTML']];
 const PLACEHOLDER: Record<RuleType, string> = {
-  css: '.tour-duration, [itemprop="duration"]',
+  css: '.price, [itemprop="price"]',
   xpath: '//div[@class="price"]/span',
   regex: 'Duration:\\s*(\\d+ days?)',
   js: "// document, html, url, jsonLd(path) and jsonLdAll() are available\nreturn document.querySelectorAll('.elementor-widget').length;",
@@ -68,7 +68,7 @@ export function RuleEditor({ rules, setRules }: { rules: ExtractionRule[]; setRu
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="m-0 text-[15px] text-ink-muted">Pull any value out of every crawled page, without code changes: author names, dates, prices, a CTA, Elementor widgets, tour duration, disclaimers or schema properties. JavaScript rules run in a sandbox in your browser with no network access and no access to this site.</p>
+      <p className="m-0 text-[15px] text-ink-muted">Pull any value out of every crawled page, without code changes: author names, dates, prices, a CTA, Elementor widgets, delivery times, disclaimers or schema properties. JavaScript rules run in a sandbox in your browser with no network access and no access to this site.</p>
       {rules.map((r) => {
         const err = r.expr.trim() ? validateRule(r, typeof document !== 'undefined' ? document : undefined) : null;
         return (
@@ -103,7 +103,7 @@ export function RuleEditor({ rules, setRules }: { rules: ExtractionRule[]; setRu
         <div className="border-t border-line-row pt-4 flex flex-col gap-2">
           <label htmlFor="rule-test" className="font-semibold text-[15px]">Try the rules on one page</label>
           <div className="flex flex-wrap gap-2">
-            <input id="rule-test" type="url" value={testUrl} onChange={(e) => setTestUrl(e.target.value)} placeholder="https://www.georgia-tours.eu/tours/…" className={`${small} flex-[1_1_280px] min-w-0 font-mono`} />
+            <input id="rule-test" type="url" value={testUrl} onChange={(e) => setTestUrl(e.target.value)} placeholder="https://example.com/page/" className={`${small} flex-[1_1_280px] min-w-0 font-mono`} />
             <button type="button" disabled={testing || !/^https?:\/\//.test(testUrl.trim())} onClick={runTest} className="min-h-[44px] px-4 rounded-lg bg-ink text-white font-semibold border-0 cursor-pointer disabled:opacity-50">{testing ? 'Testing…' : 'Test'}</button>
           </div>
           {test?.error && <p role="alert" className="m-0 text-bad">{test.error}</p>}

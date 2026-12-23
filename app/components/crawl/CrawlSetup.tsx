@@ -135,7 +135,7 @@ export function CrawlSetup({ settings, setSettings, rules, setRules, onStart, bu
         {settings.mode !== 'list' && (
           <div className="flex flex-col gap-2">
             <label htmlFor="c-start" className={lab}>{settings.mode === 'spider' ? 'Start page' : 'Site address'}</label>
-            <input id="c-start" type="url" required value={settings.startUrl} onChange={(e) => set({ startUrl: e.target.value })} placeholder="https://www.georgia-tours.eu/" className={mono} />
+            <input id="c-start" type="url" required value={settings.startUrl} onChange={(e) => set({ startUrl: e.target.value })} placeholder="https://example.com/" className={mono} />
           </div>
         )}
         {settings.mode === 'sitemap' && (
@@ -148,7 +148,7 @@ export function CrawlSetup({ settings, setSettings, rules, setRules, onStart, bu
           <div className="flex flex-col gap-2">
             <label htmlFor="c-list" className={lab}>URLs, one per line</label>
             <textarea id="c-list" rows={5} value={listText} onChange={(e) => { setListText(e.target.value); const urls = parseUrlList(e.target.value).slice(0, LIMITS.maxUrls); set({ urlList: urls, startUrl: urls[0] ? new URL(urls[0]).origin + '/' : settings.startUrl }); }}
-              placeholder={'https://example.com/\nhttps://example.com/tours/'} className="w-full box-border p-3.5 border-[1.5px] border-line-field rounded-lg font-mono text-[15px] resize-y" />
+              placeholder={'https://example.com/\nhttps://example.com/products/'} className="w-full box-border p-3.5 border-[1.5px] border-line-field rounded-lg font-mono text-[15px] resize-y" />
             <div className="flex flex-wrap items-center gap-3">
               <label className="inline-flex items-center min-h-[44px] px-3.5 rounded-lg border border-line-button bg-white font-medium text-[15px] cursor-pointer hover:bg-[#F7F9FD]">
                 Upload a file<input type="file" accept=".txt,.csv,text/plain,text/csv" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) readFile(f); }} />
@@ -212,7 +212,7 @@ export function CrawlSetup({ settings, setSettings, rules, setRules, onStart, bu
             ]} />
             <div className="flex flex-col gap-2">
               <label htmlFor="c-inc" className={lab}>Only crawl URLs containing</label>
-              <textarea id="c-inc" rows={2} value={settings.include.join('\n')} onChange={(e) => set({ include: lines(e.target.value) })} placeholder="/tours/" className="w-full box-border p-3 border-[1.5px] border-line-field rounded-lg font-mono text-[14px]" />
+              <textarea id="c-inc" rows={2} value={settings.include.join('\n')} onChange={(e) => set({ include: lines(e.target.value) })} placeholder="/blog/" className="w-full box-border p-3 border-[1.5px] border-line-field rounded-lg font-mono text-[14px]" />
               <label htmlFor="c-exc" className={lab}>Skip URLs containing</label>
               <textarea id="c-exc" rows={2} value={settings.exclude.join('\n')} onChange={(e) => set({ exclude: lines(e.target.value) })} placeholder={'/wp-admin/\n/cart/*\nre:\\?replytocom='} className="w-full box-border p-3 border-[1.5px] border-line-field rounded-lg font-mono text-[14px]" />
               <p className={help}>One pattern per line. * matches anything; start a line with re: for a regular expression. The start page is always crawled.</p>
