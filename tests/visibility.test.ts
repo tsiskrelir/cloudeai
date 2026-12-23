@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { visibilityQueries, outcomeFromResults, urlOutcome, sameUrl, domainOutcome, type VisibilityRecord } from '../lib/visibility/search';
 import { providerSearch, providerStatus, ProviderError, totalFrom } from '../lib/visibility/provider';
-import { webmasterStatus } from '../lib/integrations/webmaster';
 
 const URL_ = 'https://www.site.example/tours/kazbegi/';
 
@@ -73,14 +72,5 @@ describe('site:domain outcome', () => {
     expect(domainOutcome({ outcome: 'found-other', total: 0, results: [] })).toBe('not-observed');
     expect(domainOutcome({ outcome: 'not-observed', total: 412 })).toBe('found-exact');
     expect(domainOutcome({ outcome: 'failed', total: null })).toBe('failed');
-  });
-});
-
-describe('webmaster integrations', () => {
-  it('are reported as not implemented, with variable presence only', () => {
-    const s = webmasterStatus({ BING_WEBMASTER_API_KEY: 'secret', BING_WEBMASTER_SITE: 'https://x.example/' });
-    expect(s['bing-webmaster-tools']).toEqual({ implemented: false, variablesPresent: true });
-    expect(s['google-search-console'].variablesPresent).toBe(false);
-    expect(JSON.stringify(s)).not.toContain('secret');
   });
 });

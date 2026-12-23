@@ -54,7 +54,7 @@ export async function GET() {
       pagespeedKey: Boolean(psi.key),
       pagespeedKeyVariable: psi.name,
       searchProvider: (({ configured, provider, dailyBudget }) => ({ configured, provider, dailyBudget }))(providerStatus()),
-      webmasterIntegrations: webmasterStatus(),
+      webmasterIntegrations: (({ google, bing, access }) => ({ google: google.configured, bing: bing.configured, access }))(webmasterStatus()),
       commit: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) ?? null,
       warnings,
     },

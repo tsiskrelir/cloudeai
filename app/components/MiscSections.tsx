@@ -7,6 +7,7 @@ import { Section, CheckBadge } from './Section';
 import { SocialSignalsBlock, TechStackBlock } from './TechSocial';
 import { DonutChart } from './charts';
 import { IndexStatus } from './IndexStatus';
+import { WebmasterPage } from './WebmasterIndex';
 import type { AuditResult } from './types';
 
 interface SectionProps {
@@ -562,6 +563,7 @@ export const SearchIndexSection = ({ results, expanded, setExpanded }: SectionPr
     <Section title="Indexed in Google and Bing" id="search-index" expanded={expanded} setExpanded={setExpanded}>
       <p className="mt-4 mb-3 text-sm text-gray-700">Whether Google and Bing show this page for a <code>site:</code> search, and roughly how many pages of the site they show. Technical blockers (noindex, robots.txt, canonical) are in Technical details.</p>
       <IndexStatus url={results.url} host={host} />
+      <WebmasterPage url={results.url} />
     </Section>
   );
 };

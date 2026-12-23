@@ -613,7 +613,7 @@ export default function SEOChecker() {
   return (
     <div id="seo-audit-report" className="min-h-screen bg-paper text-ink">
       <ReportHeader url={results.url} busy={loading} pdfLoading={pdfLoading} onHome={goHome} onAnalyze={(u) => { setUrl(u); void auditUrls(parseUrlList(u)); }} onShare={() => copyShareLink(results)} onExport={exportReport} />
-      <div className="max-w-[1360px] mx-auto px-[clamp(16px,2.6vw,40px)] pt-6 pb-14 flex gap-10 items-start">
+      <div className="max-w-[1360px] mx-auto px-[clamp(16px,2.6vw,40px)] pt-6 pb-14 flex flex-col gap-6 min-[901px]:flex-row min-[901px]:gap-10 min-[901px]:items-start">
         <ReportNav groups={auditNav(results)} active={activeSection} onPick={pickSection} onActive={setActiveSection} />
         <main className="flex-1 min-w-0 flex flex-col gap-10">
           {(error || loading || multiResults.length > 1 || crawl.active) && (
