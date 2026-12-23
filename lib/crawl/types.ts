@@ -56,6 +56,22 @@ export interface ContentBlock {
 
 export interface RedirectHop { url: string; status: number }
 
+/** The raw indexing signals of a page, for spotting conflicts between them. */
+export interface PageDirectives {
+  /** meta robots / googlebot values, prefixed with the tag name, e.g. "robots: noindex". */
+  metaRobots: string[];
+  /** X-Robots-Tag values that apply to Google. */
+  headerRobots: string[];
+  /** Every distinct canonical URL: <link rel=canonical> tags, then the HTTP Link header. */
+  canonicals: string[];
+  /** A canonical <link> sits in <body>, where Google ignores it. */
+  canonicalInBody: boolean;
+  /** Target of <meta http-equiv="refresh">, "" when it only reloads the page. */
+  metaRefresh: string | null;
+  /** "Page not found" or "no results" wording in the title or H1. */
+  notFoundText: string | null;
+}
+
 export interface CrawledPage {
   url: string;
   finalUrl: string;
@@ -74,6 +90,7 @@ export interface CrawledPage {
   /** Page-level nofollow (meta robots or X-Robots-Tag). */
   nofollowPage: boolean;
   canonical: string | null;
+  directives?: PageDirectives;
   title: string | null;
   metaDescription: string | null;
   h1: string[];

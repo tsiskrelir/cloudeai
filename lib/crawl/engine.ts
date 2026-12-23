@@ -68,6 +68,8 @@ export interface CrawlStartInfo {
   start: string;
   robots: { state: string; status?: number; content: string | null; token: string; sitemaps: string[] };
   sitemap: { urls: string[]; files: string[]; truncated: boolean; errors: string[] } | null;
+  /** The answer to a made-up URL on the site (soft 404 check); null when it could not be checked. */
+  probe?: { url: string; status: number; finalUrl: string; redirects: number; title: string | null; wordCount: number; contentHash: string | null; minhash: number[] | null; error?: string } | null;
 }
 
 type Post = (path: string, body: unknown) => Promise<Response>;

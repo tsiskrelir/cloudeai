@@ -519,6 +519,8 @@ export default function SEOChecker() {
         onHome={goHome}
         onExport={crawl.exportAs}
         onAudit={auditFromCrawl}
+        keyOf={crawl.keyOf}
+        isInternal={crawl.isInternal}
       />
     );
   }

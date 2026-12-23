@@ -31,16 +31,18 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 - ✅ llms.txt validated against llmstxt.org (H1 title, summary, `## Section` link lists, link syntax, relative links, missing notes, size), a sample of its links fetched, HTML soft-404s told apart from a real file, llms-full.txt noticed. Informational: it does not affect the score
 - ✅ Hosting: IP addresses, the network owner from RDAP (the registries' lookup service, through rdap.org), CDN or platform from response headers (Cloudflare, Vercel, Netlify, CloudFront, Fastly, Akamai, Hostinger and others), server software and name servers (system DNS, then Google Public DNS over HTTPS if NS queries are refused). Behind a CDN the origin host is not visible and the report says so
 
-### Site crawl (v1.5.0)
+### Site crawl (v1.6.0)
 
 The **Site crawl** tab crawls a whole site from the browser: the queue lives in the page, and the server fetches small batches (`/api/crawl/start`, `/api/crawl/pages`), so no request runs into the hosting time limit. Up to 2,000 URLs and 3,000 files per crawl.
 
 - **Crawl configuration:** follow links from a start page, the XML sitemap only, or an uploaded URL list (.txt/.csv); phone or desktop Chrome, Googlebot smartphone or desktop, or a custom user agent (robots.txt rules are read for the matching token); HTML only or rendered with JavaScript in headless Chrome; max URLs and click depth; gentle, normal or fast speed; one host (www and bare domain together) or all subdomains; include and exclude patterns (`*` wildcards, or `re:` for a regular expression); URL parameters kept, tracking parameters removed, all removed or such URLs skipped, plus a list of extra parameters to remove; robots.txt respected or not; nofollow links followed or not; which linked files to check (images, PDFs, CSS, JavaScript, media, others). Stop and continue at any time.
 - **Staging sites behind a login**, only after confirming authorisation: HTTP Basic, a request header or a cookie. Credentials are sent only over HTTPS and only to the exact host entered; they are not saved in the browser or in exports.
 - **Internal linking per URL:** incoming internal links, unique linking pages, outgoing links (internal and external), anchor texts, follow and nofollow, links in content versus menus and footers, click depth from the start page (a redirect is not a click), and a link score (PageRank over followed links, 1–100). Site-wide: links to redirects, to canonicalised URLs, to broken pages and to noindex pages, orphan pages (in the sitemap but not linked; only claimed when the crawl was complete), pages more than 3 clicks deep, pages linked from only one page, nofollow on internal links, empty or generic anchors (in all seven supported languages).
+- **Indexability:** every URL is sorted into indexable, noindex, canonicalised, redirect, client or server error, blocked by robots.txt or not crawled. **Soft 404s:** at the start of a crawl the tool requests a made-up URL on the site; if it answers 200, or redirects to the home page, every missing page is a soft 404 (a site-wide issue). Pages are also flagged when their title or H1 says "page not found" or "no results" (in all seven languages), when their content matches the site's answer to a missing page, or when they have almost no content on a site whose pages usually have plenty; internal URLs that redirect to the home page are listed too. These are heuristics, to be checked page by page. **Conflicting signals:** meta robots against the X-Robots-Tag header, index and noindex in the same tags, noindex together with a canonical to another URL, several different canonicals (tags and the HTTP Link header), a canonical in `<body>`, canonicals to redirects, errors, noindex pages, robots.txt-blocked URLs or further canonicals (chains), paginated pages canonicalised to page 1, meta refresh redirects, and sitemap URLs that are blocked, redirect, fail, are noindex or canonicalised. Whether Google actually indexed a URL needs Search Console data, which a crawl does not have.
+- **Link graph:** every link in a filterable table (internal or external, followed or not, in content, menus, header, footer or sidebar, and whether the target is indexable, redirects or is broken); links between site sections as a matrix, with pages, indexable pages, average click depth and links from other sections per section; the full graph as GraphML for Gephi, yEd or Cytoscape (nodes with status, indexability, click depth, link score and title; edges with link count, follow, anchor and position). **Orphan candidates** beyond true orphans: indexable pages reached only through redirects or canonicals, only with nofollow, only from pages that are not indexable, or only from page 2 and later of a listing. **Anchor texts:** the descriptive anchors used site-wide with their targets, the same anchor text pointing to different pages (a cannibalisation hint), and pages that only ever get generic or empty anchors.
 - **Duplicate content compared site-wide:** duplicate titles, meta descriptions and H1s; exact duplicates (hash of the main content); near duplicates (MinHash with locality-sensitive hashing, 85 % estimated similarity, grouped); paragraphs repeated across pages (menus, footers, teasers and site-wide template text left out); URL parameter, case and trailing-slash variants; and potential keyword cannibalisation (pages whose titles and H1s share the same terms), shown as a hypothesis to confirm with Search Console query and ranking data, never as an error.
 - **Custom extraction without code changes:** rules with CSS selectors, XPath, regular expressions or JavaScript, each with text, HTML or attribute output and first or all matches. Presets: author name and bio, published and modified date, call to action, price, Elementor widgets, tour duration, legal disclaimer, any JSON-LD property, schema types, H2 headings. Rules can be tried on one page, exported and imported as JSON. CSS, XPath and regex rules run on an inert parsed document. JavaScript rules run in a Web Worker on a parsed copy of the page: network, storage and worker APIs are removed before a rule runs, the worker script has a Content-Security-Policy that blocks all connections, and a rule that does not answer within 4 seconds has its worker terminated.
-- **Report:** issues by priority with the affected URLs, a sortable and searchable URL table with a detail panel per URL (anchors, linking pages, extracted values, a button for the full single-page audit), click-depth chart, strongest and weakest pages, duplicate summary, extraction table and file checks. Exports: URLs, all links, issues, extraction and files as CSV, everything as JSON.
+- **Report:** issues by priority with the affected URLs, a sortable and searchable URL table with a detail panel per URL (anchors, linking pages, extracted values, a button for the full single-page audit), click-depth chart, strongest and weakest pages, duplicate summary, extraction table and file checks. Exports: URLs (with soft 404 signals and conflicts), all links (with the target's status), issues, extraction and files as CSV, the link graph as GraphML, everything as JSON.
 
 **Page types and area scores:** each audit detects the kind of page (home, article, product, category, local business, service, tour or event, contact, about, legal) from structured data, the URL and the page, says how sure it is, and checks what that kind of page should have (an article's author and date, a product's price and availability in the markup, ...); unmet expectations are recommendations and never cost points. Issues are scored per area (indexing, titles and snippets, content, structured data, links and media, performance, mobile and accessibility, international, security, AI search and trust) by the same rules as the overall score; Performance also takes in PageSpeed results. A second figure weights the areas by what matters for the page type (`lib/audit/pageType.ts`, `lib/audit/categories.ts`).
 
@@ -50,7 +52,7 @@ The **Site crawl** tab crawls a whole site from the browser: the queue lives in 
 
 ## Requirements
 
-Node.js 22.22.2+ (22.x) or 24.15.0+ (24.x). Version 1.5.0 uses patched jsdom 31 and parse5 8.
+Node.js 22.22.2+ (22.x) or 24.15.0+ (24.x). Version 1.6.0 uses patched jsdom 31 and parse5 8.
 
 ## Configuration
 
@@ -63,7 +65,7 @@ Set these environment variables in production (in the Vercel project settings, o
 | `TRUST_PROXY_HOPS` | `1` | Number of reverse proxies (Apache/nginx) in front of the app. Used to read the real client IP for rate limiting. Set to `0` if the app is exposed directly. |
 | `RENDERING_DISABLED` | – | Set to `1` to turn off the browser-rendered check (`/api/render`). |
 | `CHROMIUM_EXECUTABLE_PATH` | – | Chrome or Chromium binary for the rendered check outside Vercel (on Vercel, `@sparticuz/chromium` provides it). E.g. `/usr/bin/google-chrome`. On a server without it, rendering answers 502 and the rest of the audit works. |
-| `PAGESPEED_API_KEY` | – | **Needed for Core Web Vitals.** Google PageSpeed Insights API key (free in Google Cloud: enable the PageSpeed Insights API, create an API key; 25,000 tests a day). Without it Google answers 429 because the shared anonymous quota is used up. |
+| `PAGESPEED_API_KEY` | – | **Needed for Core Web Vitals.** Google PageSpeed Insights API key (free in Google Cloud: enable the PageSpeed Insights API, create an API key; 25,000 tests a day). Without it Google answers 429 because the shared anonymous quota is used up. Names are case-sensitive; `pagespeed_api_key` and `PSI_API_KEY` are accepted too, and `/api/health` names the variable it read (never the value). |
 | `SHARE_STORE_DIR` | `./.shared-audits` | Where shared audits are stored when no Redis is configured (single-server setups). |
 | `SEO_AUDIT_ALLOW_PRIVATE_HOSTS` | – | **Development only.** `1` allows auditing localhost/private addresses. Never set this on a public server. |
 
@@ -111,7 +113,7 @@ npm start
 
 ---
 
-## Audit semantics (v1.5.0)
+## Audit semantics (v1.6.0)
 
 - The interface, API health and newly exported reports use the package version.
 - Reports distinguish passed, failed, warning, not-tested and not-applicable. Advisory findings do not reduce the SEO score. The score is not a Google ranking metric and cannot measure an incomplete audit's quality.
@@ -217,7 +219,7 @@ app/
     ├── sitemap/route.ts      # POST: list the URLs of a sitemap (used by the UI)
     ├── share/route.ts        # POST/GET: signed share links
     ├── crawl/route.ts        # POST: crawl up to 50 pages of a site (API only)
-    ├── crawl/start/route.ts  # POST: site crawl setup: robots.txt and sitemaps
+    ├── crawl/start/route.ts  # POST: site crawl setup: robots.txt, sitemaps and a missing-page (soft 404) test
     ├── crawl/pages/route.ts  # POST: site crawl: fetch (or render) a batch of pages and check files
     └── pagespeed/route.ts    # POST: Lighthouse lab data + real-user Core Web Vitals (API only)
 lib/
@@ -230,7 +232,7 @@ lib/
 │   ├── shared.ts             # Helpers shared by the analyzers
 │   └── types.ts              # Result types, used by the API and the UI
 ├── checks/                   # robots.txt parser, language detection, readability, technology fingerprints, schema rules
-├── crawl/                    # Site crawl: engine (queue, scope, limits), page extraction, link and duplicate analysis, findings, MinHash, custom extraction and its worker
+├── crawl/                    # Site crawl: engine (queue, scope, limits), page extraction, link, indexability and duplicate analysis, findings, GraphML, MinHash, custom extraction and its worker
 ├── fetch/                    # Safe HTTP client, sitemap loader, link/SSL/redirect checks, hreflang return links, crawler
 └── security/                 # SSRF guard, rate limit, body limits, result signatures
 tests/                        # Vitest: fixture pages and unit tests
@@ -286,6 +288,9 @@ npm ci
 # Change port in package.json
 "start": "next start -p 3001"
 ```
+
+### PageSpeed says the key is missing
+Open `/api/health`. `"pagespeedKey": false` means the running deployment has no key: in Vercel, open the project, Settings, Environment Variables, add `PAGESPEED_API_KEY` with the key as its value, tick Production (and Preview for preview links), save, then redeploy: a new variable only reaches deployments built after it was saved. The `warnings` list says when the variable has another name or is empty.
 
 ### Apache proxy not working
 ```bash

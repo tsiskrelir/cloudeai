@@ -1,7 +1,7 @@
 // lib/crawl/analyze.ts
 // Site-wide analyses over a finished crawl: internal linking (inlinks, click
 // depth, orphans, link score) and duplicate content. Pure functions.
-import type { CrawlRecord } from './engine';
+import type { CrawlRecord, CrawlStartInfo } from './engine';
 import type { LinkPosition } from './types';
 import { similarity, MINHASH_SIZE } from './hash';
 
@@ -37,7 +37,17 @@ export interface UrlRow {
   canonicalised: boolean;
   wordCount: number;
   responseMs: number;
+  /** Why the page looks like an error page although it answers 200 (a heuristic). */
+  soft404: string | null;
+  /** Indexing signals on this URL that contradict each other. */
+  conflicts: string[];
 }
+
+export type ConflictKind = 'robots' | 'canonical' | 'sitemap' | 'refresh';
+export interface Conflict { url: string; kind: ConflictKind; detail: string }
+export interface OrphanCandidate { url: string; why: string }
+export interface AnchorUse { text: string; links: number; targets: string[] }
+export type ProbeVerdict = 'ok' | 'soft-200' | 'redirect-home' | 'redirect' | 'error' | 'unverified';
 
 export interface LinkProblem { from: string; to: string; anchor: string; status: number; target: string | null; follow: boolean }
 
@@ -64,6 +74,29 @@ export interface SiteAnalysis {
     nofollowInternal: LinkProblem[];
     genericAnchors: LinkProblem[];
     depthHistogram: { depth: string; count: number }[];
+    /** Indexable pages that are only weakly reachable through links. */
+    orphanCandidates: OrphanCandidate[];
+  };
+  indexability: {
+    breakdown: { label: string; count: number }[];
+    soft404: { url: string; signal: string }[];
+    /** Internal URLs that redirect to the start page (Google treats these as soft 404s). */
+    toHome: { url: string; status: number }[];
+    probe: { verdict: ProbeVerdict; url: string; status: number; finalUrl: string } | null;
+    conflicts: Conflict[];
+  };
+  graph: {
+    sections: { section: string; pages: number; indexable: number; avgDepth: number | null; inlinksFromOtherSections: number }[];
+    /** Followed internal links between sections. */
+    matrix: { from: string; to: string; links: number }[];
+  };
+  anchors: {
+    /** Anchor texts by use, generic and empty ones left out. */
+    top: AnchorUse[];
+    /** The same anchor text pointing to different pages. */
+    shared: AnchorUse[];
+    /** Indexable pages whose incoming anchors are all generic or empty. */
+    onlyGeneric: string[];
   };
   duplicates: {
     titles: DuplicateGroup[];
@@ -87,12 +120,28 @@ export interface AnalyseOptions {
   sitemapKeys?: Set<string>;
   /** The crawl reached every URL it could; sitemap URLs it never saw can then count as orphans. */
   complete?: boolean;
+  /** The site's answer to a made-up URL (soft 404 check). */
+  probe?: CrawlStartInfo['probe'];
   /** Near-duplicate threshold on estimated Jaccard similarity, 0..1. */
   nearThreshold?: number;
 }
 
 // "click here" and friends in the crawled languages.
 const GENERIC = /^(click here|here|read more|more|learn more|details|more info|link|this|go|continue|weiterlesen|mehr|hier|mehr erfahren|details ansehen|подробнее|читать далее|здесь|тут|далее|детальніше|читати далі|тут|leer más|más|aquí|ver más|saiba mais|leia mais|aqui|mais|ვრცლად|მეტი|აქ|დეტალურად)$/i;
+
+/** Empty, an image without alt text, or "click here"-style wording. */
+export const isGenericAnchor = (anchor: string) => { const a = anchor.trim().replace(/^\[image\]\s*/, ''); return !a || GENERIC.test(a); };
+
+/** Counters and pagination labels, in the supported languages. */
+const UI_LABEL = /^(?:\d+\s*\S*|[«‹<←]?\s*(?:next|previous|prev|older|newer|weiter|zurück|vorherige|nächste|siguiente|anterior|próxim[oa]|далее|назад|следующая|предыдущая|наступна|попередня|далі|შემდეგი|წინა)(?:\s+\S+)?\s*[»›>→]?)$/i;
+const PAGINATED = /\/page\/([2-9]|\d{2,})\/?$|[?&](?:page|paged|p|pg)=([2-9]|\d{2,})(?:&|$)/i;
+/** Root-like paths whose redirect to the home page is normal (/, /index.php, /en/). */
+const HOME_LIKE = /^\/(?:index\.(?:php|html?|aspx?))?$|^\/[a-z]{2}(?:-[a-z]{2})?\/?$/i;
+
+function robotsTokens(values: string[]): Set<string> {
+  return new Set(values.flatMap((v) => v.replace(/^[a-z-]+:\s*/i, '').toLowerCase().split(/[\s,]+/)).filter(Boolean));
+}
+const contradicts = (t: Set<string>) => (t.has('index') || t.has('all')) && (t.has('noindex') || t.has('none'));
 
 const STOP = new Set(('a an and the of for to in on at by with from or is are your our you we best top new how what why who page home ' +
   'und der die das den dem des ein eine für mit von zu im am auf ist sind ihr ihre wir sie ' +
@@ -208,7 +257,7 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
       else if (target.isHtml && target.canonical && opts.key(target.canonical) !== target.key) addProblem(problems.toCanonicalised, { ...base, target: target.canonical }, 'c');
       else if (target.noindex) addProblem(problems.toNoindex, { ...base, target: null }, 'n');
       if (!link.follow && !page.nofollowPage) addProblem(problems.nofollowInternal, { ...base, target: null }, 'f');
-      if (GENERIC.test(link.anchor.trim()) || !link.anchor.trim()) addProblem(problems.genericAnchors, { ...base, target: null }, 'g');
+      if (isGenericAnchor(link.anchor)) addProblem(problems.genericAnchors, { ...base, target: null }, 'g');
     }
     outCount.set(page.key, outs.size);
     extCount.set(page.key, ext);
@@ -281,18 +330,26 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
       canonicalised,
       wordCount: r.wordCount,
       responseMs: Math.max(0, r.ms),
+      soft404: null,
+      conflicts: [],
     };
   });
+  const rowOf = new Map(rows.map((r) => [r.url, r]));
 
   // Orphans: known from a sitemap or the URL list, answer 200, but no crawled page links to them.
+  const unlinkedSoFar: string[] = [];
   for (const row of rows) {
     const r = byKey.get(row.url)!;
     if (row.url === startKey) continue;
-    if ((r.inSitemap || r.inList || opts.sitemapKeys?.has(row.url)) && row.uniqueInlinks === 0 && row.status >= 200 && row.status < 300) row.orphan = true;
+    // After an incomplete crawl, a page that links to it may simply not have been crawled.
+    if ((r.inSitemap || r.inList || opts.sitemapKeys?.has(row.url)) && row.uniqueInlinks === 0 && row.status >= 200 && row.status < 300) {
+      if (opts.complete) row.orphan = true;
+      else unlinkedSoFar.push(row.url);
+    }
   }
   // Sitemap URLs the crawl never reached: orphans if the crawl was complete, otherwise unknown.
   const orphans = rows.filter((r) => r.orphan).map((r) => r.url);
-  const notReached: string[] = [];
+  const notReached: string[] = [...unlinkedSoFar];
   if (opts.sitemapKeys) {
     for (const k of opts.sitemapKeys) {
       if (byKey.has(k) || incoming.has(k) || k === startKey) continue;
@@ -406,6 +463,157 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
 
   const singleLink = rows.filter((r) => r.indexable && r.url !== startKey && r.uniqueInlinks === 1).map((r) => r.url);
 
+  // ---- indexability: soft 404s ----
+  const probe = opts.probe ?? null;
+  const probeKey = probe ? opts.key(probe.finalUrl) : null;
+  let verdict: ProbeVerdict = 'unverified';
+  if (probe) {
+    if (probe.status === 404 || probe.status === 410) verdict = 'ok';
+    else if (probe.status >= 200 && probe.status < 300 && probe.redirects > 0 && probeKey === startKey) verdict = 'redirect-home';
+    else if (probe.status >= 200 && probe.status < 300) verdict = probe.redirects > 0 ? 'redirect' : 'soft-200';
+    else if (probe.status >= 400) verdict = 'ok';
+    else verdict = probe.error ? 'error' : 'unverified';
+  }
+  const words = htmlPages.map((p) => p.wordCount).sort((x, y) => x - y);
+  const medianWords = words.length ? words[Math.floor(words.length / 2)] : 0;
+  const soft404: { url: string; signal: string }[] = [];
+  for (const p of htmlPages) {
+    const row = rowOf.get(p.key)!;
+    if (p.error || row.reason === 'noindex' || row.canonicalised) continue;
+    let signal: string | null = null;
+    if (p.directives?.notFoundText) signal = `"Not found" wording in the title or H1: "${p.directives.notFoundText}"`;
+    else if (probe && verdict !== 'ok' && probe.contentHash && p.contentHash === probe.contentHash) signal = "Same content as the site's answer to a missing page";
+    else if (probe && verdict !== 'ok' && probe.minhash && p.minhash && probe.minhash.length === p.minhash.length && similarity(probe.minhash, p.minhash) >= 0.9) signal = "Nearly the same content as the site's answer to a missing page";
+    else if (p.wordCount < 20 && medianWords >= 100) signal = `Almost no content (${p.wordCount} words; the site's median is ${medianWords})`;
+    if (signal) { row.soft404 = signal; soft404.push({ url: p.key, signal }); }
+  }
+  const toHome = records.filter((r) => {
+    if (!isRedirect(r) || r.key === startKey) return false;
+    const end = answer(r);
+    if (!end || end.key !== startKey) return false;
+    try { return !HOME_LIKE.test(new URL(r.key).pathname); } catch { return false; }
+  }).map((r) => ({ url: r.key, status: r.status }));
+
+  // ---- indexability: conflicting signals ----
+  const conflicts: Conflict[] = [];
+  const conflict = (url: string, kind: ConflictKind, detail: string) => { conflicts.push({ url, kind, detail }); rowOf.get(url)?.conflicts.push(detail); };
+  for (const r of records) {
+    const row = rowOf.get(r.key)!;
+    const listed = row.inSitemap;
+    if (r.blockedByRobots) {
+      if (listed) conflict(r.key, 'sitemap', 'In the sitemap but blocked by robots.txt');
+      continue;
+    }
+    if (r.ms === 0) continue;
+    if (listed && isRedirect(r)) conflict(r.key, 'sitemap', 'In the sitemap but redirects');
+    else if (listed && isBroken(r)) conflict(r.key, 'sitemap', `In the sitemap but answers HTTP ${r.status || 'error'}`);
+    if (!(r.isHtml && r.status >= 200 && r.status < 300)) continue;
+    const d = r.directives;
+    const meta = robotsTokens(d?.metaRobots ?? []);
+    const header = robotsTokens(d?.headerRobots ?? []);
+    if (contradicts(meta)) conflict(r.key, 'robots', 'Meta robots says both index and noindex (Google applies noindex)');
+    if (((meta.has('noindex') || meta.has('none')) && (header.has('index') || header.has('all'))) || ((header.has('noindex') || header.has('none')) && (meta.has('index') || meta.has('all')))) conflict(r.key, 'robots', 'Meta robots and the X-Robots-Tag header disagree about indexing');
+    if (meta.has('follow') && meta.has('nofollow')) conflict(r.key, 'robots', 'Meta robots says both follow and nofollow');
+    if (r.noindex && row.canonicalised) conflict(r.key, 'robots', `noindex together with a canonical to another URL (${r.canonical})`);
+    if (listed && r.noindex) conflict(r.key, 'sitemap', 'In the sitemap but noindex');
+    if (listed && row.canonicalised) conflict(r.key, 'sitemap', 'In the sitemap but canonicalised to another URL');
+    const canon = (d?.canonicals ?? []).map((u) => opts.key(u) ?? u);
+    if (new Set(canon).size > 1) conflict(r.key, 'canonical', `${new Set(canon).size} different canonical URLs: ${[...new Set(canon)].join(', ')}`);
+    if (d?.canonicalInBody) conflict(r.key, 'canonical', 'Canonical tag in <body>, where Google ignores it');
+    if (row.canonicalised && r.canonical) {
+      const target = resolve(r.canonical);
+      if (target?.blockedByRobots) conflict(r.key, 'canonical', 'Canonical points to a URL blocked by robots.txt');
+      else if (target && isRedirect(target)) conflict(r.key, 'canonical', `Canonical points to a redirect (to ${target.finalUrl})`);
+      else if (target && isBroken(target)) conflict(r.key, 'canonical', `Canonical points to an HTTP ${target.status || 'error'} page`);
+      else if (target?.noindex) conflict(r.key, 'canonical', 'Canonical points to a noindex page');
+      else if (target?.canonical && opts.key(target.canonical) !== target.key && opts.key(target.canonical) !== r.key) conflict(r.key, 'canonical', `Canonical chain: the target's canonical is ${target.canonical}`);
+      if (PAGINATED.test(r.key) && !PAGINATED.test(r.canonical)) conflict(r.key, 'canonical', 'Paginated page with a canonical to the first page (Google recommends a self-canonical)');
+    }
+    if (d?.metaRefresh !== null && d?.metaRefresh !== undefined) conflict(r.key, 'refresh', d.metaRefresh ? `Meta refresh redirect to ${d.metaRefresh}` : 'Meta refresh reloads the page');
+  }
+
+  const breakdown = new Map<string, number>();
+  for (const r of rows) { const l = r.indexable ? (r.soft404 ? 'Indexable, but looks like a soft 404' : 'Indexable') : r.reason!.startsWith('HTTP') ? (r.status >= 500 ? 'Server error (5xx)' : r.status >= 400 ? 'Client error (4xx)' : r.reason!) : r.reason!; breakdown.set(l, (breakdown.get(l) ?? 0) + 1); }
+
+  // ---- orphan candidates: indexable pages that links barely reach ----
+  const indexableSet = new Set(rows.filter((r) => r.indexable).map((r) => r.url));
+  const orphanCandidates: OrphanCandidate[] = [];
+  for (const row of rows) {
+    if (!row.indexable || row.url === startKey) continue;
+    const ins = incoming.get(row.url) ?? [];
+    if (row.orphan) orphanCandidates.push({ url: row.url, why: 'No internal links (listed in the sitemap or URL list)' });
+    else if (!ins.length) { if (opts.complete && !unlinkedSoFar.includes(row.url)) orphanCandidates.push({ url: row.url, why: 'Reached only through a redirect or canonical, not a link' }); }
+    else if (!ins.some((i) => i.follow)) orphanCandidates.push({ url: row.url, why: 'Linked only with nofollow' });
+    else if (!ins.some((i) => indexableSet.has(i.from))) orphanCandidates.push({ url: row.url, why: 'Linked only from pages that are not indexable' });
+    else if (!PAGINATED.test(row.url) && ins.every((i) => PAGINATED.test(i.from))) orphanCandidates.push({ url: row.url, why: 'Linked only from paginated listing pages (page 2 and later)' });
+  }
+
+  // ---- anchors ----
+  const anchorUse = new Map<string, { text: string; links: number; targets: Set<string> }>();
+  const onlyGeneric: string[] = [];
+  for (const [target, ins] of incoming) {
+    const t = answer(byKey.get(target) ?? null)?.key ?? target;
+    let meaningful = false;
+    for (const i of ins) {
+      if (isGenericAnchor(i.anchor)) continue;
+      meaningful = true;
+      const text = i.anchor.replace(/^\[image\]\s*/, '').trim();
+      const k = text.toLowerCase().replace(/\s+/g, ' ').replace(/[\s→›»>|·-]+$/, '');
+      const e = anchorUse.get(k) ?? { text, links: 0, targets: new Set<string>() };
+      e.links++;
+      e.targets.add(t);
+      anchorUse.set(k, e);
+    }
+    if (!meaningful && ins.length && indexableSet.has(target) && target !== startKey) onlyGeneric.push(target);
+  }
+  const uses = [...anchorUse.values()].map((e) => ({ text: e.text, links: e.links, targets: [...e.targets] }));
+  const topAnchors = [...uses].sort((a, b) => b.links - a.links).slice(0, 300);
+  // A label used for many different pages ("Gallery", "View tour") is interface text, not a keyword anchor.
+  // Language versions of one page (/kontakt/ and /en/contact/) are not competing pages:
+  // count targets per language folder.
+  const langOf = (u: string) => { try { const seg = new URL(u).pathname.split('/')[1] ?? ''; return /^[a-z]{2}(?:[-_][a-z]{2,4})?$/i.test(seg) ? seg.toLowerCase() : ''; } catch { return ''; } };
+  const competing = (targets: string[]) => { const n = new Map<string, number>(); for (const t of targets) n.set(langOf(t), (n.get(langOf(t)) ?? 0) + 1); return Math.max(...n.values()) > 1; };
+  const sharedAnchors = uses.filter((u) => u.targets.length > 1 && u.targets.length <= 8 && u.text.length >= 4 && !UI_LABEL.test(u.text) && competing(u.targets))
+    .sort((a, b) => b.links - a.links || b.targets.length - a.targets.length).slice(0, 200);
+
+  // ---- link graph by site section ----
+  const startHost = (() => { try { return new URL(opts.startUrl).host.replace(/^www\./, ''); } catch { return ''; } })();
+  const sectionOf = (u: string) => {
+    try {
+      const x = new URL(u);
+      const host = x.host.replace(/^www\./, '');
+      const seg = x.pathname.split('/').filter(Boolean)[0];
+      const sec = seg && x.pathname.split('/').filter(Boolean).length > 1 ? `/${seg}/` : seg ? 'Top-level pages' : '/';
+      return host === startHost ? sec : `${host}${sec === '/' ? '' : sec}`;
+    } catch { return 'other'; }
+  };
+  const secStats = new Map<string, { pages: number; indexable: number; depthSum: number; depthN: number; inOther: number }>();
+  for (const r of rows) {
+    if (!(r.status >= 200 && r.status < 300)) continue;
+    const sec = sectionOf(r.url);
+    const e = secStats.get(sec) ?? { pages: 0, indexable: 0, depthSum: 0, depthN: 0, inOther: 0 };
+    e.pages++;
+    if (r.indexable) e.indexable++;
+    if (r.depth !== null) { e.depthSum += r.depth; e.depthN++; }
+    secStats.set(sec, e);
+  }
+  const matrixMap = new Map<string, number>();
+  for (const [from, outs] of edges) {
+    if (!byKey.get(from)?.isHtml) continue;
+    const fs = sectionOf(from);
+    for (const to of outs) {
+      const ts = sectionOf(to);
+      const k = `${fs}\u0000${ts}`;
+      matrixMap.set(k, (matrixMap.get(k) ?? 0) + 1);
+      if (fs !== ts && secStats.has(ts)) secStats.get(ts)!.inOther++;
+    }
+  }
+  const sections = [...secStats.entries()].map(([section, e]) => ({ section, pages: e.pages, indexable: e.indexable, avgDepth: e.depthN ? Math.round((e.depthSum / e.depthN) * 10) / 10 : null, inlinksFromOtherSections: e.inOther }))
+    .sort((a, b) => b.pages - a.pages).slice(0, 40);
+  const shown = new Set(sections.map((x) => x.section));
+  const matrix = [...matrixMap.entries()].map(([k, links]) => { const [from, to] = k.split('\u0000'); return { from, to, links }; })
+    .filter((m) => shown.has(m.from) && shown.has(m.to)).sort((a, b) => b.links - a.links);
+
   return {
     rows,
     internal: {
@@ -417,7 +625,17 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
       unreachable: rows.filter((r) => r.indexable && r.depth === null && r.url !== startKey).map((r) => r.url),
       ...problems,
       depthHistogram: order.filter((d) => histogram.has(d)).map((d) => ({ depth: d, count: histogram.get(d)! })),
+      orphanCandidates,
     },
+    indexability: {
+      breakdown: [...breakdown.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count),
+      soft404,
+      toHome,
+      probe: probe ? { verdict, url: probe.url, status: probe.status, finalUrl: probe.finalUrl } : null,
+      conflicts,
+    },
+    graph: { sections, matrix },
+    anchors: { top: topAnchors, shared: sharedAnchors, onlyGeneric },
     duplicates: { titles, descriptions, h1s, exact, near, nearGroups, repeatedBlocks, paramVariants, caseOrSlashVariants, cannibalisation },
   };
 }

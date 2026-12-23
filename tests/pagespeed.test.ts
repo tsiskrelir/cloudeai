@@ -67,3 +67,14 @@ describe('signed attachments', () => {
     expect(b.pageSpeed).toBeUndefined();
   });
 });
+
+describe('PageSpeed key lookup', () => {
+  it('prefers PAGESPEED_API_KEY and accepts lowercase or near-miss names', async () => {
+    const { pagespeedKey } = await import('../lib/fetch/pagespeed');
+    expect(pagespeedKey({ PAGESPEED_API_KEY: 'k1', pagespeed_api_key: 'k2' })).toMatchObject({ key: 'k1', name: 'PAGESPEED_API_KEY' });
+    expect(pagespeedKey({ pagespeed_api_key: ' "k2" ' })).toMatchObject({ key: 'k2', name: 'pagespeed_api_key' });
+    expect(pagespeedKey({ 'PSI_API_KEY': 'k3' })).toMatchObject({ key: 'k3', name: 'PSI_API_KEY' });
+    expect(pagespeedKey({ PAGESPEED_API_KEY: '  ' })).toEqual({ key: null, name: null, empty: ['PAGESPEED_API_KEY'] });
+    expect(pagespeedKey({ GOOGLE_API_KEY: 'x', PAGESPEED_URL: 'y' })).toEqual({ key: null, name: null, empty: [] });
+  });
+});

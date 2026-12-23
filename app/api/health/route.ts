@@ -8,6 +8,7 @@ import { NextResponse } from 'next/server';
 import { redisCommand, redisConfig } from '@/lib/storage/redis';
 import { shareBackend } from '@/lib/storage/shareStore';
 import { signingKeySource } from '@/lib/security/signature';
+import { pagespeedKey } from '@/lib/fetch/pagespeed';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,6 +29,11 @@ export async function GET() {
   if (redis === 'error') warnings.push('Redis is configured but not answering: shares fail and rate limits are per instance.');
   if (signing === 'ephemeral' && process.env.NODE_ENV === 'production') warnings.push('No stable signing key: set SHARE_SECRET.');
   if (!redisConfig() && process.env.VERCEL) warnings.push('Rate limits are per instance: connect Upstash Redis.');
+  // Names only, never values.
+  const psi = pagespeedKey();
+  if (psi.name && psi.name !== 'PAGESPEED_API_KEY') warnings.push(`The PageSpeed key is read from ${psi.name}; rename the variable to PAGESPEED_API_KEY.`);
+  if (!psi.key && psi.empty.length) warnings.push(`${psi.empty.join(', ')} is set but empty: paste the key as its value and redeploy.`);
+  if (!psi.key && !psi.empty.length) warnings.push('No PageSpeed key in this deployment: set PAGESPEED_API_KEY for this environment (Production or Preview) and redeploy.');
 
   return NextResponse.json(
     {
@@ -37,7 +43,8 @@ export async function GET() {
       shares,
       signing,
       rateLimit: redis === 'ok' ? 'shared' : 'per-instance',
-      pagespeedKey: Boolean(process.env.PAGESPEED_API_KEY),
+      pagespeedKey: Boolean(psi.key),
+      pagespeedKeyVariable: psi.name,
       commit: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) ?? null,
       warnings,
     },

@@ -9,51 +9,11 @@ import type { ResourceCheck, ResourceKind } from '@/lib/crawl/types';
 import { safeHref } from '../constants';
 import { BrandMark, BrandWord, btn, H2 } from '../shell/Brand';
 import { ReportNav, VersionLine, ReportCta, type NavGroup } from '../shell/Report';
+import { CHIP, card, kb, path, Url, Cell, Paged } from './ui';
+import { Indexability, LinkGraph, LinkExplorer, Anchors } from './SiteStructure';
 
-export type CrawlExport = 'urls' | 'links' | 'findings' | 'extraction' | 'resources' | 'json';
+export type CrawlExport = 'urls' | 'links' | 'graphml' | 'findings' | 'extraction' | 'resources' | 'json';
 type Res = ResourceCheck & { kind: ResourceKind; from: string[] };
-
-const CHIP: Record<FindingSeverity, [string, string, string]> = {
-  critical: ['#9A2A0B', '#FFFFFF', 'Critical'],
-  high: ['#FFE0D6', '#8F2508', 'High'],
-  medium: ['#FFEDBD', '#6B4300', 'Medium'],
-  low: ['#DCE7FF', '#1F3F94', 'Low'],
-  advice: ['#E6EAF4', '#414B77', 'Advice'],
-};
-const card = 'bg-white border border-line rounded-[14px]';
-const kb = (b: number | null) => (b === null ? '—' : b >= 1024 * 1024 ? `${(b / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
-const path = (u: string) => { try { const x = new URL(u); return x.pathname + x.search; } catch { return u; } };
-
-function Url({ u, full = false }: { u: string; full?: boolean }) {
-  const href = safeHref(u);
-  const text = full ? u : path(u);
-  return href ? <a href={href} target="_blank" rel="noopener noreferrer" className="font-mono text-[13px] [overflow-wrap:anywhere]" title={u}>{text}</a> : <span className="font-mono text-[13px] [overflow-wrap:anywhere]">{text}</span>;
-}
-
-/** Table cell text: URLs become links, multi-line values become lists. */
-function Cell({ value }: { value: string }) {
-  if (value.includes('\n')) return <ul className="m-0 p-0 list-none flex flex-col gap-0.5">{value.split('\n').map((v, i) => <li key={i}><Cell value={v} /></li>)}</ul>;
-  if (/^https?:\/\//.test(value)) return <Url u={value} />;
-  return <span className="[overflow-wrap:anywhere]">{value}</span>;
-}
-
-function Paged<T>({ items, render, size = 100 }: { items: T[]; render: (slice: T[]) => React.ReactNode; size?: number }) {
-  const [page, setPage] = useState(0);
-  const pages = Math.max(1, Math.ceil(items.length / size));
-  const p = Math.min(page, pages - 1);
-  return (
-    <>
-      {render(items.slice(p * size, p * size + size))}
-      {pages > 1 && (
-        <div className="flex items-center gap-3 px-4 py-3 border-t border-line-row text-[14px]">
-          <button type="button" className={btn.secondary} disabled={p === 0} onClick={() => setPage(p - 1)}>Previous</button>
-          <span>{p * size + 1}–{Math.min(items.length, p * size + size)} of {items.length}</span>
-          <button type="button" className={btn.secondary} disabled={p >= pages - 1} onClick={() => setPage(p + 1)}>Next</button>
-        </div>
-      )}
-    </>
-  );
-}
 
 /* ---------------------------------------------------------------- findings */
 
@@ -397,7 +357,7 @@ function SettingsUsed({ s, info }: { s: CrawlSettings; info: CrawlStartInfo | nu
 
 /* ---------------------------------------------------------------- the view */
 
-export function CrawlReport({ settings, info, records, rows, analysis, findings, resources, extraction, rules, progress, onStop, onResume, onHome, onExport, onAudit }: {
+export function CrawlReport({ settings, info, records, rows, analysis, findings, resources, extraction, rules, progress, onStop, onResume, onHome, onExport, onAudit, keyOf, isInternal }: {
   settings: CrawlSettings;
   info: CrawlStartInfo | null;
   records: Map<string, CrawlRecord>;
@@ -413,6 +373,8 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
   onHome: () => void;
   onExport: (what: CrawlExport) => void;
   onAudit: (url: string) => void;
+  keyOf: (u: string) => string | null;
+  isInternal: (u: string) => boolean;
 }) {
   const [active, setActive] = useState('overview');
   const [menu, setMenu] = useState(false);
@@ -429,7 +391,8 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
   const nav: NavGroup[] = [
     { items: [{ id: 'overview', label: 'Overview' }, { id: 'findings', label: 'Issues found', count: fixCount, alert: fixCount > 0 }] },
     { title: 'Crawl', items: [{ id: 'urls', label: 'All URLs', count: rows.length }, { id: 'resources', label: 'Files', count: resources.length || undefined }, { id: 'settings', label: 'Settings' }] },
-    { title: 'Site structure', items: [{ id: 'linking', label: 'Internal linking' }, ...(analysis?.internal.orphans.length ? [{ id: 'finding-orphans', label: 'Orphan pages', count: analysis.internal.orphans.length, alert: true }] : [])] },
+    { title: 'Indexing', items: [{ id: 'indexability', label: 'Indexability', count: analysis?.indexability.conflicts.length || undefined, alert: !!analysis && (analysis.indexability.soft404.length > 0 || !!analysis.indexability.probe && !['ok', 'unverified'].includes(analysis.indexability.probe.verdict)) }] },
+    { title: 'Site structure', items: [{ id: 'linking', label: 'Internal linking' }, ...(analysis?.internal.orphans.length ? [{ id: 'finding-orphans', label: 'Orphan pages', count: analysis.internal.orphans.length, alert: true }] : []), { id: 'linkgraph', label: 'Link graph' }, { id: 'links', label: 'All links' }, { id: 'anchors', label: 'Anchor texts' }] },
     { title: 'Content', items: [{ id: 'duplicates', label: 'Duplicates', count: findings.filter((f) => f.group === 'duplicates').reduce((n, f) => n + (f.severity === 'advice' ? 0 : 1), 0) || undefined }, { id: 'extraction', label: 'Custom extraction', count: rules.length ? `${rules.length} rule${rules.length > 1 ? 's' : ''}` : undefined }] },
   ];
   const pick = (id: string) => {
@@ -465,7 +428,7 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
             </button>
             {menu && (
               <div role="menu" className="absolute z-20 right-0 top-[52px] min-w-[220px] p-1.5 bg-white border border-line-strong rounded-[10px] shadow-[0_16px_32px_-12px_rgba(11,20,64,0.35)] flex flex-col">
-                {([['urls', 'URLs (CSV)'], ['links', 'All internal links (CSV)'], ['findings', 'Issues (CSV)'], ['extraction', 'Extracted data (CSV)'], ['resources', 'Files (CSV)'], ['json', 'Everything (JSON)']] as [CrawlExport, string][])
+                {([['urls', 'URLs (CSV)'], ['links', 'All links (CSV)'], ['graphml', 'Link graph (GraphML)'], ['findings', 'Issues (CSV)'], ['extraction', 'Extracted data (CSV)'], ['resources', 'Files (CSV)'], ['json', 'Everything (JSON)']] as [CrawlExport, string][])
                   .filter(([k]) => k !== 'extraction' || rules.length).map(([k, l]) => (
                     <button key={k} role="menuitem" type="button" onClick={() => { setMenu(false); onExport(k); }} className="min-h-[44px] px-3 text-left bg-transparent border-0 rounded-md text-ink font-medium text-[15px] hover:bg-[#E3E8F5] cursor-pointer">{l}</button>
                   ))}
@@ -504,7 +467,11 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
 
           {analysis && <Findings findings={findings} />}
           <UrlTable rows={rows} records={records} extraction={extraction} rules={rules} onAudit={onAudit} />
+          {analysis && <Indexability a={analysis} />}
           {analysis && <Linking a={analysis} rows={rows} />}
+          {analysis && <LinkGraph a={analysis} onDownload={() => onExport('graphml')} />}
+          {analysis && <LinkExplorer records={records} rows={rows} keyOf={keyOf} isInternal={isInternal} />}
+          {analysis && <Anchors a={analysis} />}
           {analysis && <Duplicates a={analysis} findings={findings} />}
           <Extraction rules={rules} extraction={extraction} rows={rows} />
           {resources.length > 0 && <Resources resources={resources} />}

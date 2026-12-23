@@ -11,6 +11,7 @@ import { RULE_PRESETS, runStaticRules, validateRule, type ExtractionRule } from 
 import { JSDOM } from 'jsdom';
 import type { CrawledPage } from '../lib/crawl/types';
 import type { RequestResult } from '../lib/fetch/request';
+import { toGraphML } from '../lib/crawl/graphml';
 
 const ORIGIN = 'https://tours.example';
 const words = (n: number, seed: string) => Array.from({ length: n }, (_, i) => `${seed}${i % 37} word${(i * 7) % 53}`).join(' ');
@@ -262,6 +263,21 @@ describe('crawl: findings', () => {
     expect(a.internal.notReached).toContain(`${ORIGIN}/orphan/`);
     expect(buildFindings(records, a, [], { mode: 'spider' }).map((x) => x.id)).toContain('not-reached');
   });
+
+  it('does not call crawled but unlinked sitemap URLs orphans after an incomplete crawl', async () => {
+    const sitemap = [`${ORIGIN}/`, `${ORIGIN}/orphan/`];
+    const engine = new CrawlEngine(settings({ maxDepth: 0 }), { post: fakePost(sitemap) });
+    await engine.run();
+    const records = [...engine.records.values()];
+    // Fetched, but the crawl stopped before reaching pages that might link to it.
+    records.push({ ...records[0], key: `${ORIGIN}/orphan/`, url: `${ORIGIN}/orphan/`, finalUrl: `${ORIGIN}/orphan/`, links: [], foundDepth: 0, foundFrom: null, inSitemap: true });
+    const opts = { startUrl: `${ORIGIN}/`, key: (u: string) => engine.key(u), isInternal: engine.scope.isInternal, sitemapKeys: engine.sitemapKeys };
+    const partial = analyseSite(records, { ...opts, complete: false });
+    expect(partial.internal.orphans).not.toContain(`${ORIGIN}/orphan/`);
+    expect(partial.internal.notReached).toContain(`${ORIGIN}/orphan/`);
+    expect(partial.internal.orphanCandidates.map((c) => c.url)).not.toContain(`${ORIGIN}/orphan/`);
+    expect(analyseSite(records, { ...opts, complete: true }).internal.orphans).toContain(`${ORIGIN}/orphan/`);
+  });
 });
 
 describe('crawl: pages that answered but could not be read', () => {
@@ -312,5 +328,84 @@ describe('crawl: custom extraction', () => {
     expect(validateRule(rule({ name: 'x', type: 'css', expr: 'div', output: 'attr' }), doc)).toMatch(/attribute/);
     expect(validateRule(rule({ name: 'x', type: 'js', expr: 'return await Promise.resolve(1)' }), doc)).toBeNull();
     expect(validateRule(rule({ name: 'x', type: 'js', expr: 'return (' }), doc)).toBeTruthy();
+  });
+});
+
+describe('crawl: soft 404s, conflicting directives and the link graph', () => {
+  const body = words(150, 'tbilisi');
+  const page = (title: string, inner: string, head = '') => shell(title, inner, head);
+  const site: typeof SITE = {
+    '/': { status: 200, html: page('Home', `<h1>Home</h1><p>${body}</p><a href="/tours/a/">Tusheti horse riding</a> <a href="/tours/b/">Tusheti horse riding</a> <a href="/gone/">Old offer</a> <a href="/conflict/">Conflict</a> <a href="/canon-redirect/">Canon redirect</a> <a href="/two-canon/">Two canonicals</a> <a href="/refresh/">Refresh</a> <a href="/nofollow-only/" rel="nofollow">NF</a> <a href="/blog/page/2/">Page 2</a> <a href="/generic/">read more</a>`) },
+    '/tours/': { status: 200, html: page('Tours', `<h1>Tours</h1><p>${words(150, 'tours')}</p>`) },
+    '/tours/a/': { status: 200, html: page('Tour A', `<h1>Tour A</h1><p>${words(150, 'a')}</p>`) },
+    '/tours/b/': { status: 200, html: page('Tour B', `<h1>Tour B</h1><p>${words(150, 'b')}</p>`) },
+    '/gone/': { status: 301, location: '/' },
+    '/soft/': { status: 200, html: page('Page not found – Tours', '<h1>Oops</h1><p>Sorry.</p>') },
+    '/conflict/': { status: 200, html: page('Conflict', `<h1>Conflict</h1><p>${words(150, 'c')}</p>`, '<meta name="robots" content="noindex"><link rel="canonical" href="/tours/">'), headers: { 'x-robots-tag': 'index, follow' } },
+    '/canon-redirect/': { status: 200, html: page('Canon redirect', `<h1>CR</h1><p>${words(150, 'd')}</p>`, '<link rel="canonical" href="/gone/">') },
+    '/two-canon/': { status: 200, html: page('Two', `<h1>Two</h1><p>${words(150, 'e')}</p>`, '<link rel="canonical" href="/two-canon/">'), headers: { link: '</tours/>; rel="canonical"' } },
+    '/refresh/': { status: 200, html: page('Refresh', `<h1>Refresh</h1><p>${words(150, 'f')}</p>`, '<meta http-equiv="refresh" content="0; url=/tours/">') },
+    '/nofollow-only/': { status: 200, html: page('NF', `<h1>NF</h1><p>${words(150, 'g')}</p>`) },
+    '/blog/page/2/': { status: 200, html: page('Blog page 2', `<h1>Blog 2</h1><p>${words(150, 'h')}</p><a href="/deep-post/">Deep post</a> <a href="/soft/">Soft</a>`, '<link rel="canonical" href="/blog/">') },
+    '/blog/': { status: 200, html: page('Blog', `<h1>Blog</h1><p>${words(150, 'i')}</p>`) },
+    '/deep-post/': { status: 200, html: page('Deep post', `<h1>Deep</h1><p>${words(150, 'j')}</p>`) },
+    '/generic/': { status: 200, html: page('Generic', `<h1>Generic</h1><p>${words(150, 'k')}</p>`) },
+  };
+  const fetcher = async (o: { url: string; method?: string }): Promise<RequestResult> => {
+    const u = new URL(o.url);
+    const e = site[u.pathname] ?? { status: 200, html: page('Page not found', '<h1>Page not found</h1>') };
+    const headers: Record<string, string> = { 'content-type': 'text/html; charset=utf-8', ...(e.headers ?? {}) };
+    if (e.location) headers.location = e.location;
+    return { status: e.status, headers, body: o.method === 'HEAD' ? undefined : e.html ?? '', finalUrl: o.url };
+  };
+  const post = async (path: string, b: unknown): Promise<Response> => {
+    const req = b as { urls?: string[] };
+    if (path === '/api/crawl/start') {
+      // This site answers 200 for missing pages.
+      const probe = await crawlPage(`${ORIGIN}/xyz-missing/`, { userAgent: 'chrome-mobile', render: 'html' }, fetcher as never);
+      return new Response(JSON.stringify({ start: `${ORIGIN}/`, robots: { state: 'missing', content: null, token: '*', sitemaps: [] }, sitemap: { urls: [`${ORIGIN}/conflict/`], files: [], truncated: false, errors: [] }, probe: { url: probe.url, status: probe.status, finalUrl: probe.finalUrl, redirects: probe.redirects.length, title: probe.title, wordCount: probe.wordCount, contentHash: probe.contentHash, minhash: probe.minhash } }), { status: 200 });
+    }
+    const pages: CrawledPage[] = [];
+    for (const u of req.urls ?? []) pages.push(await crawlPage(u, { userAgent: 'chrome-mobile', render: 'html' }, fetcher as never));
+    return new Response(JSON.stringify({ pages, resources: [] }), { status: 200 });
+  };
+
+  it('finds soft 404s, redirects to home, conflicting directives, weak links and shared anchors', async () => {
+    const engine = new CrawlEngine(settings({ followNofollow: true }), { post });
+    await engine.run();
+    const records = [...engine.records.values()];
+    const a = analyseSite(records, { probe: engine.info?.probe, complete: engine.complete, startUrl: `${ORIGIN}/`, key: (u) => engine.key(u), isInternal: engine.scope.isInternal, sitemapKeys: engine.sitemapKeys });
+    const ix = a.indexability;
+    expect(ix.probe?.verdict).toBe('soft-200');
+    expect(ix.soft404.map((x) => x.url)).toContain(`${ORIGIN}/soft/`);
+    expect(ix.toHome.map((x) => x.url)).toEqual([`${ORIGIN}/gone/`]);
+    const conflicts = (p: string) => ix.conflicts.filter((c) => c.url === `${ORIGIN}${p}`).map((c) => c.detail).join(' | ');
+    expect(conflicts('/conflict/')).toMatch(/X-Robots-Tag header disagree/);
+    expect(conflicts('/conflict/')).toMatch(/noindex together with a canonical/);
+    expect(conflicts('/conflict/')).toMatch(/In the sitemap but noindex/);
+    expect(conflicts('/canon-redirect/')).toMatch(/Canonical points to a redirect/);
+    expect(conflicts('/two-canon/')).toMatch(/2 different canonical URLs/);
+    expect(conflicts('/refresh/')).toMatch(/Meta refresh redirect/);
+    expect(conflicts('/blog/page/2/')).toMatch(/Paginated page/);
+    const why = (p: string) => a.internal.orphanCandidates.find((c) => c.url === `${ORIGIN}${p}`)?.why;
+    expect(why('/nofollow-only/')).toMatch(/nofollow/);
+    expect(why('/deep-post/')).toMatch(/not indexable/); // only linked from the canonicalised page 2
+    expect(a.anchors.shared.find((s) => s.text === 'Tusheti horse riding')!.targets).toHaveLength(2);
+    expect(a.anchors.onlyGeneric).toContain(`${ORIGIN}/generic/`);
+    expect(a.graph.sections.map((x) => x.section)).toEqual(expect.arrayContaining(['/tours/', 'Top-level pages']));
+    expect(a.graph.matrix.some((m) => m.from === '/' && m.to === '/tours/')).toBe(true);
+
+    const f = buildFindings(records, a, [], { mode: 'spider' });
+    const ids = f.map((x) => x.id);
+    expect(ids).toEqual(expect.arrayContaining(['soft-404-site', 'soft-404', 'redirect-to-home', 'robots-conflicts', 'canonical-conflicts', 'meta-refresh', 'orphan-candidates', 'only-generic-anchors', 'shared-anchors']));
+    expect(f.find((x) => x.id === 'soft-404-site')!.severity).toBe('critical');
+
+    const xml = toGraphML(records, a.rows, (u) => engine.key(u), engine.scope.isInternal);
+    expect(xml).toMatch(/^<\?xml/);
+    expect((xml.match(/<node /g) ?? []).length).toBe(a.rows.length);
+    expect(xml).toContain('<data key="anchor">Tusheti horse riding</data>');
+    expect(xml).not.toMatch(/&(?!amp;|lt;|gt;|quot;|apos;)/);
+    const { DOMParser } = await import('linkedom');
+    expect(new DOMParser().parseFromString(xml, 'text/xml').querySelectorAll('edge').length).toBeGreaterThan(5);
   });
 });

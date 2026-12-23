@@ -5,6 +5,7 @@ import { CrawlEngine, DEFAULT_SETTINGS, type CrawlProgress, type CrawlSettings }
 import { analyseSite, type SiteAnalysis } from '@/lib/crawl/analyze';
 import { buildFindings, type Finding } from '@/lib/crawl/findings';
 import { extractFromPage, JsSandbox, type ExtractionRule, type ExtractionValues } from '@/lib/crawl/extraction';
+import { toGraphML } from '@/lib/crawl/graphml';
 import { toCsv } from '../utils';
 import { loadCrawlSettings, saveCrawlSettings } from './CrawlSetup';
 import { loadRules, saveRules } from './RuleEditor';
@@ -90,11 +91,15 @@ export function useSiteCrawl() {
     const records = [...e.records.values()];
     const resources = [...e.resources.values()];
     if (!records.some((r) => r.ms !== 0)) return { records, analysis: null, findings: [], resources };
-    const analysis = analyseSite(records, { complete: e.complete, startUrl: e.info?.start || e.settings.startUrl, key: (u) => e.key(u), isInternal: e.scope.isInternal, sitemapKeys: e.sitemapKeys });
+    const analysis = analyseSite(records, { probe: e.info?.probe, complete: e.complete, startUrl: e.info?.start || e.settings.startUrl, key: (u) => e.key(u), isInternal: e.scope.isInternal, sitemapKeys: e.sitemapKeys });
     const findings = buildFindings(records, analysis, resources, { mode: e.settings.mode });
     return { records, analysis, findings, resources };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version]);
+
+  // Read the engine at call time; stable identities keep the link list memoised.
+  const keyOf = useCallback((u: string) => engine.current?.key(u) ?? null, []);
+  const isInternal = useCallback((u: string) => engine.current?.scope.isInternal(u) ?? false, []);
 
   const exportAs = useCallback((what: CrawlExport) => {
     const e = engine.current;
@@ -105,13 +110,20 @@ export function useSiteCrawl() {
     const rows = derived.analysis?.rows ?? [];
     if (what === 'urls') {
       download(name('urls', 'csv'), toCsv([
-        ['URL', 'Status', 'Indexable', 'Reason', 'Title', 'Meta description', 'H1', 'Canonical', 'Redirects to', 'Click depth', 'Inlinks', 'Unique linking pages', 'Follow inlinks', 'Nofollow inlinks', 'Outlinks', 'External outlinks', 'Link score', 'Top anchors', 'In sitemap', 'Orphan', 'Words', 'Response ms'],
-        ...rows.map((r) => { const rec = e.records.get(r.url); return [r.url, r.statusLabel, r.indexable ? 'yes' : 'no', r.reason ?? '', rec?.title ?? '', rec?.metaDescription ?? '', rec?.h1[0] ?? '', r.canonical ?? '', r.redirectTo ?? '', r.depth === null ? '' : String(r.depth), String(r.inlinks), String(r.uniqueInlinks), String(r.followInlinks), String(r.nofollowInlinks), String(r.outlinks), String(r.externalOutlinks), String(r.linkScore), r.anchors.map((a) => `${a.text} (${a.count})`).join(' | '), r.inSitemap ? 'yes' : 'no', r.orphan ? 'yes' : 'no', String(r.wordCount), String(r.responseMs)]; }),
+        ['URL', 'Status', 'Indexable', 'Reason', 'Soft 404 signal', 'Conflicting signals', 'Title', 'Meta description', 'H1', 'Canonical', 'Redirects to', 'Click depth', 'Inlinks', 'Unique linking pages', 'Follow inlinks', 'Nofollow inlinks', 'Outlinks', 'External outlinks', 'Link score', 'Top anchors', 'In sitemap', 'Orphan', 'Words', 'Response ms'],
+        ...rows.map((r) => { const rec = e.records.get(r.url); return [r.url, r.statusLabel, r.indexable ? 'yes' : 'no', r.reason ?? '', r.soft404 ?? '', r.conflicts.join(' | '), rec?.title ?? '', rec?.metaDescription ?? '', rec?.h1[0] ?? '', r.canonical ?? '', r.redirectTo ?? '', r.depth === null ? '' : String(r.depth), String(r.inlinks), String(r.uniqueInlinks), String(r.followInlinks), String(r.nofollowInlinks), String(r.outlinks), String(r.externalOutlinks), String(r.linkScore), r.anchors.map((a) => `${a.text} (${a.count})`).join(' | '), r.inSitemap ? 'yes' : 'no', r.orphan ? 'yes' : 'no', String(r.wordCount), String(r.responseMs)]; }),
       ]), 'text/csv;charset=utf-8');
     } else if (what === 'links') {
-      const out = [['From', 'To', 'Anchor text', 'rel', 'Follow', 'Position', 'Internal']];
-      for (const rec of e.records.values()) for (const l of rec.links) out.push([rec.key, l.url, l.anchor, l.rel, l.follow ? 'yes' : 'no', l.position, e.scope.isInternal(l.url) ? 'yes' : 'no']);
+      const rowOf = new Map(rows.map((r) => [r.url, r]));
+      const out = [['From', 'To', 'Anchor text', 'rel', 'Follow', 'Position', 'Internal', 'Target status', 'Target indexable']];
+      for (const rec of e.records.values()) for (const l of rec.links) {
+        const internal = e.scope.isInternal(l.url);
+        const t = internal ? rowOf.get(e.key(l.url) ?? '') : undefined;
+        out.push([rec.key, l.url, l.anchor, l.rel, l.follow ? 'yes' : 'no', l.position, internal ? 'yes' : 'no', t?.statusLabel ?? '', t ? (t.indexable ? 'yes' : 'no') : '']);
+      }
       download(name('links', 'csv'), toCsv(out), 'text/csv;charset=utf-8');
+    } else if (what === 'graphml') {
+      download(name('link-graph', 'graphml'), toGraphML(e.records.values(), rows, (u) => e.key(u), e.scope.isInternal), 'application/graphml+xml');
     } else if (what === 'findings') {
       const out = [['Severity', 'Issue', 'Fix', ...Array.from({ length: 4 }, (_, i) => `Column ${i + 1}`)]];
       for (const f of derived.findings) for (const r of f.rows) out.push([f.severity, f.title, f.fix, ...r.map((v) => v.replace(/\n/g, ' | '))]);
@@ -127,6 +139,7 @@ export function useSiteCrawl() {
         settings: { ...rest, fetch: { ...f, auth: f.auth ? { host: f.auth.host, kind: f.auth.kind } : undefined } },
         robots: e.info?.robots, sitemap: e.info?.sitemap ? { files: e.info.sitemap.files, urls: e.info.sitemap.urls.length } : null,
         urls: rows, findings: derived.findings, duplicates: derived.analysis?.duplicates, internal: derived.analysis?.internal,
+        indexability: derived.analysis?.indexability, linkGraph: derived.analysis?.graph, anchors: derived.analysis?.anchors, missingPageTest: e.info?.probe ? { url: e.info.probe.url, status: e.info.probe.status, finalUrl: e.info.probe.finalUrl } : null,
         extraction: Object.fromEntries(extraction.current), rules: runningRules.current, resources: [...e.resources.values()],
       }, null, 2), 'application/json');
     }
@@ -134,6 +147,7 @@ export function useSiteCrawl() {
 
   return {
     settings, setSettings, rules, setRules, progress, active, setActive, start, stop, resume, exportAs,
+    keyOf, isInternal,
     engine: engine.current, extraction: extraction.current, runningRules: runningRules.current,
     ...derived,
   };
