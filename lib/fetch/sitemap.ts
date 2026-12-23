@@ -128,10 +128,27 @@ export function parseSitemapXml(xml: string): { kind: 'index' | 'urlset' | null;
   return { kind: isIndex ? 'index' : 'urlset', locs };
 }
 
-async function fetchSitemapFile(url: string, timeout = 15000): Promise<string | null> {
+/** Request headers for a URL; called again for every redirect hop (credentials stay on their host). */
+export type HeadersForUrl = (url: string) => Record<string, string>;
+
+async function fetchSitemapFile(url: string, timeout = 15000, headersFor?: HeadersForUrl): Promise<string | null> {
   try {
     assertSafeUrl(url);
-    const res = await requestUrl({ url, timeout, readBody: true, keepRawBody: true, maxBodySize: 50 * 1024 * 1024 });
+    const opts = { timeout, readBody: true, keepRawBody: true, maxBodySize: 50 * 1024 * 1024 };
+    let res;
+    if (!headersFor) res = await requestUrl({ url, ...opts });
+    else {
+      // Follow redirects here so the headers are worked out again for each hop.
+      let current = url;
+      for (let hop = 0; ; hop++) {
+        res = await requestUrl({ url: current, ...opts, followRedirects: false, headers: headersFor(current) });
+        const loc = res.headers.location;
+        if (res.status < 300 || res.status >= 400 || !loc) break;
+        if (hop >= 10) throw new Error('Too many redirects');
+        current = new URL(String(loc), current).href;
+        assertSafeUrl(current);
+      }
+    }
     if (res.status === 404 || res.status === 410) return null;
     if (res.status < 200 || res.status >= 300 || !res.rawBody) throw new Error(`HTTP ${res.status}`);
     const raw = res.rawBody;
@@ -153,7 +170,7 @@ async function fetchSitemapFile(url: string, timeout = 15000): Promise<string | 
 export async function loadSitemaps(
   origin: string,
   robotsSitemaps: string[] = [],
-  { maxFiles = 30, maxUrls = 50000, fallback = true, timeBudgetMs = 25000 } = {}
+  { maxFiles = 30, maxUrls = 50000, fallback = true, timeBudgetMs = 25000, headersFor }: { maxFiles?: number; maxUrls?: number; fallback?: boolean; timeBudgetMs?: number; headersFor?: HeadersForUrl } = {}
 ): Promise<SitemapInfo> {
   // Large sites have dozens of slow sitemap files; stop after the budget and report a partial read.
   const deadline = Date.now() + timeBudgetMs;
@@ -167,7 +184,7 @@ export async function loadSitemaps(
   const fetchFile = async (url: string) => {
     if (attempts >= maxFiles || Date.now() > deadline) { truncated = true; return null; }
     attempts++;
-    try { return await fetchSitemapFile(url, Math.max(3000, Math.min(15000, deadline - Date.now()))); }
+    try { return await fetchSitemapFile(url, Math.max(3000, Math.min(15000, deadline - Date.now())), headersFor); }
     catch (e) { errors.push(`${url}: ${e instanceof Error ? e.message : 'unverified'}`); return null; }
   };
   const parse = (xml: string) => {

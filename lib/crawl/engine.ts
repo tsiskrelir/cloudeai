@@ -91,7 +91,7 @@ export class CrawlEngine {
   robots: ParsedRobots | null = null;
   progress: CrawlProgress = { phase: 'starting', crawled: 0, queued: 0, errors: 0, resourcesChecked: 0, resourcesQueued: 0, current: [] };
 
-  /** Links were dropped because the URL limit was reached. */
+  /** Links were dropped because the URL or depth limit was reached. */
   limitHit = false;
   private queue: string[] = [];
   private resourceQueue: string[] = [];
@@ -288,10 +288,15 @@ export class CrawlEngine {
       this.resources.set(r.url, { url: r.url, status: 0, finalUrl: r.url, redirects: 0, contentType: '', bytes: null, kind: r.kind, from: [rec.key] });
       this.resourceQueue.push(r.url);
     }
-    if (s.mode !== 'spider' || rec.foundDepth >= s.maxDepth) return;
-    const depth = rec.foundDepth + 1;
+    if (s.mode !== 'spider') return;
     const targets = rec.links.filter((l) => (l.follow || s.followNofollow)).map((l) => l.url);
     if (rec.canonical) targets.push(rec.canonical);
+    if (rec.foundDepth >= s.maxDepth) {
+      // Pages beyond the depth limit were left out, so the crawl cannot confirm orphans.
+      if (targets.some((u) => { const k = this.scope.shouldCrawl(u) ? this.key(u) : null; return !!k && !this.records.has(k); })) this.limitHit = true;
+      return;
+    }
+    const depth = rec.foundDepth + 1;
     for (const url of targets) {
       if (!this.scope.shouldCrawl(url)) continue;
       const k = this.key(url);

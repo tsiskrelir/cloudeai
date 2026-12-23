@@ -12,7 +12,7 @@ import { requestUrl } from '@/lib/fetch/request';
 import { loadSitemaps } from '@/lib/fetch/sitemap';
 import { parseRobotsTxt, ROBOTS_MAX_BYTES } from '@/lib/checks/robots';
 import { parseFetchConfig } from '@/lib/crawl/config';
-import { headersFor, robotsTokenFor } from '@/lib/crawl/fetchPage';
+import { followHops, headersFor, robotsTokenFor } from '@/lib/crawl/fetchPage';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -47,7 +47,10 @@ async function handlePost(request: NextRequest) {
   let robots: { state: 'found' | 'missing' | 'unverified' | 'server-error'; status?: number; content: string | null } = { state: 'unverified', content: null };
   try {
     const robotsUrl = new URL('/robots.txt', start.origin).href;
-    const res = await requestUrl({ url: robotsUrl, timeout: 8000, maxBodySize: 2 * 1024 * 1024, headers: headersFor(robotsUrl, config) });
+    // Redirects are followed hop by hop, so credentials never go to another host or to http.
+    const { res: hopRes } = await followHops(robotsUrl, config, 'GET', requestUrl, 8000, 2 * 1024 * 1024);
+    if (!hopRes) throw new Error('Too many redirects');
+    const res = hopRes;
     const text = res.body ?? '';
     if (res.status >= 200 && res.status < 300 && !/^\s*(<!doctype html|<html)/i.test(text)) {
       robots = { state: 'found', status: res.status, content: Buffer.from(text).subarray(0, ROBOTS_MAX_BYTES).toString('utf8') };
@@ -66,7 +69,7 @@ async function handlePost(request: NextRequest) {
   if (body.sitemaps === true) {
     const declared = parsed?.sitemaps ?? [];
     const own = typeof body.sitemapUrl === 'string' && body.sitemapUrl.trim() ? [body.sitemapUrl.trim()] : [];
-    const info = await loadSitemaps(start.origin, own.length ? own : declared, { fallback: !own.length, maxFiles: 15, maxUrls: 10_000, timeBudgetMs: 35_000 });
+    const info = await loadSitemaps(start.origin, own.length ? own : declared, { fallback: !own.length, maxFiles: 15, maxUrls: 10_000, timeBudgetMs: 35_000, headersFor: (u) => headersFor(u, config) });
     sitemap = { urls: info.urls.slice(0, 10_000), files: info.files, truncated: info.truncated, errors: info.errors.slice(0, 10) };
   }
 

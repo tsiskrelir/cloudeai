@@ -4,7 +4,7 @@ import { minhash, normaliseText, similarity } from '../lib/crawl/hash';
 import { normaliseUrl, makeScope, compilePattern } from '../lib/crawl/url';
 import { CrawlEngine, DEFAULT_SETTINGS, type CrawlSettings } from '../lib/crawl/engine';
 import { analyseSite, linkScores } from '../lib/crawl/analyze';
-import { headersFor, checkAuth, crawlPage } from '../lib/crawl/fetchPage';
+import { headersFor, checkAuth, crawlPage, followHops } from '../lib/crawl/fetchPage';
 import { parseFetchConfig } from '../lib/crawl/config';
 import { buildFindings } from '../lib/crawl/findings';
 import { RULE_PRESETS, runStaticRules, validateRule, type ExtractionRule } from '../lib/crawl/extraction';
@@ -123,6 +123,20 @@ describe('crawl: hashing and URLs', () => {
 });
 
 describe('crawl: credentials', () => {
+  it('works out credentials again on every redirect hop', async () => {
+    const config = parseFetchConfig({ userAgent: 'chrome-mobile', render: 'html', authorised: true, auth: { host: 'staging.example.com', kind: 'basic', user: 'u', password: 'p' } }).config;
+    const seen: { url: string; auth?: string }[] = [];
+    const hops: Record<string, string> = { 'https://staging.example.com/robots.txt': 'https://cdn.example.net/robots.txt', 'https://cdn.example.net/robots.txt': 'http://staging.example.com/robots.txt' };
+    const fetcher = (async (o: { url: string; headers?: Record<string, string> }) => {
+      seen.push({ url: o.url, auth: o.headers?.Authorization });
+      const next = hops[o.url];
+      return { status: next ? 301 : 200, headers: next ? { location: next } : {}, body: 'User-agent: *', finalUrl: o.url };
+    }) as never;
+    const { finalUrl } = await followHops('https://staging.example.com/robots.txt', config, 'GET', fetcher, 5000, 1024);
+    expect(finalUrl).toBe('http://staging.example.com/robots.txt');
+    expect(seen.map((x) => !!x.auth)).toEqual([true, false, false]);
+  });
+
   it('sends credentials only to the configured host over HTTPS, and only when authorised', () => {
     const config = parseFetchConfig({ userAgent: 'googlebot-smartphone', authorised: true, auth: { kind: 'basic', host: 'staging.example', user: 'u', password: 'p' } }).config;
     expect(headersFor('https://staging.example/a', config).Authorization).toBe(`Basic ${Buffer.from('u:p').toString('base64')}`);
@@ -197,6 +211,16 @@ describe('crawl: engine and site analysis', () => {
     const small = new CrawlEngine(settings({ maxUrls: 3 }), { post: fakePost([]) });
     await small.run();
     expect(small.records.size).toBeLessThanOrEqual(4); // a redirect target may add one
+  });
+
+  it('does not confirm orphans when the depth limit left pages out', async () => {
+    const sitemap = [`${ORIGIN}/`, `${ORIGIN}/tours/kazbegi/`];
+    const engine = new CrawlEngine(settings({ maxDepth: 0 }), { post: fakePost(sitemap) });
+    await engine.run();
+    expect(engine.complete).toBe(false);
+    const a = analyseSite([...engine.records.values()], { complete: engine.complete, startUrl: `${ORIGIN}/`, key: (u) => engine.key(u), isInternal: engine.scope.isInternal, sitemapKeys: engine.sitemapKeys });
+    expect(a.internal.orphans).not.toContain(`${ORIGIN}/tours/kazbegi/`);
+    expect(a.internal.notReached).toContain(`${ORIGIN}/tours/kazbegi/`);
   });
 
   it('link score ranks well-linked pages higher', () => {

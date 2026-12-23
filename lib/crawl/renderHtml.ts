@@ -49,6 +49,7 @@ export async function renderPages(urls: string[], config: FetchConfig): Promise<
           if (!/timeout/i.test(String((e as Error)?.message))) throw e;
         }
         response ??= mainResponse;
+        if (!response) throw new Error('No response for the page within 20 s');
         const chain = response?.request().redirectChain() ?? [];
         out.redirects = chain.map((r): RedirectHop => ({ url: r.url(), status: r.response()?.status() ?? 0 }));
         out.finalUrl = page.url();

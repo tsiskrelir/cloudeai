@@ -71,7 +71,8 @@ function header(h: RequestResult['headers'], name: string): string {
 }
 
 /** Follows redirects one hop at a time and records them. */
-async function followHops(url: string, config: FetchConfig, method: 'GET' | 'HEAD', fetcher: Fetcher, timeout: number, maxBodySize: number) {
+/** Follows redirects one hop at a time, working out the headers (and credentials) again for every hop. */
+export async function followHops(url: string, config: FetchConfig, method: 'GET' | 'HEAD', fetcher: Fetcher, timeout: number, maxBodySize: number) {
   const hops: RedirectHop[] = [];
   let current = url;
   for (let i = 0; i <= MAX_HOPS; i++) {
