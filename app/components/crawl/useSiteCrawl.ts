@@ -164,14 +164,16 @@ export function useSiteCrawl() {
     } else if (what === 'graphml') {
       download(name('link-graph', 'graphml'), toGraphML(e.records.values(), rows, (u) => e.key(u), e.scope.isInternal), 'application/graphml+xml');
     } else if (what === 'findings') {
-      const out = [['Severity', 'Issue', 'Fix', ...Array.from({ length: 4 }, (_, i) => `Column ${i + 1}`)]];
-      for (const f of derived.findings) for (const r of f.rows) out.push([f.severity, f.title, f.fix, ...r.map((v) => v.replace(/\n/g, ' | '))]);
+      // Every row of every finding; the finding's own column names are in "Columns".
+      const width = Math.max(1, ...derived.findings.map((f) => f.columns.length));
+      const out = [['Severity', 'Finding ID', 'Issue', 'Count', 'Fix', 'Columns', ...Array.from({ length: width }, (_, i) => `Column ${i + 1}`)]];
+      for (const f of derived.findings) for (const r of f.rows) out.push([f.severity, f.id, f.title, String(f.count), f.fix, f.columns.join(' | '), ...r.map((v) => v.replace(/\n/g, ' | '))]);
       download(name('issues', 'csv'), toCsv(out), 'text/csv;charset=utf-8');
     } else if (what === 'extraction') {
       const rs = runningRules.current;
       download(name('extraction', 'csv'), toCsv([['URL', ...rs.map((r) => r.name)], ...[...extraction.current.entries()].map(([u, v]) => [u, ...rs.map((r) => (v[r.id] || []).join(' | '))])]), 'text/csv;charset=utf-8');
     } else if (what === 'resources') {
-      download(name('files', 'csv'), toCsv([['File', 'Type', 'Content type', 'Status', 'Bytes', 'Redirects', 'Final URL', 'Used on'], ...[...e.resources.values()].map((r) => [r.url, r.kind, r.contentType, r.status ? String(r.status) : r.error || '', r.bytes === null ? '' : String(r.bytes), String(r.redirects), r.finalUrl, r.from.join(' | ')])]), 'text/csv;charset=utf-8');
+      download(name('files', 'csv'), toCsv([['File', 'Type', 'Content type', 'Status', 'Bytes', 'Redirects', 'Final URL', 'Used on (pages)', 'Used on'], ...[...e.resources.values()].map((r) => [r.url, r.kind, r.contentType, r.status ? String(r.status) : r.error || '', r.bytes === null ? '' : String(r.bytes), String(r.redirects), r.finalUrl, String(r.usedOn ?? r.from.length), r.from.join(' | ') + ((r.usedOn ?? 0) > r.from.length ? ` | (first ${r.from.length} of ${r.usedOn} listed)` : '')])]), 'text/csv;charset=utf-8');
     } else {
       const { fetch: f, ...rest } = e.settings;
       download(name('crawl', 'json'), JSON.stringify({

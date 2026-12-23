@@ -249,6 +249,8 @@ describe('crawl: findings', () => {
     const records = [...engine.records.values()];
     const a = analyseSite(records, { complete: engine.complete, startUrl: `${ORIGIN}/`, key: (u) => engine.key(u), isInternal: engine.scope.isInternal, sitemapKeys: engine.sitemapKeys });
     const f = buildFindings(records, a, [...engine.resources.values()], { mode: 'spider', dup: { result: dupOf(records), threshold: 0.85 } });
+    // Every count matches its table, or the finding says what one row is.
+    for (const x of f) if (x.count !== x.rows.length) expect(x.rowUnit, `${x.id}: count ${x.count}, rows ${x.rows.length}`).toBeTruthy();
     const ids = f.map((x) => x.id);
     expect(ids).toEqual(expect.arrayContaining(['broken-links', 'links-to-redirects', 'links-to-canonicalised', 'orphans', 'duplicate-titles', 'near-duplicates', 'cannibalisation', 'generic-anchors']));
     const order = ['critical', 'high', 'medium', 'low', 'advice'];

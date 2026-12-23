@@ -107,7 +107,7 @@ export function LinkGraph({ a, onDownload }: { a: SiteAnalysis; onDownload: () =
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <H2>Link graph</H2>
-          <p className="mt-1 mb-0 text-ink-muted">How the site’s sections link to each other (followed links). A tour or blog section that gets few links from other sections depends on menus alone.</p>
+          <p className="mt-1 mb-0 text-ink-muted">How the site’s sections link to each other (followed links). A section that gets few links from other sections depends on menus alone.{a.graph.sections.length > 12 ? ` The matrix shows the 12 largest of ${a.graph.sections.length} sections; the GraphML download has every page and link.` : ''}</p>
         </div>
         <button type="button" onClick={onDownload} className={btn.secondary}>Download the graph (GraphML for Gephi)</button>
       </div>

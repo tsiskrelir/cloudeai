@@ -16,7 +16,7 @@ import type { ContentDuplicates } from '@/lib/crawl/duplicates';
 import { pairCountAt } from '@/lib/crawl/duplicates';
 
 export type CrawlExport = 'urls' | 'links' | 'graphml' | 'duplicates' | 'duplicates-json' | 'findings' | 'extraction' | 'resources' | 'json';
-type Res = ResourceCheck & { kind: ResourceKind; from: string[] };
+type Res = ResourceCheck & { kind: ResourceKind; from: string[]; usedOn?: number };
 
 /* ---------------------------------------------------------------- findings */
 
@@ -65,7 +65,7 @@ function Findings({ findings }: { findings: Finding[] }) {
                       </table>
                     )} />
                   </div>
-                  {f.rows.length < f.count && <p className="mt-2 mb-0 text-[14px] text-ink-muted">Showing the first {f.rows.length} of {f.count}. The CSV export has the findings table.</p>}
+                  {f.rows.length !== f.count && <p className="mt-2 mb-0 text-[14px] text-ink-muted">{f.count.toLocaleString('en')} counted in the title; the table lists {f.rows.length.toLocaleString('en')} rows (one row per {f.rowUnit ?? 'item'}).</p>}
                 </div>
               )}
             </div>
@@ -211,7 +211,7 @@ function Linking({ a, rows }: { a: SiteAnalysis; rows: UrlRow[] }) {
   return (
     <section id="linking" className="scroll-mt-4">
       <H2>Internal linking</H2>
-      <p className="mt-1 mb-0 text-ink-muted">Link score is PageRank over followed internal links, from 1 to 100. For a travel site, destination and category pages should be near the top, and every tour and article within 3 clicks.</p>
+      <p className="mt-1 mb-0 text-ink-muted">Link score is PageRank over followed internal links, from 1 to 100. Hub pages (categories, services, key topics) should be near the top, and every indexable page within about 3 clicks. The URL table and the URLs export have the score of every page.</p>
       <div className="mt-5 grid gap-6 grid-cols-[repeat(auto-fit,minmax(min(340px,100%),1fr))]">
         <div className={`${card} p-5`}>
           <h3 className="mt-0 mb-3 text-[17px]">Click depth of indexable pages</h3>
@@ -226,11 +226,11 @@ function Linking({ a, rows }: { a: SiteAnalysis; rows: UrlRow[] }) {
           </div>
         </div>
         <div className={`${card} p-5`}>
-          <h3 className="mt-0 mb-3 text-[17px]">Strongest pages</h3>
+          <h3 className="mt-0 mb-3 text-[17px]">The 15 strongest pages</h3>
           <ol className="m-0 pl-5 flex flex-col gap-1 text-[14px]">{top.map((r) => <li key={r.url}><Url u={r.url} /> <span className="text-ink-muted">· {r.linkScore} · {r.uniqueInlinks} linking pages</span></li>)}</ol>
         </div>
         <div className={`${card} p-5`}>
-          <h3 className="mt-0 mb-3 text-[17px]">Weakest indexable pages</h3>
+          <h3 className="mt-0 mb-3 text-[17px]">The 15 weakest indexable pages</h3>
           <ol className="m-0 pl-5 flex flex-col gap-1 text-[14px]">{bottom.map((r) => <li key={r.url}><Url u={r.url} /> <span className="text-ink-muted">· {r.linkScore} · {r.uniqueInlinks} linking page{r.uniqueInlinks === 1 ? '' : 's'}</span></li>)}</ol>
         </div>
       </div>
@@ -322,7 +322,7 @@ function Resources({ resources }: { resources: Res[] }) {
                   <td>{r.contentType || r.kind}</td>
                   <td className={r.status >= 400 || !r.status ? 'text-bad font-semibold' : ''}>{r.status || r.error || (r.error === undefined && !r.status ? 'Not checked' : '')}</td>
                   <td className={`text-right ${(r.bytes ?? 0) > 500 * 1024 && r.kind === 'image' ? 'text-bad font-semibold' : ''}`}>{kb(r.bytes)}</td>
-                  <td>{r.from.slice(0, 3).map((f) => <div key={f}><Url u={f} /></div>)}{r.from.length > 3 && <span className="text-ink-muted text-[12px]">and {r.from.length - 3} more</span>}</td>
+                  <td>{r.from.length <= 3 ? r.from.map((f) => <div key={f}><Url u={f} /></div>) : <details><summary className="cursor-pointer">{(r.usedOn ?? r.from.length).toLocaleString('en')} pages</summary>{r.from.map((f) => <div key={f}><Url u={f} /></div>)}{(r.usedOn ?? 0) > r.from.length && <span className="text-ink-muted text-[12px]">The first {r.from.length} are listed.</span>}</details>}</td>
                 </tr>
               ))}</tbody>
             </table>

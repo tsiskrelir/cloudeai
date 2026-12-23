@@ -322,7 +322,7 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
       outlinks: outCount.get(r.key) ?? 0,
       externalOutlinks: extCount.get(r.key) ?? 0,
       anchors: [...anchors.entries()].map(([text, count]) => ({ text, count })).sort((a, b) => b.count - a.count).slice(0, 8),
-      sources: [...uniqueFrom].slice(0, 50),
+      sources: [...uniqueFrom],
       linkScore: scores.get(r.key) ?? 0,
       inSitemap: r.inSitemap || !!opts.sitemapKeys?.has(r.key),
       orphan: false,
