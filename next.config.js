@@ -17,6 +17,13 @@ const nextConfig = {
   },
   async headers() {
     return [
+      // CSP only applies to documents and workers, so this header leaves
+      // ordinary scripts alone and locks down the custom-extraction worker
+      // (lib/crawl/jsWorker.ts): no connections, no nested scripts from elsewhere.
+      {
+        source: '/_next/static/:path*',
+        headers: [{ key: 'Content-Security-Policy', value: "default-src 'none'; script-src 'self' 'unsafe-eval'" }],
+      },
       {
         source: '/:path*',
         headers: [

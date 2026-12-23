@@ -1,0 +1,140 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CrawlEngine, DEFAULT_SETTINGS, type CrawlProgress, type CrawlSettings } from '@/lib/crawl/engine';
+import { analyseSite, type SiteAnalysis } from '@/lib/crawl/analyze';
+import { buildFindings, type Finding } from '@/lib/crawl/findings';
+import { extractFromPage, JsSandbox, type ExtractionRule, type ExtractionValues } from '@/lib/crawl/extraction';
+import { toCsv } from '../utils';
+import { loadCrawlSettings, saveCrawlSettings } from './CrawlSetup';
+import { loadRules, saveRules } from './RuleEditor';
+import type { CrawlExport } from './CrawlReport';
+
+const IDLE: CrawlProgress = { phase: 'starting', crawled: 0, queued: 0, errors: 0, resourcesChecked: 0, resourcesQueued: 0, current: [] };
+
+function download(name: string, body: string, type: string) {
+  const blob = new Blob([type.startsWith('text/csv') ? '\ufeff' + body : body], { type });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+}
+
+/** Runs a site crawl in the browser and keeps the analysis up to date. */
+export function useSiteCrawl() {
+  const [settings, setSettings] = useState<CrawlSettings>(DEFAULT_SETTINGS);
+  const [rules, setRules] = useState<ExtractionRule[]>([]);
+  const [progress, setProgress] = useState<CrawlProgress>(IDLE);
+  const [version, setVersion] = useState(0);
+  const [active, setActive] = useState(false);
+  const engine = useRef<CrawlEngine | null>(null);
+  const extraction = useRef(new Map<string, ExtractionValues>());
+  const queue = useRef<{ url: string; html: string }[]>([]);
+  const sandbox = useRef<JsSandbox | null>(null);
+  const runningRules = useRef<ExtractionRule[]>([]);
+  const extracting = useRef(false);
+  const lastRender = useRef(0);
+
+  useEffect(() => { setSettings(loadCrawlSettings()); setRules(loadRules()); }, []);
+  useEffect(() => { saveRules(rules); }, [rules]);
+
+  // Extraction runs one page at a time, next to the crawl.
+  const pump = useCallback(async () => {
+    if (extracting.current) return;
+    extracting.current = true;
+    try {
+      while (queue.current.length) {
+        const { url, html } = queue.current.shift()!;
+        sandbox.current ??= new JsSandbox();
+        try {
+          extraction.current.set(url, await extractFromPage(runningRules.current, html, url, sandbox.current));
+        } catch (e) {
+          extraction.current.set(url, Object.fromEntries(runningRules.current.map((r) => [r.id, [`Error: ${e instanceof Error ? e.message : 'failed'}`]])));
+        }
+      }
+    } finally {
+      extracting.current = false;
+      setVersion((v) => v + 1);
+    }
+  }, []);
+
+  const start = useCallback(() => {
+    engine.current?.stop();
+    saveCrawlSettings(settings);
+    extraction.current = new Map();
+    queue.current = [];
+    runningRules.current = rules.filter((r) => r.expr.trim());
+    const withRules = runningRules.current.length > 0;
+    const startUrl = settings.mode === 'list' && settings.urlList[0] ? settings.startUrl || new URL(settings.urlList[0]).origin + '/' : settings.startUrl.trim();
+    const e = new CrawlEngine({ ...settings, startUrl, fetch: { ...settings.fetch, includeHtml: withRules } }, {
+      onProgress: (p) => {
+        setProgress(p);
+        // Re-render the report at most every 1.5 s while crawling.
+        const now = Date.now();
+        if (now - lastRender.current > 1500 || ['done', 'stopped', 'error'].includes(p.phase)) { lastRender.current = now; setVersion((v) => v + 1); }
+      },
+      onPage: withRules ? (rec) => { if (rec.html) { queue.current.push({ url: rec.key, html: rec.html }); void pump(); } } : undefined,
+    });
+    engine.current = e;
+    setActive(true);
+    setProgress({ ...IDLE });
+    void e.run();
+  }, [settings, rules, pump]);
+
+  const stop = useCallback(() => engine.current?.stop(), []);
+  const resume = useCallback(() => { void engine.current?.resume(); }, []);
+
+  const derived = useMemo(() => {
+    const e = engine.current;
+    if (!e) return { records: [], analysis: null as SiteAnalysis | null, findings: [] as Finding[], resources: [] };
+    const records = [...e.records.values()];
+    const resources = [...e.resources.values()];
+    if (!records.some((r) => r.ms !== 0)) return { records, analysis: null, findings: [], resources };
+    const analysis = analyseSite(records, { complete: e.complete, startUrl: e.info?.start || e.settings.startUrl, key: (u) => e.key(u), isInternal: e.scope.isInternal, sitemapKeys: e.sitemapKeys });
+    const findings = buildFindings(records, analysis, resources, { mode: e.settings.mode });
+    return { records, analysis, findings, resources };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version]);
+
+  const exportAs = useCallback((what: CrawlExport) => {
+    const e = engine.current;
+    if (!e) return;
+    const host = (() => { try { return new URL(e.info?.start || e.settings.startUrl).hostname; } catch { return 'site'; } })();
+    const day = new Date().toISOString().slice(0, 10);
+    const name = (part: string, ext: string) => `crawl-${host}-${part}-${day}.${ext}`;
+    const rows = derived.analysis?.rows ?? [];
+    if (what === 'urls') {
+      download(name('urls', 'csv'), toCsv([
+        ['URL', 'Status', 'Indexable', 'Reason', 'Title', 'Meta description', 'H1', 'Canonical', 'Redirects to', 'Click depth', 'Inlinks', 'Unique linking pages', 'Follow inlinks', 'Nofollow inlinks', 'Outlinks', 'External outlinks', 'Link score', 'Top anchors', 'In sitemap', 'Orphan', 'Words', 'Response ms'],
+        ...rows.map((r) => { const rec = e.records.get(r.url); return [r.url, r.statusLabel, r.indexable ? 'yes' : 'no', r.reason ?? '', rec?.title ?? '', rec?.metaDescription ?? '', rec?.h1[0] ?? '', r.canonical ?? '', r.redirectTo ?? '', r.depth === null ? '' : String(r.depth), String(r.inlinks), String(r.uniqueInlinks), String(r.followInlinks), String(r.nofollowInlinks), String(r.outlinks), String(r.externalOutlinks), String(r.linkScore), r.anchors.map((a) => `${a.text} (${a.count})`).join(' | '), r.inSitemap ? 'yes' : 'no', r.orphan ? 'yes' : 'no', String(r.wordCount), String(r.responseMs)]; }),
+      ]), 'text/csv;charset=utf-8');
+    } else if (what === 'links') {
+      const out = [['From', 'To', 'Anchor text', 'rel', 'Follow', 'Position', 'Internal']];
+      for (const rec of e.records.values()) for (const l of rec.links) out.push([rec.key, l.url, l.anchor, l.rel, l.follow ? 'yes' : 'no', l.position, e.scope.isInternal(l.url) ? 'yes' : 'no']);
+      download(name('links', 'csv'), toCsv(out), 'text/csv;charset=utf-8');
+    } else if (what === 'findings') {
+      const out = [['Severity', 'Issue', 'Fix', ...Array.from({ length: 4 }, (_, i) => `Column ${i + 1}`)]];
+      for (const f of derived.findings) for (const r of f.rows) out.push([f.severity, f.title, f.fix, ...r.map((v) => v.replace(/\n/g, ' | '))]);
+      download(name('issues', 'csv'), toCsv(out), 'text/csv;charset=utf-8');
+    } else if (what === 'extraction') {
+      const rs = runningRules.current;
+      download(name('extraction', 'csv'), toCsv([['URL', ...rs.map((r) => r.name)], ...[...extraction.current.entries()].map(([u, v]) => [u, ...rs.map((r) => (v[r.id] || []).join(' | '))])]), 'text/csv;charset=utf-8');
+    } else if (what === 'resources') {
+      download(name('files', 'csv'), toCsv([['File', 'Type', 'Content type', 'Status', 'Bytes', 'Redirects', 'Final URL', 'Used on'], ...[...e.resources.values()].map((r) => [r.url, r.kind, r.contentType, r.status ? String(r.status) : r.error || '', r.bytes === null ? '' : String(r.bytes), String(r.redirects), r.finalUrl, r.from.join(' | ')])]), 'text/csv;charset=utf-8');
+    } else {
+      const { fetch: f, ...rest } = e.settings;
+      download(name('crawl', 'json'), JSON.stringify({
+        settings: { ...rest, fetch: { ...f, auth: f.auth ? { host: f.auth.host, kind: f.auth.kind } : undefined } },
+        robots: e.info?.robots, sitemap: e.info?.sitemap ? { files: e.info.sitemap.files, urls: e.info.sitemap.urls.length } : null,
+        urls: rows, findings: derived.findings, duplicates: derived.analysis?.duplicates, internal: derived.analysis?.internal,
+        extraction: Object.fromEntries(extraction.current), rules: runningRules.current, resources: [...e.resources.values()],
+      }, null, 2), 'application/json');
+    }
+  }, [derived]);
+
+  return {
+    settings, setSettings, rules, setRules, progress, active, setActive, start, stop, resume, exportAs,
+    engine: engine.current, extraction: extraction.current, runningRules: runningRules.current,
+    ...derived,
+  };
+}

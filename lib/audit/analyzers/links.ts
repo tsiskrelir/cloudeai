@@ -1,20 +1,14 @@
 // lib/audit/analyzers/links.ts
 import type { LinkData, LinkItem } from '../types';
 import { PATTERNS } from '../../checks/patterns';
+import { getDomain } from 'tldts';
 
 const GENERIC_ANCHORS = new Set(PATTERNS.GENERIC_ANCHORS);
 
-// Second-level labels under which domains are registered (example.co.uk, example.com.ge).
-const SECOND_LEVEL = new Set(['co', 'com', 'net', 'org', 'gov', 'edu', 'ac', 'gob', 'gv', 'or', 'ne', 'go', 'nic', 'mil', 'biz', 'info', 'in', 'kiev', 'msk', 'spb']);
-
-/** The registrable domain of a host, without a public-suffix list: good enough to tell one site from another. */
+/** The registrable domain of a host, using the public suffix list with private suffixes (bob.github.io and alice.github.io are different sites). */
 export function siteOf(host: string): string {
   const h = host.toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
-  if (!h || /^[\d.]+$/.test(h) || h.includes(':')) return h;
-  const parts = h.split('.');
-  if (parts.length <= 2) return h;
-  const take = parts[parts.length - 1].length === 2 && SECOND_LEVEL.has(parts[parts.length - 2]) ? 3 : 2;
-  return parts.slice(-take).join('.');
+  return getDomain(h, { allowPrivateDomains: true }) || h;
 }
 
 export function analyzeLinks(doc: Document, sourceUrl: string): LinkData {

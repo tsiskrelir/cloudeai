@@ -16,10 +16,8 @@ import type { AuditResult } from './components/types';
 import { COLORS, ALL_SECTIONS, getScoreColor } from './components/constants';
 
 // Components
-import { AuditForm } from './components/AuditForm';
+import { AuditForm, type InputMode } from './components/AuditForm';
 import { AuditHistory } from './components/AuditHistory';
-import { ScoreOverview } from './components/ScoreOverview';
-import { IssuesList } from './components/IssuesList';
 import { ComparisonView } from './components/ComparisonView';
 import { PassedChecks } from './components/PassedChecks';
 import { SitemapSection } from './components/SitemapSection';
@@ -28,7 +26,11 @@ import { ContentSection } from './components/ContentSection';
 import { TechnicalSection } from './components/TechnicalSection';
 import { LinksSection } from './components/LinksSection';
 import { ImagesSection } from './components/ImagesSection';
-import { Footer } from './components/Footer';
+import { BrandMark, BrandWord, btn } from './components/shell/Brand';
+import { ReportHeader, ReportNav, OverviewHero, FixFirst, AreasPanel, ReportCta, VersionLine, auditNav, type ExportFormat } from './components/shell/Report';
+import { CrawlSetup } from './components/crawl/CrawlSetup';
+import { CrawlReport } from './components/crawl/CrawlReport';
+import { useSiteCrawl } from './components/crawl/useSiteCrawl';
 import {
   DomSection,
   AccessibilitySection,
@@ -48,7 +50,10 @@ import {
 export default function SEOChecker() {
   const [url, setUrl] = useState('');
   const [htmlInput, setHtmlInput] = useState('');
-  const [inputMode, setInputMode] = useState<'url' | 'html' | 'sitemap'>('url');
+  const [inputMode, setInputMode] = useState<InputMode>('url');
+  const crawl = useSiteCrawl();
+  const [showCrawl, setShowCrawl] = useState(false);
+  const [activeSection, setActiveSection] = useState('overview');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [results, setResults] = useState<AuditResult | null>(null);
@@ -487,130 +492,171 @@ export default function SEOChecker() {
     loadSharedAudit();
   }, []);
 
-  return (
-    <div id="seo-audit-report" className="min-h-screen" style={{ background: `linear-gradient(135deg, ${COLORS.primary} 0%, ${COLORS.primaryLight} 50%, ${COLORS.primary} 100%)` }}>
-      {/* Header */}
-      <div style={{ background: `linear-gradient(90deg, #e5e7eb 0%, ${COLORS.secondary} 55%, ${COLORS.primaryLight} 100%)` }} className="text-white">
-        <div className="max-w-6xl mx-auto px-6 py-6">
-          <div className="grid grid-cols-[auto_1fr_auto] items-center gap-4">
-            <div className="flex items-center justify-start">
-              <a href="https://www.web-seo.pro/" target="_blank" rel="noopener noreferrer" aria-label="Web & SEO homepage">
-                <img
-                  src="https://www.web-seo.pro/wp-content/uploads/2024/07/webseologo.png"
-                  alt="Web & SEO logo"
-                  className="w-16 h-16 object-contain"
-                />
-              </a>
-            </div>
-            <div className="text-center">
-              <h1 className="text-3xl font-bold" style={{ color: COLORS.primary }}>SEO Audit Tool <span className="text-sm font-medium text-gray-500 align-middle">v{APP_VERSION}</span></h1>
-              <p style={{ color: COLORS.primaryLight }} className="mt-1">Complete On-Page & Technical SEO Analysis</p>
-            </div>
-            <div className="w-12 h-12" aria-hidden="true" />
+  const view: 'start' | 'report' | 'crawl' = crawl.active && showCrawl ? 'crawl' : results ? 'report' : 'start';
+  const goHome = () => { setResults(null); setMultiResults([]); setShowCrawl(false); setError(''); window.scrollTo({ top: 0 }); };
+  const pickSection = (id: string) => {
+    setActiveSection(id);
+    if (id.startsWith('sec-')) setExpanded((s) => ({ ...s, [id.slice(4)]: true }));
+    requestAnimationFrame(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  };
+  const auditFromCrawl = (pageUrl: string) => { setShowCrawl(false); void auditUrls([pageUrl]); };
+
+  if (view === 'crawl') {
+    return (
+      <CrawlReport
+        settings={crawl.engine?.settings ?? crawl.settings}
+        info={crawl.engine?.info ?? null}
+        records={crawl.engine?.records ?? new Map()}
+        rows={crawl.analysis?.rows ?? []}
+        analysis={crawl.analysis}
+        findings={crawl.findings}
+        resources={crawl.resources}
+        extraction={crawl.extraction}
+        rules={crawl.runningRules}
+        progress={crawl.progress}
+        onStop={crawl.stop}
+        onResume={crawl.resume}
+        onHome={goHome}
+        onExport={crawl.exportAs}
+        onAudit={auditFromCrawl}
+      />
+    );
+  }
+
+  const form = (
+    <AuditForm
+      url={url} setUrl={setUrl}
+      htmlInput={htmlInput} setHtmlInput={setHtmlInput}
+      inputMode={inputMode} setInputMode={setInputMode}
+      loading={loading} error={error}
+      isDragging={isDragging} setIsDragging={setIsDragging}
+      totalUrls={totalUrls} currentUrlIndex={currentUrlIndex}
+      handleAnalyze={handleAnalyze}
+      setError={setError}
+      handleDrop={handleDrop}
+      sitemapUrl={sitemapUrl} setSitemapUrl={setSitemapUrl}
+      sitemapLoading={sitemapLoading} sitemapStatus={sitemapStatus}
+      foundSitemapUrls={foundSitemapUrls}
+      handleSitemapFetch={handleSitemapFetch}
+      handleSitemapScan={handleSitemapScan}
+      sitemapScan={sitemapScan}
+      showSitemapResult={showSitemapResult}
+      shownUrl={results?.url}
+      crawlPanel={<CrawlSetup settings={crawl.settings} setSettings={crawl.setSettings} rules={crawl.rules} setRules={crawl.setRules} busy={['starting', 'crawling', 'resources'].includes(crawl.progress.phase) && crawl.active} onStart={() => { crawl.start(); setShowCrawl(true); window.scrollTo({ top: 0 }); }} />}
+    />
+  );
+
+  if (view === 'start' || !results) {
+    return (
+      <div id="seo-audit-report" className="min-h-screen bg-paper text-ink">
+        <div className="bg-ink text-white px-[clamp(16px,4vw,56px)] pb-[132px]">
+          <header className="max-w-[1120px] mx-auto min-h-[88px] flex flex-wrap items-center justify-between gap-x-6 gap-y-3 py-3">
+            <a href="https://www.web-seo.pro/" aria-label="Web & SEO homepage" className="flex items-center gap-2 min-h-[44px] no-underline text-white hover:text-white"><BrandMark dark /><BrandWord /></a>
+            <a href="https://www.web-seo.pro/en/contact-us/" target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-[44px] px-[18px] border border-[#6E7DC4] rounded-lg text-white font-medium text-[15px] no-underline hover:text-white hover:bg-white/10">Book a consultation</a>
+          </header>
+          <div className="max-w-[1120px] mx-auto pt-[clamp(24px,4vw,48px)]">
+            <h1 className="m-0 max-w-[17ch] font-display font-bold text-[clamp(34px,5vw,60px)] leading-[1.04] tracking-[-0.015em] [text-wrap:balance]" style={{ fontStretch: '118%' }}>SEO Audit Tool</h1>
+            <p className="mt-3.5 mb-0 max-w-[56ch] text-[18px] text-hero-text">Complete on-page and technical SEO analysis. Paste an address and see what to fix first, or crawl a whole site.</p>
           </div>
         </div>
-      </div>
 
-      <div className="max-w-6xl mx-auto px-6 py-8">
-        {/* Input Form */}
-        <AuditForm
-          url={url} setUrl={setUrl}
-          htmlInput={htmlInput} setHtmlInput={setHtmlInput}
-          inputMode={inputMode} setInputMode={setInputMode}
-          loading={loading} error={error}
-          isDragging={isDragging} setIsDragging={setIsDragging}
-          totalUrls={totalUrls} currentUrlIndex={currentUrlIndex}
-          handleAnalyze={handleAnalyze}
-          toggleAllSections={toggleAllSections}
-          setResults={() => setResults(null)}
-          setError={setError}
-          handleDrop={handleDrop}
-          sitemapUrl={sitemapUrl} setSitemapUrl={setSitemapUrl}
-          sitemapLoading={sitemapLoading} sitemapStatus={sitemapStatus}
-          foundSitemapUrls={foundSitemapUrls}
-          handleSitemapFetch={handleSitemapFetch}
-          handleSitemapScan={handleSitemapScan}
-          sitemapScan={sitemapScan}
-          showSitemapResult={showSitemapResult}
-          shownUrl={results?.url}
-        />
-
-        {/* Audit History */}
-        <AuditHistory
-          auditHistory={auditHistory}
-          clearHistory={handleClearHistory}
-          loadHistoryEntry={loadHistoryEntry}
-          copyShareLink={copyShareLink}
-          exportBulkCsv={exportBulkCsv}
-          compareItems={compareItems}
-          toggleCompare={toggleCompare}
-        />
-
-        {/* Comparison View */}
-        {compareItems.length === 2 && (
-          <ComparisonView
-            a={compareItems[0]}
-            b={compareItems[1]}
-            onClose={() => setCompareItems([])}
-          />
-        )}
-
-        {/* Multi-URL Results Selector */}
-        {multiResults.length > 1 && (
-          <div className="bg-white rounded-2xl shadow-xl p-4 mb-6">
-            <div className="flex items-center gap-2 flex-wrap max-h-48 overflow-auto">
-              <span className="font-medium" style={{ color: COLORS.primary }}>Results for {multiResults.length} pages:</span>
-              {multiResults.map((r, i) => (
-                <button
-                  key={i}
-                  onClick={() => setResults(r)}
-                  className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${results?.url === r.url ? 'text-white' : 'bg-gray-100 hover:bg-gray-200'}`}
-                  style={results?.url === r.url ? { backgroundColor: COLORS.primary } : {}}
-                >
-                  <span className="flex items-center gap-2">
-                    <span className={`w-3 h-3 rounded-full ${r.score >= 70 ? 'bg-green-500' : r.score >= 50 ? 'bg-yellow-500' : 'bg-red-500'}`} />
-                    {new URL(r.url).pathname || '/'}
-                    <span className="opacity-70">({r.score})</span>
-                  </span>
-                </button>
-              ))}
+        <main className="max-w-[1120px] mx-auto -mt-[92px] px-[clamp(16px,4vw,56px)] pb-14 box-content flex flex-col gap-12">
+          {form}
+          {crawl.active && (
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-line rounded-[14px] px-5 py-4">
+              <span>Site crawl in this tab: {crawl.progress.crawled} URLs{['starting', 'crawling', 'resources'].includes(crawl.progress.phase) ? ', still running' : ''}.</span>
+              <button type="button" onClick={() => setShowCrawl(true)} className={btn.primary}>Back to the crawl</button>
             </div>
+          )}
+          {compareItems.length === 2 && <ComparisonView a={compareItems[0]} b={compareItems[1]} onClose={() => setCompareItems([])} />}
+          <div className="flex flex-wrap gap-x-16 gap-y-10 items-start">
+            <AuditHistory
+              auditHistory={auditHistory}
+              clearHistory={handleClearHistory}
+              loadHistoryEntry={loadHistoryEntry}
+              copyShareLink={copyShareLink}
+              exportBulkCsv={exportBulkCsv}
+              compareItems={compareItems}
+              toggleCompare={toggleCompare}
+            />
+            <section className="flex-[1_1_380px] min-w-0">
+              <h2 className="m-0 min-h-[44px] flex items-center font-display font-bold text-[22px]" style={{ fontStretch: '112%' }}>What gets checked</h2>
+              <ul className="mt-2 pt-4 border-t border-line-strong list-none p-0 grid grid-cols-[repeat(auto-fit,minmax(min(168px,100%),1fr))] gap-x-6 gap-y-2 text-[15px] text-ink-soft">
+                {['Indexing & crawling', 'Titles, snippets & headings', 'Content', 'Structured data', 'Links & media', 'Performance', 'Mobile & accessibility', 'International', 'Security', 'AI search & trust', 'Internal linking (site crawl)', 'Duplicate content (site crawl)'].map((t) => <li key={t}>{t}</li>)}
+              </ul>
+            </section>
           </div>
-        )}
+          <VersionLine />
+        </main>
+      </div>
+    );
+  }
 
-        {/* Results */}
-        {results && (
-          <div className="space-y-6">
-            <ScoreOverview results={results} expanded={expanded} setExpanded={setExpanded} exportData={exportData} exportPdf={exportPdf} pdfLoading={pdfLoading} copyShareLink={copyShareLink} />
-            <IssuesList results={results} expanded={expanded} setExpanded={setExpanded} ignoredIssues={ignoredForCurrent} toggleIgnoreIssue={toggleIgnoreIssue} />
+  const exportReport = (f: ExportFormat) => (f === 'pdf' ? exportPdf(results) : exportData(f));
+  return (
+    <div id="seo-audit-report" className="min-h-screen bg-paper text-ink">
+      <ReportHeader url={results.url} busy={loading} pdfLoading={pdfLoading} onHome={goHome} onAnalyze={(u) => { setUrl(u); void auditUrls(parseUrlList(u)); }} onShare={() => copyShareLink(results)} onExport={exportReport} />
+      <div className="max-w-[1360px] mx-auto px-[clamp(16px,2.6vw,40px)] pt-6 pb-14 flex gap-10 items-start">
+        <ReportNav groups={auditNav(results)} active={activeSection} onPick={pickSection} onActive={setActiveSection} />
+        <main className="flex-1 min-w-0 flex flex-col gap-10">
+          {(error || loading || multiResults.length > 1 || crawl.active) && (
+            <div className="flex flex-col gap-3" data-export-exclude="true">
+              {crawl.active && <div><button type="button" onClick={() => setShowCrawl(true)} className={btn.secondary}>← Back to the site crawl</button></div>}
+              {loading && <div role="status" className="text-ink-muted">Analyzing{totalUrls > 1 ? ` page ${currentUrlIndex} of ${totalUrls}` : ''}…</div>}
+              {error && <div role="alert" className="p-4 rounded-lg border border-[#F3B6A5] bg-[#FFF1EC] text-bad whitespace-pre-line">{error}</div>}
+              {multiResults.length > 1 && (
+                <div className="bg-white border border-line rounded-[14px] p-4">
+                  <div className="font-semibold mb-2">{multiResults.length} pages audited</div>
+                  <div className="flex flex-wrap gap-2 max-h-48 overflow-auto">
+                    {multiResults.map((r, i) => (
+                      <button key={i} type="button" onClick={() => setResults(r)} aria-pressed={results.url === r.url}
+                        className={`min-h-[40px] px-3 rounded-lg border text-[14px] font-medium cursor-pointer ${results.url === r.url ? 'bg-ink text-white border-ink' : 'bg-white text-ink border-line-button'}`}>
+                        {(() => { try { return new URL(r.url).pathname; } catch { return r.url; } })()} <span className="opacity-70">{r.score}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          <OverviewHero r={results} />
+          <FixFirst r={results} ignored={ignoredForCurrent} toggleIgnore={toggleIgnoreIssue} />
+          <AreasPanel r={results} />
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-wrap items-end justify-between gap-3" data-export-exclude="true">
+              <h2 className="m-0 font-display font-bold text-[28px] leading-tight" style={{ fontStretch: '112%' }}>All checks</h2>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => toggleAllSections(true)} className={btn.secondary}>Open all</button>
+                <button type="button" onClick={() => toggleAllSections(false)} className={btn.secondary}>Close all</button>
+              </div>
+            </div>
             <PassedChecks results={results} expanded={expanded} setExpanded={setExpanded} />
             <SitemapSection results={results} expanded={expanded} setExpanded={setExpanded} />
-            <ContentSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <TechnicalSection results={results} expanded={expanded} setExpanded={setExpanded} />
-            <DomSection results={results} expanded={expanded} setExpanded={setExpanded} />
-            <AccessibilitySection results={results} expanded={expanded} setExpanded={setExpanded} />
-            <MobileSection results={results} expanded={expanded} setExpanded={setExpanded} />
-            <PageSpeedSection results={results} expanded={expanded} setExpanded={setExpanded} autoRun={multiResults.length <= 1} onAttach={(run) => attachToResult(results, { pageSpeed: { ...results.pageSpeed, [run.strategy]: run } })} />
-            <RenderedSection results={results} expanded={expanded} setExpanded={setExpanded} autoRun={multiResults.length <= 1} onAttach={(rendered) => attachToResult(results, { rendered })} />
-            <PerformanceSection results={results} expanded={expanded} setExpanded={setExpanded} />
-            <LoadedFilesSection results={results} expanded={expanded} setExpanded={setExpanded} />
-            <SecuritySection results={results} expanded={expanded} setExpanded={setExpanded} />
             <InternationalSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <LinksSection results={results} expanded={expanded} setExpanded={setExpanded} />
+            <SecuritySection results={results} expanded={expanded} setExpanded={setExpanded} />
+            <ContentSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <ImagesSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <SchemaSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <SocialSection results={results} expanded={expanded} setExpanded={setExpanded} />
-            <PlatformSection results={results} expanded={expanded} setExpanded={setExpanded} />
+            <PageSpeedSection results={results} expanded={expanded} setExpanded={setExpanded} autoRun={multiResults.length <= 1} onAttach={(run) => attachToResult(results, { pageSpeed: { ...results.pageSpeed, [run.strategy]: run } })} />
+            <RenderedSection results={results} expanded={expanded} setExpanded={setExpanded} autoRun={multiResults.length <= 1} onAttach={(rendered) => attachToResult(results, { rendered })} />
+            <MobileSection results={results} expanded={expanded} setExpanded={setExpanded} />
+            <PerformanceSection results={results} expanded={expanded} setExpanded={setExpanded} />
+            <LoadedFilesSection results={results} expanded={expanded} setExpanded={setExpanded} />
+            <DomSection results={results} expanded={expanded} setExpanded={setExpanded} />
+            <AccessibilitySection results={results} expanded={expanded} setExpanded={setExpanded} />
             <CssSection results={results} expanded={expanded} setExpanded={setExpanded} />
-            <AiContentSection results={results} expanded={expanded} setExpanded={setExpanded} />
+            <PlatformSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <GeoSection results={results} expanded={expanded} setExpanded={setExpanded} />
+            <AiContentSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <TrustSection results={results} expanded={expanded} setExpanded={setExpanded} />
           </div>
-        )}
+          <ReportCta />
+          <VersionLine />
+        </main>
       </div>
-
-      <Footer />
     </div>
   );
 }
-

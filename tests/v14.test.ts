@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { runAudit } from '../lib/audit/runAudit';
 import { siteOf } from '../lib/audit/analyzers/links';
 import { validateStylesheets } from '../lib/checks/css';
+import { stylesheetUrls } from '../lib/fetch/stylesheets';
 
 const page = (body: string, head = '') => `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Test page title for links</title>${head}</head><body>${body}</body></html>`;
 
@@ -93,5 +94,23 @@ describe('technology and social signals', () => {
     expect(s.embeds).toEqual(['YouTube video']);
     expect(s.notInSameAs).toEqual(['https://x.com/georgiatours']);
     expect(s.ogReady).toBe(true);
+  });
+});
+
+describe('review fixes', () => {
+  it('a malformed escape in a social link does not abort the audit', async () => {
+    const r = await runAudit(page('<a href="https://instagram.com/bad%/">ig</a>'), 'https://example.com/');
+    expect(r.socialSignals!.profiles[0]).toMatchObject({ platform: 'Instagram', handle: 'bad%' });
+  });
+
+  it('sites under a shared hosting suffix are different sites', async () => {
+    expect(siteOf('bob.github.io')).not.toBe(siteOf('alice.github.io'));
+    const r = await runAudit(page('<a href="https://alice.github.io/a">Alice</a><a href="https://bob.github.io/b">Own</a>'), 'https://bob.github.io/');
+    expect(r.links.externalUrls!.map((l) => l.href)).toEqual(['https://alice.github.io/a']);
+  });
+
+  it('resolves stylesheet URLs with decoded entities against <base href>', () => {
+    const html = '<head><base href="/assets/"><link rel="stylesheet" href="style.php?id=1&amp;ver=2"><link rel="stylesheet" href="https://cdn.example.com/a.css"></head>';
+    expect(stylesheetUrls(html, 'https://example.com/page/')).toEqual(['https://example.com/assets/style.php?id=1&ver=2', 'https://cdn.example.com/a.css']);
   });
 });
