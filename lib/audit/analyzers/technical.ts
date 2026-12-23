@@ -1,5 +1,6 @@
 // lib/audit/analyzers/technical.ts
 import type { TechnicalData } from '../types';
+import { engineDirectives } from '../../crawl/extract';
 import { parseRobotsTxt, blocksEverything, isAllowed, otherDirectiveNotes } from '../../checks/robots';
 import { AuditOptions, headerValue } from '../shared';
 import { analyzeCanonical } from '../../checks/canonical';
@@ -40,7 +41,7 @@ export function analyzeTechnical(doc: Document, sourceUrl: string, htmlLower: st
     title: { value: title, visibleTitle, length: title.length, isOptimal: title.length >= 30 && title.length <= 60 },
     metaDesc: { value: metaDesc, length: metaDesc.length, isOptimal: metaDesc.length >= 120 && metaDesc.length <= 160 },
     canonical,
-    robots: { meta: robotsMeta, hasNoindex: metaNoindex || xRobotsNoindex, hasNofollow: /\b(nofollow|none)\b/.test(robotsMeta || ''), xRobotsTag },
+    robots: { meta: robotsMeta, hasNoindex: metaNoindex || xRobotsNoindex, hasNofollow: /\b(nofollow|none)\b/.test(robotsMeta || ''), xRobotsTag, engines: engineDirectives(Array.from(doc.querySelectorAll('meta[name]')).map((m) => ({ name: (m.getAttribute('name') || '').trim().toLowerCase(), content: (m.getAttribute('content') || '').trim() })), xRobotsTag ?? undefined) },
     robotsTxt: {
       state: options?.robotsTxtState ?? (robotsTxt != null ? 'found' : undefined),
       found: robotsTxt != null,
@@ -48,6 +49,7 @@ export function analyzeTechnical(doc: Document, sourceUrl: string, htmlLower: st
       ...(robots ? { errors: robots.errors.slice(0, 20), warnings: robots.warnings.slice(0, 20), notes: otherDirectiveNotes(robotsTxt ?? '') } : {}),
       blocksAll: robots ? blocksEverything(robots) : false,
       blocksPage: robots ? !isAllowed(robots, pagePath) : false,
+      blocksBingbot: robots ? !isAllowed(robots, pagePath, 'bingbot') : false,
       hasSitemap: !!robots && robots.sitemaps.length > 0,
       sitemaps: robots?.sitemaps ?? [],
     },

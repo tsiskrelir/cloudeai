@@ -37,5 +37,5 @@ export function effectiveSummary(result: AuditResult): AuditResult['summary'] {
   if (!result.checks) return result.summary;
   const checks = effectiveChecks(result);
   const n = (s: VerificationCheck['status']) => checks.filter((c) => c.status === s).length;
-  return { ...result.summary, totalChecks: checks.length, passedChecks: n('passed'), warnings: n('warning'), failedChecks: n('failed'), notTestedChecks: n('not-tested'), notApplicableChecks: n('not-applicable') };
+  return { ...result.summary, totalChecks: checks.length, passedChecks: n('passed'), warnings: n('warning'), failedChecks: n('failed'), notTestedChecks: n('not-tested'), notApplicableChecks: n('not-applicable'), inconclusiveChecks: n('inconclusive') };
 }

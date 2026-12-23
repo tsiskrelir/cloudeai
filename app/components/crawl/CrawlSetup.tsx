@@ -6,6 +6,7 @@ import type { CrawlAuth, ResourceKind, UserAgentPreset } from '@/lib/crawl/types
 import { compilePattern } from '@/lib/crawl/url';
 import { parseUrlList } from '../utils';
 import { RuleEditor } from './RuleEditor';
+import { btn } from '../shell/Brand';
 import type { ExtractionRule } from '@/lib/crawl/extraction';
 
 const SETTINGS_KEY = 'seo-crawl-settings';
@@ -35,6 +36,8 @@ const UA: [UserAgentPreset, string][] = [
   ['chrome-desktop', 'Chrome on a desktop'],
   ['googlebot-smartphone', 'Googlebot Smartphone'],
   ['googlebot-desktop', 'Googlebot Desktop'],
+  ['bingbot-desktop', 'Bingbot Desktop'],
+  ['bingbot-smartphone', 'Bingbot Mobile'],
   ['custom', 'Custom user agent'],
 ];
 const RESOURCE_LABEL: [Exclude<ResourceKind, 'page'>, string][] = [['image', 'Images'], ['pdf', 'PDFs'], ['css', 'CSS files'], ['js', 'JavaScript files'], ['media', 'Video and audio'], ['other', 'Other files (ZIP, DOCX …)']];
@@ -75,13 +78,17 @@ function Check({ checked, onChange, children }: { checked: boolean; onChange: (v
   );
 }
 
-export function CrawlSetup({ settings, setSettings, rules, setRules, onStart, busy }: {
+export function CrawlSetup({ settings, setSettings, rules, setRules, onStart, busy, saved, onRestore, onDiscard }: {
   settings: CrawlSettings;
   setSettings: React.Dispatch<React.SetStateAction<CrawlSettings>>;
   rules: ExtractionRule[];
   setRules: React.Dispatch<React.SetStateAction<ExtractionRule[]>>;
   onStart: () => void;
   busy: boolean;
+  /** A crawl saved in this browser, which can be shown again after a reload. */
+  saved?: { host: string; urls: number; at: string; hadCredentials: boolean } | null;
+  onRestore?: () => void;
+  onDiscard?: () => void;
 }) {
   const [listText, setListText] = useState(settings.urlList.join('\n'));
   const set = (patch: Partial<CrawlSettings>) => setSettings((s) => ({ ...s, ...patch }));
@@ -112,6 +119,13 @@ export function CrawlSetup({ settings, setSettings, rules, setRules, onStart, bu
 
   return (
     <form className="flex flex-col gap-6" onSubmit={(e) => { e.preventDefault(); if (!problem) onStart(); }}>
+      {saved && onRestore && (
+        <div role="status" className="p-4 rounded-[12px] border border-line bg-[#EEF2FB] flex flex-wrap items-center gap-3">
+          <span className="flex-[1_1_260px]">Saved crawl of <strong>{saved.host}</strong>: {saved.urls.toLocaleString('en')} URLs, {new Date(saved.at).toLocaleString('en')}. Kept in this browser only{saved.hadCredentials ? ', without its credentials' : ''}.</span>
+          <button type="button" onClick={onRestore} className={btn.primary}>Show the saved crawl</button>
+          {onDiscard && <button type="button" onClick={onDiscard} className={btn.secondary}>Delete it</button>}
+        </div>
+      )}
       <Fieldset legend="What to crawl">
         <Radio name="mode" value={settings.mode} onChange={(mode) => set({ mode })} options={[
           ['spider', 'Follow links from a start page', 'Like a search engine: finds pages through internal links. Gives click depth and orphan pages.'],
@@ -121,7 +135,7 @@ export function CrawlSetup({ settings, setSettings, rules, setRules, onStart, bu
         {settings.mode !== 'list' && (
           <div className="flex flex-col gap-2">
             <label htmlFor="c-start" className={lab}>{settings.mode === 'spider' ? 'Start page' : 'Site address'}</label>
-            <input id="c-start" type="url" required value={settings.startUrl} onChange={(e) => set({ startUrl: e.target.value })} placeholder="https://www.georgia-tours.eu/" className={mono} />
+            <input id="c-start" type="url" required value={settings.startUrl} onChange={(e) => set({ startUrl: e.target.value })} placeholder="https://example.com/" className={mono} />
           </div>
         )}
         {settings.mode === 'sitemap' && (
@@ -134,7 +148,7 @@ export function CrawlSetup({ settings, setSettings, rules, setRules, onStart, bu
           <div className="flex flex-col gap-2">
             <label htmlFor="c-list" className={lab}>URLs, one per line</label>
             <textarea id="c-list" rows={5} value={listText} onChange={(e) => { setListText(e.target.value); const urls = parseUrlList(e.target.value).slice(0, LIMITS.maxUrls); set({ urlList: urls, startUrl: urls[0] ? new URL(urls[0]).origin + '/' : settings.startUrl }); }}
-              placeholder={'https://example.com/\nhttps://example.com/tours/'} className="w-full box-border p-3.5 border-[1.5px] border-line-field rounded-lg font-mono text-[15px] resize-y" />
+              placeholder={'https://example.com/\nhttps://example.com/products/'} className="w-full box-border p-3.5 border-[1.5px] border-line-field rounded-lg font-mono text-[15px] resize-y" />
             <div className="flex flex-wrap items-center gap-3">
               <label className="inline-flex items-center min-h-[44px] px-3.5 rounded-lg border border-line-button bg-white font-medium text-[15px] cursor-pointer hover:bg-[#F7F9FD]">
                 Upload a file<input type="file" accept=".txt,.csv,text/plain,text/csv" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) readFile(f); }} />
@@ -198,7 +212,7 @@ export function CrawlSetup({ settings, setSettings, rules, setRules, onStart, bu
             ]} />
             <div className="flex flex-col gap-2">
               <label htmlFor="c-inc" className={lab}>Only crawl URLs containing</label>
-              <textarea id="c-inc" rows={2} value={settings.include.join('\n')} onChange={(e) => set({ include: lines(e.target.value) })} placeholder="/tours/" className="w-full box-border p-3 border-[1.5px] border-line-field rounded-lg font-mono text-[14px]" />
+              <textarea id="c-inc" rows={2} value={settings.include.join('\n')} onChange={(e) => set({ include: lines(e.target.value) })} placeholder="/blog/" className="w-full box-border p-3 border-[1.5px] border-line-field rounded-lg font-mono text-[14px]" />
               <label htmlFor="c-exc" className={lab}>Skip URLs containing</label>
               <textarea id="c-exc" rows={2} value={settings.exclude.join('\n')} onChange={(e) => set({ exclude: lines(e.target.value) })} placeholder={'/wp-admin/\n/cart/*\nre:\\?replytocom='} className="w-full box-border p-3 border-[1.5px] border-line-field rounded-lg font-mono text-[14px]" />
               <p className={help}>One pattern per line. * matches anything; start a line with re: for a regular expression. The start page is always crawled.</p>

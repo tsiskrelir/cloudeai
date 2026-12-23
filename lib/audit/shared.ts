@@ -21,6 +21,8 @@ export interface AuditOptions {
   llmsTxt?: string | null;
   /** Response headers of the page (lower-case names), when it was fetched. */
   headers?: Record<string, string | string[] | undefined>;
+  /** Site profile chosen by the user; otherwise detected. */
+  siteProfile?: import('./types').SiteProfileId | null;
 }
 
 export const headerValue = (headers: AuditOptions['headers'], name: string): string | null => {

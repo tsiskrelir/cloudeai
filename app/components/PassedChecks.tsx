@@ -19,7 +19,7 @@ export const PassedChecks = ({ results, expanded, setExpanded }: PassedChecksPro
     <p className="text-sm text-gray-600 mt-4">Audit v{results.version || 'legacy'} · Score reflects detected failures, not audit completeness or ranking potential.</p>
     {results.checks ? (
       <div className="space-y-3 mt-4">
-        {(['failed', 'warning', 'not-tested', 'not-applicable', 'passed'] as const).map(status => {
+        {(['failed', 'warning', 'inconclusive', 'not-tested', 'not-applicable', 'passed'] as const).map(status => {
           const items = checks.filter(c => c.status === status);
           const color = status === 'passed' ? 'bg-green-50 text-green-800' : status === 'failed' ? 'bg-red-50 text-red-800' : status === 'warning' ? 'bg-amber-50 text-amber-900' : 'bg-gray-100 text-gray-700';
           return <details key={status} open={status !== 'passed'}><summary className={`p-2 rounded font-medium cursor-pointer ${color}`}>{status.replaceAll('-', ' ')} ({items.length})</summary>

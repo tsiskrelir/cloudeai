@@ -40,6 +40,8 @@ export interface ReportModel {
   scoreRules: string;
   profileScore: number;
   pageType: { label: string; confidence: string; focus: string; evidence: string[]; expectations: { label: string; met: boolean | null; detail?: string }[] } | null;
+  /** Kinds of site detected or chosen, with considerations (never scored). */
+  siteProfiles: { label: string; reason: string; considerations: string[] }[];
   severityCounts: Record<Severity, number>;
   categories: CategoryScore[];
   /** The issues to fix first: worst severity, then the areas that matter most for this page type. */
@@ -87,7 +89,7 @@ export function buildReportModel(result: AuditResult): ReportModel {
 
   const checks = effectiveChecks(result);
   const summary = effectiveSummary(result);
-  const counts = { passed: 0, failed: 0, warning: 0, 'not-tested': 0, 'not-applicable': 0 } as Record<CheckStatus, number>;
+  const counts: Record<CheckStatus, number> = { passed: 0, failed: 0, warning: 0, 'not-tested': 0, 'not-applicable': 0, inconclusive: 0 };
   checks.forEach((c) => { counts[c.status] += 1; });
 
   const t = result.technical;
@@ -184,6 +186,7 @@ export function buildReportModel(result: AuditResult): ReportModel {
     scoreRules: SCORE_RULES,
     profileScore: profileScore(categories),
     pageType: pt ? { label: pt.label, confidence: pt.confidence, focus: pt.focus, evidence: pt.evidence, expectations: pt.expectations.map((e) => ({ label: e.label, met: e.met, ...(e.detail ? { detail: e.detail } : {}) })) } : null,
+    siteProfiles: (result.siteProfile?.profiles ?? []).map((p) => ({ label: p.label, reason: p.reason, considerations: p.considerations })),
     severityCounts: { critical: summary.criticalIssues, high: summary.highIssues, medium: summary.mediumIssues, low: summary.lowIssues },
     categories,
     priorities: all.slice(0, 8),

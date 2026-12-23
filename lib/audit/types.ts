@@ -40,7 +40,7 @@ export interface SiteTreeNode {
  * AUDIT ISSUES
  * ========================================================================== */
 
-export type CheckStatus = 'passed' | 'failed' | 'warning' | 'not-tested' | 'not-applicable';
+export type CheckStatus = 'passed' | 'failed' | 'warning' | 'not-tested' | 'not-applicable' | 'inconclusive';
 export interface VerificationCheck { id: string; label: string; status: CheckStatus; evidence: string }
 
 export type CategoryId = 'indexing' | 'onpage' | 'content' | 'structured' | 'links' | 'performance' | 'mobile' | 'international' | 'security' | 'ai';
@@ -169,6 +169,8 @@ export interface TechnicalData {
     hasNoindex: boolean;
     hasNofollow: boolean;
     xRobotsTag: string | null;
+    /** Directives per search engine (robots + googlebot; robots + bingbot and msnbot). */
+    engines?: Record<import('@/lib/crawl/types').SearchEngine, import('@/lib/crawl/types').EngineDirectives>;
   };
 
   robotsTxt: {
@@ -187,6 +189,8 @@ export interface TechnicalData {
     blocksAll: boolean;
     /** robots.txt disallows this page for Googlebot. */
     blocksPage?: boolean;
+    /** robots.txt disallows this page for bingbot. */
+    blocksBingbot?: boolean;
     hasSitemap: boolean;
     sitemaps?: string[];
   };
@@ -211,6 +215,8 @@ export interface TechnicalData {
 
   /** Where the site is hosted (URL audits only). */
   hosting?: HostingInfo;
+  /** Soft 404 check: this page's signals and the site's answer to URLs that cannot exist. */
+  soft404?: import('@/lib/audit/soft404Check').SinglePageSoft404;
 
   llmsTxt: {
     found: boolean;
@@ -601,6 +607,13 @@ export interface SocialSignals {
  * TECHNOLOGY
  * ========================================================================== */
 
+export type SiteProfileId = 'general' | 'wordpress' | 'ecommerce' | 'local' | 'professional' | 'publisher' | 'multilingual' | 'travel';
+/** The kinds of site detected (or chosen), with considerations for each. They never change scores. */
+export interface SiteProfileData {
+  chosen: SiteProfileId | null;
+  profiles: { id: SiteProfileId; label: string; reason: string; considerations: string[] }[];
+}
+
 export interface TechStack {
   /** Server-side languages, each with the evidence it was inferred from. */
   languages: { name: string; evidence: string }[];
@@ -946,6 +959,7 @@ export interface AuditSummary {
   failedChecks?: number;
   notTestedChecks?: number;
   notApplicableChecks?: number;
+  inconclusiveChecks?: number;
 }
 
 export interface AiCrawlerAccess {
@@ -1082,6 +1096,7 @@ export interface AuditResult {
   security: SecurityData;
   platform: PlatformData;
   techStack?: TechStack;
+  siteProfile?: SiteProfileData;
   socialSignals?: SocialSignals;
   css?: CssReport;
   trustSignals: TrustSignalsData;

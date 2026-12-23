@@ -2,7 +2,7 @@
 // Fetches crawl pages hop by hop, so every redirect is recorded, and checks
 // linked resources (images, PDFs, …) with HEAD requests.
 import { requestUrl, type RequestResult } from '../fetch/request';
-import type { CrawledPage, CrawlAuth, FetchConfig, RedirectHop, ResourceCheck, UserAgentPreset } from './types';
+import type { CrawledPage, CrawlAuth, FetchConfig, RedirectHop, ResourceCheck, UserAgentPreset, SearchEngine } from './types';
 import { extractPage } from './extract';
 
 export const USER_AGENTS: Record<Exclude<UserAgentPreset, 'custom'>, string> = {
@@ -10,7 +10,16 @@ export const USER_AGENTS: Record<Exclude<UserAgentPreset, 'custom'>, string> = {
   'chrome-desktop': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
   'googlebot-smartphone': 'Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
   'googlebot-desktop': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+  'bingbot-desktop': 'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm) Chrome/158.0.0.0 Safari/537.36',
+  'bingbot-smartphone': 'Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)',
 };
+
+/** The search engine whose directives apply to the chosen user agent (Google for browsers and others). */
+export function engineFor(config: Pick<FetchConfig, 'userAgent' | 'customUserAgent'>): SearchEngine {
+  if (config.userAgent.startsWith('bingbot')) return 'bing';
+  if (config.userAgent === 'custom' && /\b(?:bingbot|msnbot)\b/i.test(config.customUserAgent || '')) return 'bing';
+  return 'google';
+}
 
 export function userAgentFor(config: Pick<FetchConfig, 'userAgent' | 'customUserAgent'>): string {
   if (config.userAgent === 'custom') {
@@ -23,6 +32,7 @@ export function userAgentFor(config: Pick<FetchConfig, 'userAgent' | 'customUser
 /** Robots token for the chosen user agent: what robots.txt groups apply to. */
 export function robotsTokenFor(config: Pick<FetchConfig, 'userAgent' | 'customUserAgent'>): string {
   if (config.userAgent.startsWith('googlebot')) return 'Googlebot';
+  if (config.userAgent.startsWith('bingbot')) return 'bingbot';
   if (config.userAgent === 'custom') {
     const m = (config.customUserAgent || '').match(/([A-Za-z][A-Za-z0-9_-]*bot)\b/i);
     if (m) return m[1];
@@ -115,7 +125,7 @@ export async function crawlPage(url: string, config: FetchConfig, fetcher: Fetch
     page.bytes = Buffer.byteLength(body);
     page.isHtml = /html/.test(page.contentType) || (!page.contentType && /^\s*<(!doctype html|html)/i.test(body));
     if (page.isHtml && body) {
-      Object.assign(page, extractPage({ url, finalUrl, status: res.status, html: body, headers: res.headers as Record<string, string | string[] | undefined> }));
+      Object.assign(page, extractPage({ url, finalUrl, status: res.status, html: body, headers: res.headers as Record<string, string | string[] | undefined>, engine: engineFor(config) }));
       if (config.includeHtml) page.html = body.length > HTML_KEEP ? body.slice(0, HTML_KEEP) : body;
     } else {
       const robots = header(res.headers, 'x-robots-tag').toLowerCase();

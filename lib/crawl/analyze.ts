@@ -1,9 +1,12 @@
 // lib/crawl/analyze.ts
 // Site-wide analyses over a finished crawl: internal linking (inlinks, click
 // depth, orphans, link score) and duplicate content. Pure functions.
-import type { CrawlRecord, CrawlStartInfo } from './engine';
+import type { CrawlRecord } from './engine';
 import type { LinkPosition } from './types';
-import { similarity, MINHASH_SIZE } from './hash';
+import { engineVerdict, ENGINES, ENGINE_STATUS_LABEL, type EngineStatus, type EngineVerdict } from './engineStatus';
+import type { ParsedRobots } from '../checks/robots';
+import type { SearchEngine } from './types';
+import { classifyProbe, siteProbeClass, assessSoft404, type MissingProbe, type ProbeClass } from './soft404';
 
 export interface AnchorCount { text: string; count: number }
 
@@ -41,18 +44,20 @@ export interface UrlRow {
   soft404: string | null;
   /** Indexing signals on this URL that contradict each other. */
   conflicts: string[];
+  /** Technical indexability per search engine (not proof of being indexed). */
+  engines: Record<SearchEngine, EngineVerdict>;
 }
 
 export type ConflictKind = 'robots' | 'canonical' | 'sitemap' | 'refresh';
 export interface Conflict { url: string; kind: ConflictKind; detail: string }
 export interface OrphanCandidate { url: string; why: string }
 export interface AnchorUse { text: string; links: number; targets: string[] }
-export type ProbeVerdict = 'ok' | 'soft-200' | 'redirect-home' | 'redirect' | 'error' | 'unverified';
+/** A page that looks like a soft 404, with its evidence. Detected by this tool, not confirmed by a search engine. */
+export interface Soft404Row { url: string; title: string | null; wordCount: number; status: number; level: 'probable' | 'suspected'; confidence: number; score: number; signals: string[]; templateSimilarity: number | null; fix: string }
 
 export interface LinkProblem { from: string; to: string; anchor: string; status: number; target: string | null; follow: boolean }
 
 export interface DuplicateGroup { value: string; urls: string[] }
-export interface NearDuplicate { a: string; b: string; similarity: number }
 export interface RepeatedBlock { text: string; urls: string[] }
 export interface ParamVariant { path: string; variants: string[] }
 export interface Cannibalisation { urls: string[]; shared: string[]; titles: string[] }
@@ -79,10 +84,20 @@ export interface SiteAnalysis {
   };
   indexability: {
     breakdown: { label: string; count: number }[];
-    soft404: { url: string; signal: string }[];
+    soft404: Soft404Row[];
     /** Internal URLs that redirect to the start page (Google treats these as soft 404s). */
-    toHome: { url: string; status: number }[];
-    probe: { verdict: ProbeVerdict; url: string; status: number; finalUrl: string } | null;
+    toHome: { url: string; status: number; chain: string }[];
+    /** URLs per technical status, per search engine. */
+    engines: { engine: SearchEngine; counts: Record<EngineStatus, number> }[];
+    /** URLs whose status differs between Google and Bing (engine-specific robots rules or directives). */
+    engineDifferences: { url: string; google: EngineVerdict; bing: EngineVerdict }[];
+    /** How the site answers URLs that cannot exist, per folder tested. */
+    missingPages: {
+      verdict: ProbeClass | 'untested';
+      probes: { url: string; base: string; status: number; finalUrl: string; chain: string[]; title: string | null; cls: ProbeClass; detail: string }[];
+      skippedByRobots: string[];
+      error: string | null;
+    };
     conflicts: Conflict[];
   };
   graph: {
@@ -102,10 +117,6 @@ export interface SiteAnalysis {
     titles: DuplicateGroup[];
     descriptions: DuplicateGroup[];
     h1s: DuplicateGroup[];
-    exact: DuplicateGroup[];
-    near: NearDuplicate[];
-    nearGroups: DuplicateGroup[];
-    repeatedBlocks: RepeatedBlock[];
     paramVariants: ParamVariant[];
     caseOrSlashVariants: ParamVariant[];
     cannibalisation: Cannibalisation[];
@@ -121,9 +132,12 @@ export interface AnalyseOptions {
   /** The crawl reached every URL it could; sitemap URLs it never saw can then count as orphans. */
   complete?: boolean;
   /** The site's answer to a made-up URL (soft 404 check). */
-  probe?: CrawlStartInfo['probe'];
-  /** Near-duplicate threshold on estimated Jaccard similarity, 0..1. */
-  nearThreshold?: number;
+  probes?: MissingProbe[];
+  /** robots.txt per host (null: the host has none), for per-engine checks. */
+  robotsByHost?: Map<string, ParsedRobots | null>;
+  /** The crawl rendered JavaScript. */
+  rendered?: boolean;
+  probeState?: { skippedByRobots: string[]; error?: string };
 }
 
 // "click here" and friends in the crawled languages.
@@ -229,7 +243,7 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
   const seenProblem = new Set<string>();
   const addProblem = (list: LinkProblem[], p: LinkProblem, kind: string) => {
     const id = `${kind}|${p.from}|${p.to}`;
-    if (seenProblem.has(id) || list.length >= 2000) return;
+    if (seenProblem.has(id)) return;
     seenProblem.add(id);
     list.push(p);
   };
@@ -321,7 +335,7 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
       outlinks: outCount.get(r.key) ?? 0,
       externalOutlinks: extCount.get(r.key) ?? 0,
       anchors: [...anchors.entries()].map(([text, count]) => ({ text, count })).sort((a, b) => b.count - a.count).slice(0, 8),
-      sources: [...uniqueFrom].slice(0, 50),
+      sources: [...uniqueFrom],
       linkScore: scores.get(r.key) ?? 0,
       inSitemap: r.inSitemap || !!opts.sitemapKeys?.has(r.key),
       orphan: false,
@@ -331,6 +345,7 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
       wordCount: r.wordCount,
       responseMs: Math.max(0, r.ms),
       soft404: null,
+      engines: {} as Record<SearchEngine, EngineVerdict>,
       conflicts: [],
     };
   });
@@ -347,7 +362,7 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
       else unlinkedSoFar.push(row.url);
     }
   }
-  // Sitemap URLs the crawl never reached: orphans if the crawl was complete, otherwise unknown.
+  // Sitemap URLs the crawl never fetched stay unverified: a confirmed orphan was fetched and answered 200.
   const orphans = rows.filter((r) => r.orphan).map((r) => r.url);
   const notReached: string[] = [...unlinkedSoFar];
   if (opts.sitemapKeys) {
@@ -355,7 +370,7 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
       if (byKey.has(k) || incoming.has(k) || k === startKey) continue;
       // Files listed in a sitemap (KML, images) are not pages.
       if (/\.(kml|xml|jpe?g|png|webp|gif|pdf)$/i.test(new URL(k).pathname)) continue;
-      (opts.complete ? orphans : notReached).push(k);
+      notReached.push(k);
     }
   }
 
@@ -371,52 +386,7 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
   const titles = groupBy(idx.map((p) => [norm(p.title), p.key]));
   const descriptions = groupBy(idx.map((p) => [norm(p.metaDescription), p.key]));
   const h1s = groupBy(idx.map((p) => [norm(p.h1[0]), p.key]));
-  const exact = groupBy(idx.filter((p) => p.wordCount >= 20).map((p) => [p.contentHash ?? '', p.key]));
-  const exactSet = new Set(exact.flatMap((g) => g.urls.slice(1)));
-
-  // Near duplicates: MinHash + LSH (16 bands of 4 rows), then the estimate checks each candidate pair.
-  const threshold = opts.nearThreshold ?? 0.85;
-  const withSig = idx.filter((p) => p.minhash && p.minhash.length === MINHASH_SIZE && p.wordCount >= 50 && !exactSet.has(p.key));
-  const buckets = new Map<string, number[]>();
-  withSig.forEach((p, i) => {
-    for (let b = 0; b < 16; b++) {
-      const k = `${b}:${p.minhash!.slice(b * 4, b * 4 + 4).join(',')}`;
-      const list = buckets.get(k) ?? [];
-      list.push(i);
-      buckets.set(k, list);
-    }
-  });
-  const pairs = new Set<string>();
-  const near: NearDuplicate[] = [];
-  for (const list of buckets.values()) {
-    if (list.length < 2 || list.length > 200) continue;
-    for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) {
-      const id = `${list[x]}-${list[y]}`;
-      if (pairs.has(id)) continue;
-      pairs.add(id);
-      const a = withSig[list[x]], b = withSig[list[y]];
-      if (a.contentHash && a.contentHash === b.contentHash) continue;
-      const sim = similarity(a.minhash!, b.minhash!);
-      if (sim >= threshold) near.push({ a: a.key, b: b.key, similarity: Math.round(sim * 100) / 100 });
-    }
-  }
-  near.sort((a, b) => b.similarity - a.similarity);
-  // Clusters of near duplicates (union-find).
-  const parent = new Map<string, string>();
-  const find = (u: string): string => { const p = parent.get(u) ?? u; if (p === u) return u; const root = find(p); parent.set(u, root); return root; };
-  for (const { a, b } of near) parent.set(find(a), find(b));
-  const nearGroups = groupBy(near.flatMap(({ a, b }) => [a, b]).filter((u, i, all) => all.indexOf(u) === i).map((u) => [find(u), u]));
-
-  // Paragraphs repeated on several pages: template text, or copied service descriptions.
-  const blockPages = new Map<string, { text: string; urls: Set<string> }>();
-  for (const p of idx) for (const b of p.blocks) {
-    const e = blockPages.get(b.h) ?? { text: b.text, urls: new Set<string>() };
-    e.urls.add(p.key);
-    blockPages.set(b.h, e);
-  }
-  // Text on more than half of all pages (10+) is site-wide template text, not page content.
-  const templateLimit = idx.length >= 10 ? idx.length / 2 : Infinity;
-  const repeatedBlocks = [...blockPages.values()].filter((e) => e.urls.size >= 2 && e.urls.size <= templateLimit).map((e) => ({ text: e.text, urls: [...e.urls] })).sort((a, b) => b.urls.length - a.urls.length).slice(0, 100);
+  // Exact and near-duplicate content and repeated passages: duplicates.ts (in a worker).
 
   // URL variants: the same path with different parameters, or differing only in case or a trailing slash.
   const variants = new Map<string, Set<string>>();
@@ -436,8 +406,8 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
     set.add(u.origin + u.pathname + u.search);
     shapes.set(shape, set);
   }
-  const paramVariants = [...variants.entries()].map(([path, set]) => ({ path, variants: [...set].slice(0, 30) })).sort((a, b) => b.variants.length - a.variants.length).slice(0, 200);
-  const caseOrSlashVariants = [...shapes.entries()].filter(([, set]) => set.size > 1).map(([path, set]) => ({ path, variants: [...set] })).slice(0, 200);
+  const paramVariants = [...variants.entries()].map(([path, set]) => ({ path, variants: [...set] })).sort((a, b) => b.variants.length - a.variants.length);
+  const caseOrSlashVariants = [...shapes.entries()].filter(([, set]) => set.size > 1).map(([path, set]) => ({ path, variants: [...set] }));
 
   // Possible cannibalisation: indexable pages whose title and H1 share most of their topic words.
   const topic = idx.map((p) => ({ url: p.key, title: p.title ?? '', words: tokens(`${p.title ?? ''} ${p.h1[0] ?? ''}`) })).filter((t) => t.words.size >= 2);
@@ -464,35 +434,40 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
   const singleLink = rows.filter((r) => r.indexable && r.url !== startKey && r.uniqueInlinks === 1).map((r) => r.url);
 
   // ---- indexability: soft 404s ----
-  const probe = opts.probe ?? null;
-  const probeKey = probe ? opts.key(probe.finalUrl) : null;
-  let verdict: ProbeVerdict = 'unverified';
-  if (probe) {
-    if (probe.status === 404 || probe.status === 410) verdict = 'ok';
-    else if (probe.status >= 200 && probe.status < 300 && probe.redirects > 0 && probeKey === startKey) verdict = 'redirect-home';
-    else if (probe.status >= 200 && probe.status < 300) verdict = probe.redirects > 0 ? 'redirect' : 'soft-200';
-    else if (probe.status >= 400) verdict = 'ok';
-    else verdict = probe.error ? 'error' : 'unverified';
-  }
-  const words = htmlPages.map((p) => p.wordCount).sort((x, y) => x - y);
+  const probes = (opts.probes ?? []).map((p) => ({ ...p, verdict: classifyProbe(p, startKey ?? '', opts.key) }));
+  const verdict = siteProbeClass(probes.map((p) => p.verdict));
+  // Only a probe that answered 200 without redirecting shows the site's error page; a probe
+  // that redirected shows where it went (often the home page), so it is no template.
+  const templates = probes.filter((p) => p.verdict.cls === 'soft-404');
+  const words = htmlPages.filter((p) => !p.error).map((p) => p.wordCount).sort((x, y) => x - y);
   const medianWords = words.length ? words[Math.floor(words.length / 2)] : 0;
-  const soft404: { url: string; signal: string }[] = [];
+  const soft404: Soft404Row[] = [];
   for (const p of htmlPages) {
     const row = rowOf.get(p.key)!;
     if (p.error || row.reason === 'noindex' || row.canonicalised) continue;
-    let signal: string | null = null;
-    if (p.directives?.notFoundText) signal = `"Not found" wording in the title or H1: "${p.directives.notFoundText}"`;
-    else if (probe && verdict !== 'ok' && probe.contentHash && p.contentHash === probe.contentHash) signal = "Same content as the site's answer to a missing page";
-    else if (probe && verdict !== 'ok' && probe.minhash && p.minhash && probe.minhash.length === p.minhash.length && similarity(probe.minhash, p.minhash) >= 0.9) signal = "Nearly the same content as the site's answer to a missing page";
-    else if (p.wordCount < 20 && medianWords >= 100) signal = `Almost no content (${p.wordCount} words; the site's median is ${medianWords})`;
-    if (signal) { row.soft404 = signal; soft404.push({ url: p.key, signal }); }
+    const res = assessSoft404({ url: p.key, title: p.title, h1: p.h1[0] ?? null, wordCount: p.wordCount, contentHash: p.contentHash, minhash: p.minhash, text: (p.passages ?? []).slice(0, 6).map((x) => x.t).join(' ') }, templates, { medianWords });
+    if (!res) continue;
+    row.soft404 = `${res.level === 'probable' ? 'Probable' : 'Suspected'} soft 404: ${res.signals.map((s) => s.detail).join('; ')}`;
+    soft404.push({ url: p.key, title: p.title, wordCount: p.wordCount, status: p.status, ...res, signals: res.signals.map((s) => s.detail) });
   }
+  soft404.sort((x, y) => y.score - x.score || x.url.localeCompare(y.url));
+  // Removed pages sent to the home page: the original URL is the problem, never the home page.
   const toHome = records.filter((r) => {
     if (!isRedirect(r) || r.key === startKey) return false;
     const end = answer(r);
     if (!end || end.key !== startKey) return false;
     try { return !HOME_LIKE.test(new URL(r.key).pathname); } catch { return false; }
-  }).map((r) => ({ url: r.key, status: r.status }));
+  }).map((r) => ({ url: r.key, status: r.status, chain: [...r.redirects.map((h) => `${h.url} (${h.status})`), answer(r)?.key ?? ''].join(' → ') }));
+
+  // ---- indexability per engine ----
+  const ectx = { robotsByHost: opts.robotsByHost ?? new Map<string, ParsedRobots | null>(), rendered: !!opts.rendered };
+  for (const r of records) {
+    const row = rowOf.get(r.key);
+    if (!row) continue;
+    for (const e of ENGINES) row.engines[e] = engineVerdict(r, e, ectx, { redirectTo: row.redirectTo, canonical: row.canonical, canonicalised: row.canonicalised, soft404: row.soft404 });
+  }
+  const engineBreakdown = ENGINES.map((engine) => ({ engine, counts: Object.fromEntries((Object.keys(ENGINE_STATUS_LABEL) as EngineStatus[]).map((s) => [s, rows.filter((x) => x.engines[engine]?.status === s).length])) as Record<EngineStatus, number> }));
+  const engineDifferences = rows.filter((x) => x.engines.google && x.engines.bing && x.engines.google.status !== x.engines.bing.status).map((x) => ({ url: x.url, google: x.engines.google, bing: x.engines.bing }));
 
   // ---- indexability: conflicting signals ----
   const conflicts: Conflict[] = [];
@@ -567,14 +542,14 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
     if (!meaningful && ins.length && indexableSet.has(target) && target !== startKey) onlyGeneric.push(target);
   }
   const uses = [...anchorUse.values()].map((e) => ({ text: e.text, links: e.links, targets: [...e.targets] }));
-  const topAnchors = [...uses].sort((a, b) => b.links - a.links).slice(0, 300);
+  const topAnchors = [...uses].sort((a, b) => b.links - a.links);
   // A label used for many different pages ("Gallery", "View tour") is interface text, not a keyword anchor.
   // Language versions of one page (/kontakt/ and /en/contact/) are not competing pages:
   // count targets per language folder.
   const langOf = (u: string) => { try { const seg = new URL(u).pathname.split('/')[1] ?? ''; return /^[a-z]{2}(?:[-_][a-z]{2,4})?$/i.test(seg) ? seg.toLowerCase() : ''; } catch { return ''; } };
   const competing = (targets: string[]) => { const n = new Map<string, number>(); for (const t of targets) n.set(langOf(t), (n.get(langOf(t)) ?? 0) + 1); return Math.max(...n.values()) > 1; };
   const sharedAnchors = uses.filter((u) => u.targets.length > 1 && u.targets.length <= 8 && u.text.length >= 4 && !UI_LABEL.test(u.text) && competing(u.targets))
-    .sort((a, b) => b.links - a.links || b.targets.length - a.targets.length).slice(0, 200);
+    .sort((a, b) => b.links - a.links || b.targets.length - a.targets.length);
 
   // ---- link graph by site section ----
   const startHost = (() => { try { return new URL(opts.startUrl).host.replace(/^www\./, ''); } catch { return ''; } })();
@@ -609,7 +584,7 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
     }
   }
   const sections = [...secStats.entries()].map(([section, e]) => ({ section, pages: e.pages, indexable: e.indexable, avgDepth: e.depthN ? Math.round((e.depthSum / e.depthN) * 10) / 10 : null, inlinksFromOtherSections: e.inOther }))
-    .sort((a, b) => b.pages - a.pages).slice(0, 40);
+    .sort((a, b) => b.pages - a.pages);
   const shown = new Set(sections.map((x) => x.section));
   const matrix = [...matrixMap.entries()].map(([k, links]) => { const [from, to] = k.split('\u0000'); return { from, to, links }; })
     .filter((m) => shown.has(m.from) && shown.has(m.to)).sort((a, b) => b.links - a.links);
@@ -631,11 +606,13 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
       breakdown: [...breakdown.entries()].map(([label, count]) => ({ label, count })).sort((a, b) => b.count - a.count),
       soft404,
       toHome,
-      probe: probe ? { verdict, url: probe.url, status: probe.status, finalUrl: probe.finalUrl } : null,
+      engines: engineBreakdown,
+      engineDifferences,
+      missingPages: { verdict, probes: probes.map((p) => ({ url: p.url, base: p.base, status: p.status, finalUrl: p.finalUrl, chain: [...(p.chain ?? []).map((h) => `${h.url} (${h.status})`), `${p.finalUrl} (${p.status || 'no answer'})`], title: p.title, cls: p.verdict.cls, detail: p.verdict.detail })), skippedByRobots: opts.probeState?.skippedByRobots ?? [], error: opts.probeState?.error ?? null },
       conflicts,
     },
     graph: { sections, matrix },
     anchors: { top: topAnchors, shared: sharedAnchors, onlyGeneric },
-    duplicates: { titles, descriptions, h1s, exact, near, nearGroups, repeatedBlocks, paramVariants, caseOrSlashVariants, cannibalisation },
+    duplicates: { titles, descriptions, h1s, paramVariants, caseOrSlashVariants, cannibalisation },
   };
 }

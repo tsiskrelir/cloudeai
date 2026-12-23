@@ -384,6 +384,18 @@ export function AreasPanel({ r }: { r: AuditResult }) {
             <p className="mt-4 mb-0 text-[15px] text-ink-muted">Weighted for a {pageLabel}, the areas average {weighted}. Missing items here do not lower it.{pt.confidence === 'low' ? ' The page type is a guess.' : ''}</p>
           </section>
         )}
+        {r.siteProfile && r.siteProfile.profiles.length > 0 && (
+          <section id="site-profile">
+            <h2 className="m-0 font-display font-bold text-[20px] leading-snug" style={{ fontStretch: '112%' }}>Site profile</h2>
+            <p className="mt-1 mb-0 text-[14px] text-ink-muted">Considerations for this kind of site. Suggestions only; they do not change any score.</p>
+            {r.siteProfile.profiles.map((p) => (
+              <div key={p.id} className="mt-3">
+                <div className="font-semibold">{p.label} <span className="font-normal text-ink-muted text-[14px]">({p.reason})</span></div>
+                <ul className="mt-1 mb-0 pl-5 flex flex-col gap-1 text-[15px]">{p.considerations.map((c) => <li key={c}>{c}</li>)}</ul>
+              </div>
+            ))}
+          </section>
+        )}
         <section>
           <h2 className="m-0 font-display font-bold text-[20px] leading-snug" style={{ fontStretch: '112%' }}>Page facts</h2>
           <dl className="mt-3 grid grid-cols-[1fr_auto] gap-x-4 gap-y-2 text-[15px] tabular-nums">

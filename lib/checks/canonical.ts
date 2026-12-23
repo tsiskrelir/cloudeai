@@ -55,7 +55,11 @@ export function paginationPage(url: string): number | null {
  */
 export function analyzeCanonical(doc: Document, sourceUrl: string, linkHeader: string | string[] | null | undefined): CanonicalData {
   const pageUrl = /^https?:\/\//i.test(sourceUrl) ? sourceUrl : null;
-  const base = pageUrl || doc.baseURI;
+  // Relative URLs in the HTML resolve against <base href> when there is one (doc.baseURI
+  // includes it); the Link header always resolves against the response URL.
+  const docBase = /^https?:\/\//i.test(doc.baseURI || '') ? doc.baseURI : null;
+  const base = (doc.querySelector('base[href]') && docBase) || pageUrl || doc.baseURI;
+  const headerBase = pageUrl || doc.baseURI;
   const all = Array.from(doc.querySelectorAll<HTMLLinkElement>('link[rel]')).filter((l) => isRel(l.getAttribute('rel'), 'canonical'));
   const inHead = all.filter((l) => !!l.closest('head'));
   const bodyCount = all.length - inHead.length;
@@ -65,8 +69,12 @@ export function analyzeCanonical(doc: Document, sourceUrl: string, linkHeader: s
   // Google uses the HTML canonical in <head>; the Link header counts too, mostly for non-HTML files.
   const href = htmlHrefs[0] ?? headerHref ?? null;
   const source = htmlHrefs.length ? 'html' : headerHref ? 'header' : null;
-  const resolved = resolve(href, base);
-  const distinct = [...new Set([...htmlHrefs, ...(headerHref ? [headerHref] : [])].map((h) => normalizeUrlForComparison(resolve(h, base)) || h))];
+  const resolved = source === 'header' ? resolve(href, headerBase) : resolve(href, base);
+  // Trailing slashes are kept: /page and /page/ are different URLs.
+  const distinct = [...new Set([
+    ...htmlHrefs.map((h) => normalizeUrlForComparison(resolve(h, base)) || h),
+    ...(headerHref ? [normalizeUrlForComparison(resolve(headerHref, headerBase)) || headerHref] : []),
+  ])];
 
   let isCrossDomain = false;
   let isSelf: boolean | null = null;

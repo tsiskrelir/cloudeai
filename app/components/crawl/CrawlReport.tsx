@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import type { CrawlProgress, CrawlRecord, CrawlSettings, CrawlStartInfo } from '@/lib/crawl/engine';
+import { CRAWL_STATE_LABEL } from '@/lib/crawl/engine';
 import type { SiteAnalysis, UrlRow } from '@/lib/crawl/analyze';
 import type { Finding, FindingSeverity } from '@/lib/crawl/findings';
 import type { ExtractionRule, ExtractionValues } from '@/lib/crawl/extraction';
@@ -11,9 +12,15 @@ import { BrandMark, BrandWord, btn, H2 } from '../shell/Brand';
 import { ReportNav, VersionLine, ReportCta, type NavGroup } from '../shell/Report';
 import { CHIP, card, kb, path, Url, Cell, Paged } from './ui';
 import { Indexability, LinkGraph, LinkExplorer, Anchors } from './SiteStructure';
+import { DuplicateContent } from './DuplicateContent';
+import { SearchVisibility } from './SearchVisibility';
+import { CrawlCoverage, type Coverage } from './CrawlCoverage';
+import { ENGINES, ENGINE_LABEL, ENGINE_STATUS_LABEL } from '@/lib/crawl/engineStatus';
+import type { ContentDuplicates } from '@/lib/crawl/duplicates';
+import { pairCountAt } from '@/lib/crawl/duplicates';
 
-export type CrawlExport = 'urls' | 'links' | 'graphml' | 'findings' | 'extraction' | 'resources' | 'json';
-type Res = ResourceCheck & { kind: ResourceKind; from: string[] };
+export type CrawlExport = 'urls' | 'links' | 'graphml' | 'duplicates' | 'duplicates-json' | 'visibility' | 'findings' | 'extraction' | 'resources' | 'json';
+type Res = ResourceCheck & { kind: ResourceKind; from: string[]; usedOn?: number };
 
 /* ---------------------------------------------------------------- findings */
 
@@ -62,7 +69,7 @@ function Findings({ findings }: { findings: Finding[] }) {
                       </table>
                     )} />
                   </div>
-                  {f.rows.length < f.count && <p className="mt-2 mb-0 text-[14px] text-ink-muted">Showing the first {f.rows.length} of {f.count}. The CSV export has the findings table.</p>}
+                  {f.rows.length !== f.count && <p className="mt-2 mb-0 text-[14px] text-ink-muted">{f.count.toLocaleString('en')} counted in the title; the table lists {f.rows.length.toLocaleString('en')} rows (one row per {f.rowUnit ?? 'item'}).</p>}
                 </div>
               )}
             </div>
@@ -174,6 +181,8 @@ function UrlDetail({ row, rec, values, rules, onAudit }: { row: UrlRow; rec?: Cr
           <dt className="text-ink-muted">H1</dt><dd className="m-0">{rec?.h1.join(' | ') || '—'}</dd>
           <dt className="text-ink-muted">Canonical</dt><dd className="m-0">{row.canonical ? <Url u={row.canonical} full /> : '—'}{row.canonicalised ? ' (another page)' : ''}</dd>
           {row.redirectTo && <><dt className="text-ink-muted">Redirects to</dt><dd className="m-0"><Url u={row.redirectTo} full /> ({rec?.redirects.map((h) => h.status).join(' → ')})</dd></>}
+          {ENGINES.map((e) => row.engines[e] && <React.Fragment key={e}><dt className="text-ink-muted">{ENGINE_LABEL[e]}</dt><dd className="m-0"><span className={row.engines[e].status === 'indexable' ? 'text-good' : row.engines[e].status === 'not-tested' || row.engines[e].status === 'inconclusive' ? '' : 'text-bad'}>{ENGINE_STATUS_LABEL[row.engines[e].status]}</span> · <span className="text-ink-muted">{row.engines[e].reason}</span></dd></React.Fragment>)}
+          {rec?.renderIncomplete && <><dt className="text-ink-muted">Render</dt><dd className="m-0 text-[#6B4300]">{rec.renderNotes?.join('; ')}</dd></>}
           <dt className="text-ink-muted">In sitemap</dt><dd className="m-0">{row.inSitemap ? 'Yes' : 'No'}</dd>
           <dt className="text-ink-muted">Language</dt><dd className="m-0">{rec?.lang || '—'}{rec?.hreflangCount ? ` · ${rec.hreflangCount} hreflang` : ''}</dd>
           <dt className="text-ink-muted">Content links</dt><dd className="m-0">{row.contentInlinks} of {row.inlinks} inlinks are in the page content (not menus or footers)</dd>
@@ -208,7 +217,7 @@ function Linking({ a, rows }: { a: SiteAnalysis; rows: UrlRow[] }) {
   return (
     <section id="linking" className="scroll-mt-4">
       <H2>Internal linking</H2>
-      <p className="mt-1 mb-0 text-ink-muted">Link score is PageRank over followed internal links, from 1 to 100. For a travel site, destination and category pages should be near the top, and every tour and article within 3 clicks.</p>
+      <p className="mt-1 mb-0 text-ink-muted">Link score is PageRank over followed internal links, from 1 to 100. Hub pages (categories, services, key topics) should be near the top, and every indexable page within about 3 clicks. The URL table and the URLs export have the score of every page.</p>
       <div className="mt-5 grid gap-6 grid-cols-[repeat(auto-fit,minmax(min(340px,100%),1fr))]">
         <div className={`${card} p-5`}>
           <h3 className="mt-0 mb-3 text-[17px]">Click depth of indexable pages</h3>
@@ -223,11 +232,11 @@ function Linking({ a, rows }: { a: SiteAnalysis; rows: UrlRow[] }) {
           </div>
         </div>
         <div className={`${card} p-5`}>
-          <h3 className="mt-0 mb-3 text-[17px]">Strongest pages</h3>
+          <h3 className="mt-0 mb-3 text-[17px]">The 15 strongest pages</h3>
           <ol className="m-0 pl-5 flex flex-col gap-1 text-[14px]">{top.map((r) => <li key={r.url}><Url u={r.url} /> <span className="text-ink-muted">· {r.linkScore} · {r.uniqueInlinks} linking pages</span></li>)}</ol>
         </div>
         <div className={`${card} p-5`}>
-          <h3 className="mt-0 mb-3 text-[17px]">Weakest indexable pages</h3>
+          <h3 className="mt-0 mb-3 text-[17px]">The 15 weakest indexable pages</h3>
           <ol className="m-0 pl-5 flex flex-col gap-1 text-[14px]">{bottom.map((r) => <li key={r.url}><Url u={r.url} /> <span className="text-ink-muted">· {r.linkScore} · {r.uniqueInlinks} linking page{r.uniqueInlinks === 1 ? '' : 's'}</span></li>)}</ol>
         </div>
       </div>
@@ -238,12 +247,12 @@ function Linking({ a, rows }: { a: SiteAnalysis; rows: UrlRow[] }) {
 /* ---------------------------------------------------------------- duplicates overview */
 
 function Duplicates({ a, findings }: { a: SiteAnalysis; findings: Finding[] }) {
-  const ids = ['exact-duplicates', 'near-duplicates', 'duplicate-titles', 'duplicate-descriptions', 'duplicate-h1', 'repeated-blocks', 'param-variants', 'case-slash-variants', 'cannibalisation'];
-  const label: Record<string, string> = { 'exact-duplicates': 'Exact duplicate content', 'near-duplicates': 'Near-duplicate pairs', 'duplicate-titles': 'Pages sharing a title', 'duplicate-descriptions': 'Pages sharing a description', 'duplicate-h1': 'Pages sharing an H1', 'repeated-blocks': 'Repeated paragraphs', 'param-variants': 'Paths with parameter variants', 'case-slash-variants': 'Case or slash variants', cannibalisation: 'Possible cannibalisation groups' };
+  const ids = ['exact-duplicates', 'near-duplicates', 'duplicate-titles', 'duplicate-descriptions', 'duplicate-h1', 'copied-passages', 'param-variants', 'case-slash-variants', 'cannibalisation'];
+  const label: Record<string, string> = { 'exact-duplicates': 'Exact duplicate content (pages)', 'near-duplicates': 'Near-duplicate pairs to fix', 'duplicate-titles': 'Pages sharing a title', 'duplicate-descriptions': 'Pages sharing a description', 'duplicate-h1': 'Pages sharing an H1', 'copied-passages': 'Paragraphs copied between pages', 'param-variants': 'Paths with parameter variants', 'case-slash-variants': 'Case or slash variants', cannibalisation: 'Possible cannibalisation groups' };
   return (
     <section id="duplicates" className="scroll-mt-4">
       <H2>Duplicate and near-duplicate content</H2>
-      <p className="mt-1 mb-0 text-ink-muted">Compared across all indexable pages. Main content only: menus, headers, footers and sidebars are left out. Near duplicates use MinHash over 5-word shingles (85% similar or more).</p>
+      <p className="mt-1 mb-0 text-ink-muted">Titles, descriptions and headings are compared across indexable pages; main content across every page that answered 200 (details, every match and the threshold in <a href="#duplicate-content">Duplicate content</a>).</p>
       <div className={`mt-5 ${card} overflow-hidden`}>
         <table className="data-table">
           <thead><tr><th scope="col">Check</th><th scope="col" className="text-right">Found</th><th scope="col">Details</th></tr></thead>
@@ -319,7 +328,7 @@ function Resources({ resources }: { resources: Res[] }) {
                   <td>{r.contentType || r.kind}</td>
                   <td className={r.status >= 400 || !r.status ? 'text-bad font-semibold' : ''}>{r.status || r.error || (r.error === undefined && !r.status ? 'Not checked' : '')}</td>
                   <td className={`text-right ${(r.bytes ?? 0) > 500 * 1024 && r.kind === 'image' ? 'text-bad font-semibold' : ''}`}>{kb(r.bytes)}</td>
-                  <td>{r.from.slice(0, 3).map((f) => <div key={f}><Url u={f} /></div>)}{r.from.length > 3 && <span className="text-ink-muted text-[12px]">and {r.from.length - 3} more</span>}</td>
+                  <td>{r.from.length <= 3 ? r.from.map((f) => <div key={f}><Url u={f} /></div>) : <details><summary className="cursor-pointer">{(r.usedOn ?? r.from.length).toLocaleString('en')} pages</summary>{r.from.map((f) => <div key={f}><Url u={f} /></div>)}{(r.usedOn ?? 0) > r.from.length && <span className="text-ink-muted text-[12px]">The first {r.from.length} are listed.</span>}</details>}</td>
                 </tr>
               ))}</tbody>
             </table>
@@ -333,7 +342,7 @@ function Resources({ resources }: { resources: Res[] }) {
 /* ---------------------------------------------------------------- settings */
 
 function SettingsUsed({ s, info }: { s: CrawlSettings; info: CrawlStartInfo | null }) {
-  const ua: Record<string, string> = { 'chrome-mobile': 'Chrome on a phone', 'chrome-desktop': 'Chrome on a desktop', 'googlebot-smartphone': 'Googlebot Smartphone', 'googlebot-desktop': 'Googlebot Desktop', custom: `Custom: ${s.fetch.customUserAgent || ''}` };
+  const ua: Record<string, string> = { 'chrome-mobile': 'Chrome on a phone', 'chrome-desktop': 'Chrome on a desktop', 'googlebot-smartphone': 'Googlebot Smartphone', 'googlebot-desktop': 'Googlebot Desktop', 'bingbot-desktop': 'Bingbot Desktop', 'bingbot-smartphone': 'Bingbot Mobile', custom: `Custom: ${s.fetch.customUserAgent || ''}` };
   const items: [string, React.ReactNode][] = [
     ['Mode', s.mode === 'spider' ? `Follow links from ${s.startUrl}` : s.mode === 'sitemap' ? `Sitemap only${s.sitemapUrl ? ` (${s.sitemapUrl})` : ''}` : `URL list (${s.urlList.length})`],
     ['Crawler', `${ua[s.fetch.userAgent]} · ${s.fetch.render === 'js' ? 'JavaScript rendered' : 'HTML only'}`],
@@ -357,7 +366,7 @@ function SettingsUsed({ s, info }: { s: CrawlSettings; info: CrawlStartInfo | nu
 
 /* ---------------------------------------------------------------- the view */
 
-export function CrawlReport({ settings, info, records, rows, analysis, findings, resources, extraction, rules, progress, onStop, onResume, onHome, onExport, onAudit, keyOf, isInternal }: {
+export function CrawlReport({ settings, info, records, rows, analysis, findings, resources, extraction, rules, progress, onStop, onResume, onHome, onExport, onAudit, keyOf, isInternal, dup, coverage, onRetryFailed, dupBusy, dupError, dupThreshold, onDupThreshold, complete }: {
   settings: CrawlSettings;
   info: CrawlStartInfo | null;
   records: Map<string, CrawlRecord>;
@@ -375,6 +384,14 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
   onAudit: (url: string) => void;
   keyOf: (u: string) => string | null;
   isInternal: (u: string) => boolean;
+  dup: ContentDuplicates | null;
+  coverage: Coverage | null;
+  onRetryFailed: () => void;
+  dupBusy: boolean;
+  dupError: string | null;
+  dupThreshold: number;
+  onDupThreshold: (t: number) => void;
+  complete: boolean;
 }) {
   const [active, setActive] = useState('overview');
   const [menu, setMenu] = useState(false);
@@ -391,9 +408,9 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
   const nav: NavGroup[] = [
     { items: [{ id: 'overview', label: 'Overview' }, { id: 'findings', label: 'Issues found', count: fixCount, alert: fixCount > 0 }] },
     { title: 'Crawl', items: [{ id: 'urls', label: 'All URLs', count: rows.length }, { id: 'resources', label: 'Files', count: resources.length || undefined }, { id: 'settings', label: 'Settings' }] },
-    { title: 'Indexing', items: [{ id: 'indexability', label: 'Indexability', count: analysis?.indexability.conflicts.length || undefined, alert: !!analysis && (analysis.indexability.soft404.length > 0 || !!analysis.indexability.probe && !['ok', 'unverified'].includes(analysis.indexability.probe.verdict)) }] },
+    { title: 'Crawl', items: [{ id: 'coverage', label: 'Coverage', count: coverage ? coverage.counts.failed + coverage.counts.skipped || undefined : undefined, alert: !!coverage && coverage.state !== 'complete' && coverage.state !== 'running' }] }, { title: 'Indexing', items: [{ id: 'search-visibility', label: 'Search visibility' }, { id: 'indexability', label: 'Indexability', count: analysis?.indexability.conflicts.length || undefined, alert: !!analysis && (analysis.indexability.soft404.length > 0 || ['soft-404', 'redirect-home', 'redirect'].includes(analysis.indexability.missingPages.verdict)) }] },
     { title: 'Site structure', items: [{ id: 'linking', label: 'Internal linking' }, ...(analysis?.internal.orphans.length ? [{ id: 'finding-orphans', label: 'Orphan pages', count: analysis.internal.orphans.length, alert: true }] : []), { id: 'linkgraph', label: 'Link graph' }, { id: 'links', label: 'All links' }, { id: 'anchors', label: 'Anchor texts' }] },
-    { title: 'Content', items: [{ id: 'duplicates', label: 'Duplicates', count: findings.filter((f) => f.group === 'duplicates').reduce((n, f) => n + (f.severity === 'advice' ? 0 : 1), 0) || undefined }, { id: 'extraction', label: 'Custom extraction', count: rules.length ? `${rules.length} rule${rules.length > 1 ? 's' : ''}` : undefined }] },
+    { title: 'Content', items: [{ id: 'duplicate-content', label: 'Duplicate content', count: dup ? pairCountAt(dup, dupThreshold) || undefined : undefined }, { id: 'duplicates', label: 'Duplicate overview', count: findings.filter((f) => f.group === 'duplicates').reduce((n, f) => n + (f.severity === 'advice' ? 0 : 1), 0) || undefined }, { id: 'extraction', label: 'Custom extraction', count: rules.length ? `${rules.length} rule${rules.length > 1 ? 's' : ''}` : undefined }] },
   ];
   const pick = (id: string) => {
     setActive(id);
@@ -415,7 +432,7 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
               {progress.phase === 'starting' && (progress.message || 'Starting…')}
               {progress.phase === 'crawling' && `${progress.crawled} crawled, ${progress.queued} waiting${progress.message ? ` · ${progress.message}` : ''}`}
               {progress.phase === 'resources' && `Checking files: ${progress.resourcesChecked} of ${progress.resourcesChecked + progress.resourcesQueued}`}
-              {progress.phase === 'done' && `Finished: ${rows.length} URLs`}
+              {progress.phase === 'done' && `Finished: ${rows.length} URLs${coverage ? ` · ${CRAWL_STATE_LABEL[coverage.state].split(':')[0]}` : ''}`}
               {progress.phase === 'stopped' && `Stopped after ${progress.crawled} URLs. ${progress.queued} still waiting.`}
               {progress.phase === 'error' && <span className="text-bad">{progress.message}</span>}
             </div>
@@ -428,8 +445,8 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
             </button>
             {menu && (
               <div role="menu" className="absolute z-20 right-0 top-[52px] min-w-[220px] p-1.5 bg-white border border-line-strong rounded-[10px] shadow-[0_16px_32px_-12px_rgba(11,20,64,0.35)] flex flex-col">
-                {([['urls', 'URLs (CSV)'], ['links', 'All links (CSV)'], ['graphml', 'Link graph (GraphML)'], ['findings', 'Issues (CSV)'], ['extraction', 'Extracted data (CSV)'], ['resources', 'Files (CSV)'], ['json', 'Everything (JSON)']] as [CrawlExport, string][])
-                  .filter(([k]) => k !== 'extraction' || rules.length).map(([k, l]) => (
+                {([['urls', 'URLs (CSV)'], ['links', 'All links (CSV)'], ['duplicates', 'Duplicate content (CSV)'], ['duplicates-json', 'Duplicate content (JSON)'], ['graphml', 'Link graph (GraphML)'], ['findings', 'Issues (CSV)'], ['extraction', 'Extracted data (CSV)'], ['resources', 'Files (CSV)'], ['json', 'Everything (JSON)']] as [CrawlExport, string][])
+                  .filter(([k]) => (k !== 'extraction' || rules.length) && (!k.startsWith('duplicates') || dup)).map(([k, l]) => (
                     <button key={k} role="menuitem" type="button" onClick={() => { setMenu(false); onExport(k); }} className="min-h-[44px] px-3 text-left bg-transparent border-0 rounded-md text-ink font-medium text-[15px] hover:bg-[#E3E8F5] cursor-pointer">{l}</button>
                   ))}
               </div>
@@ -461,17 +478,20 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
               </div>
             </div>
             <p className="mt-7 mb-0 pt-4 border-t border-hero-rule text-[15px] text-hero-soft">
-              {analysis ? `${analysis.internal.orphans.length} orphan pages · ${analysis.duplicates.near.length} near-duplicate pairs · ${analysis.duplicates.titles.length} duplicate titles · ${resources.length} files checked` : 'The analysis appears as soon as the first pages are in.'}
+              {analysis ? `${analysis.internal.orphans.length} orphan pages · ${dup ? pairCountAt(dup, dupThreshold) : '…'} near- or exact-duplicate pairs · ${analysis.duplicates.titles.length} duplicate titles · ${resources.length} files checked` : 'The analysis appears as soon as the first pages are in.'}
             </p>
           </section>
 
           {analysis && <Findings findings={findings} />}
           <UrlTable rows={rows} records={records} extraction={extraction} rules={rules} onAudit={onAudit} />
+          {coverage && <CrawlCoverage c={coverage} onRetry={onRetryFailed} busy={running} />}
           {analysis && <Indexability a={analysis} />}
+          {analysis && <SearchVisibility host={(() => { try { return new URL(info?.start || settings.startUrl).host; } catch { return 'site'; } })()} rows={rows} onExport={() => onExport('visibility')} />}
           {analysis && <Linking a={analysis} rows={rows} />}
           {analysis && <LinkGraph a={analysis} onDownload={() => onExport('graphml')} />}
           {analysis && <LinkExplorer records={records} rows={rows} keyOf={keyOf} isInternal={isInternal} />}
           {analysis && <Anchors a={analysis} />}
+          {analysis && <DuplicateContent dup={dup} busy={dupBusy} error={dupError} threshold={dupThreshold} onThreshold={onDupThreshold} records={records} rows={rows} complete={complete} onExport={onExport} />}
           {analysis && <Duplicates a={analysis} findings={findings} />}
           <Extraction rules={rules} extraction={extraction} rows={rows} />
           {resources.length > 0 && <Resources resources={resources} />}

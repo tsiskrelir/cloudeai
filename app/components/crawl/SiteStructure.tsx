@@ -5,6 +5,8 @@ import React, { useMemo, useState } from 'react';
 import type { CrawlRecord } from '@/lib/crawl/engine';
 import type { SiteAnalysis, UrlRow, ConflictKind } from '@/lib/crawl/analyze';
 import { isGenericAnchor } from '@/lib/crawl/analyze';
+import { PROBE_LABEL, type ProbeClass } from '@/lib/crawl/soft404';
+import { ENGINE_LABEL, ENGINE_STATUS_LABEL, type EngineStatus } from '@/lib/crawl/engineStatus';
 import type { LinkPosition } from '@/lib/crawl/types';
 import { btn, H2 } from '../shell/Brand';
 import { card, Url, Paged } from './ui';
@@ -13,14 +15,15 @@ const chip = (on: boolean) => `min-h-[44px] px-3 rounded-lg border text-[14px] f
 
 /* ---------------------------------------------------------------- indexability */
 
-const PROBE_TEXT: Record<string, [string, boolean]> = {
-  ok: ['A made-up URL on this site answers with an error (404/410), as it should.', true],
-  'soft-200': ['A made-up URL on this site answers 200 OK. Every missing page looks like a real page to search engines (soft 404).', false],
-  'redirect-home': ['A made-up URL on this site redirects to the home page. Google treats that as a soft 404.', false],
-  redirect: ['A made-up URL on this site redirects to a page that answers 200. Check that missing pages answer 404 or 410.', false],
-  error: ['The test request for a made-up URL failed, so missing-page handling is not verified.', false],
-  unverified: ['Missing-page handling was not checked.', false],
+const PROBE_TEXT: Record<ProbeClass | 'untested', [string, 'good' | 'bad' | 'muted']> = {
+  correct: ['URLs that cannot exist answer 404 or 410 in every folder tested, as they should.', 'good'],
+  'soft-404': ['URLs that cannot exist answer 200 OK: every missing page looks like a real page to search engines (probable soft 404s).', 'bad'],
+  'redirect-home': ['URLs that cannot exist redirect to the home page. Google treats that as a soft 404.', 'bad'],
+  redirect: ['URLs that cannot exist redirect to an unrelated page that answers 200. Missing pages should answer 404 or 410.', 'bad'],
+  inconclusive: ['The missing-page test was inconclusive: the server blocked, limited or failed the requests (see below). This is not a pass.', 'muted'],
+  untested: ['Missing-page handling was not tested.', 'muted'],
 };
+const CLS_TONE: Record<ProbeClass, string> = { correct: 'text-good', 'soft-404': 'text-bad font-semibold', 'redirect-home': 'text-bad font-semibold', redirect: 'text-bad font-semibold', inconclusive: 'text-[#6B4300]' };
 const KIND_LABEL: Record<ConflictKind, string> = { robots: 'Robots directives', canonical: 'Canonical', sitemap: 'Sitemap', refresh: 'Meta refresh' };
 
 export function Indexability({ a }: { a: SiteAnalysis }) {
@@ -29,7 +32,8 @@ export function Indexability({ a }: { a: SiteAnalysis }) {
   const max = Math.max(1, ...ix.breakdown.map((b) => b.count));
   const kinds = (Object.keys(KIND_LABEL) as ConflictKind[]).filter((k) => ix.conflicts.some((c) => c.kind === k));
   const shown = ix.conflicts.filter((c) => kind === 'all' || c.kind === kind);
-  const probe = ix.probe ? PROBE_TEXT[ix.probe.verdict] : null;
+  const mp = ix.missingPages;
+  const probe = PROBE_TEXT[mp.verdict];
   return (
     <section id="indexability" className="scroll-mt-4">
       <H2>Indexability</H2>
@@ -49,14 +53,39 @@ export function Indexability({ a }: { a: SiteAnalysis }) {
         </div>
         <div className={`${card} p-5`}>
           <h3 className="mt-0 mb-3 text-[17px]">Missing pages and soft 404s</h3>
-          {probe && <p className={`mt-0 mb-2 ${probe[1] ? 'text-good' : 'text-bad font-semibold'}`}>{probe[0]}</p>}
-          {ix.probe && <p className="mt-0 mb-3 text-[14px] text-ink-muted">Test URL answered {ix.probe.status || 'no status'}{ix.probe.finalUrl !== ix.probe.url ? <> after redirecting to <Url u={ix.probe.finalUrl} /></> : null}.</p>}
+          {probe && <p className={`mt-0 mb-2 ${probe[1] === 'good' ? 'text-good' : probe[1] === 'bad' ? 'text-bad font-semibold' : 'text-ink-muted'}`}>{probe[0]}</p>}
+          {mp.probes.length > 0 && (
+            <ul className="mt-0 mb-3 pl-0 list-none flex flex-col gap-2 text-[14px]">
+              {mp.probes.map((p) => (
+                <li key={p.url} className="border-l-2 border-line pl-2">
+                  <span className="font-semibold">{p.base}</span> · <span className={CLS_TONE[p.cls]}>{PROBE_LABEL[p.cls]}</span>
+                  <span className="block text-ink-muted [overflow-wrap:anywhere]">{p.detail}. Chain: {p.chain.join(' → ')}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {mp.skippedByRobots.length > 0 && <p className="mt-0 mb-2 text-[14px] text-ink-muted">Not tested because robots.txt disallows them: {mp.skippedByRobots.join(', ')}</p>}
+          {mp.error && <p className="mt-0 mb-2 text-[14px] text-bad">The missing-page test failed: {mp.error}</p>}
           <ul className="m-0 pl-5 text-[15px] flex flex-col gap-1">
-            <li><a href="#finding-soft-404">{ix.soft404.length} page{ix.soft404.length === 1 ? '' : 's'} that look like soft 404s</a></li>
+            <li><a href="#finding-soft-404">{ix.soft404.filter((x) => x.level === 'probable').length} probable and {ix.soft404.filter((x) => x.level === 'suspected').length} suspected soft 404 pages</a></li>
             <li><a href="#finding-redirect-to-home">{ix.toHome.length} URL{ix.toHome.length === 1 ? '' : 's'} redirecting to the home page</a></li>
           </ul>
+          <p className="mt-2 mb-0 text-[13px] text-ink-muted">Detected by this crawl from page signals. Only Search Console (Google) or Bing Webmaster Tools can confirm that a search engine classified a page as a soft 404.</p>
         </div>
       </div>
+      <h3 className="mt-7 mb-2 text-[18px]">Google and Bing</h3>
+      <p className="mt-0 mb-3 text-ink-muted max-w-[85ch]">Technical indexability per search engine: robots.txt for Googlebot and bingbot, the robots meta tags and X-Robots-Tag values each engine reads (robots plus googlebot; robots plus bingbot and msnbot), status, redirects, canonical and soft 404 signals. Technically indexable means nothing stops the engine; it does not mean the URL is in its index. Check that with the search visibility tools below, Search Console or Bing Webmaster Tools.</p>
+      <div className={`${card} overflow-hidden`}>
+        <div className="overflow-x-auto">
+          <table className="data-table">
+            <thead><tr><th scope="col">Status</th>{ix.engines.map((e) => <th key={e.engine} scope="col" className="text-right">{ENGINE_LABEL[e.engine]}</th>)}</tr></thead>
+            <tbody>{(Object.keys(ENGINE_STATUS_LABEL) as EngineStatus[]).map((s) => (
+              <tr key={s}><td>{ENGINE_STATUS_LABEL[s]}</td>{ix.engines.map((e) => <td key={e.engine} className="text-right tabular-nums">{e.counts[s]}</td>)}</tr>
+            ))}</tbody>
+          </table>
+        </div>
+      </div>
+      {ix.engineDifferences.length > 0 && <p className="mt-2 mb-0"><a href="#finding-engine-differences">{ix.engineDifferences.length} URL{ix.engineDifferences.length === 1 ? '' : 's'} with a different status for Google and Bing</a></p>}
       <h3 className="mt-7 mb-2 text-[18px]">Conflicting signals ({ix.conflicts.length})</h3>
       {ix.conflicts.length === 0 ? <p className="m-0 text-good">No conflicting robots, canonical, sitemap or refresh signals found.</p> : (
         <>
@@ -92,7 +121,7 @@ export function LinkGraph({ a, onDownload }: { a: SiteAnalysis; onDownload: () =
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <H2>Link graph</H2>
-          <p className="mt-1 mb-0 text-ink-muted">How the site’s sections link to each other (followed links). A tour or blog section that gets few links from other sections depends on menus alone.</p>
+          <p className="mt-1 mb-0 text-ink-muted">How the site’s sections link to each other (followed links). A section that gets few links from other sections depends on menus alone.{a.graph.sections.length > 12 ? ` The matrix shows the 12 largest of ${a.graph.sections.length} sections; the GraphML download has every page and link.` : ''}</p>
         </div>
         <button type="button" onClick={onDownload} className={btn.secondary}>Download the graph (GraphML for Gephi)</button>
       </div>

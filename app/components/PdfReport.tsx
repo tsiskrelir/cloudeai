@@ -126,7 +126,7 @@ export const PdfReport = ({ result }: { result: AuditResult }) => {
           </View>
         </View>
         <Text style={[s.small, s.muted, { marginTop: 6 }]}>
-          Checks: {cov.counts.passed} passed, {cov.counts.failed} failed, {cov.counts.warning} warnings, {cov.counts['not-tested']} not tested, {cov.counts['not-applicable']} not applicable. {m.scoreRules}
+          Checks: {cov.counts.passed} passed, {cov.counts.failed} failed, {cov.counts.warning} warnings, {cov.counts.inconclusive ? `${cov.counts.inconclusive} inconclusive, ` : ''}{cov.counts['not-tested']} not tested, {cov.counts['not-applicable']} not applicable. {m.scoreRules}
         </Text>
 
         {m.priorities.length > 0 && <Text style={s.h2}>Fix first</Text>}
@@ -150,6 +150,18 @@ export const PdfReport = ({ result }: { result: AuditResult }) => {
               <Text key={k} style={{ color: e.met === true ? C.good : e.met === false ? C.warn : C.muted }}>
                 {e.met === true ? 'Yes' : e.met === false ? 'Missing' : 'Unclear'} · {e.label}{e.detail ? ` (${e.detail})` : ''}
               </Text>
+            ))}
+          </View>
+        )}
+        {m.siteProfiles.length > 0 && (
+          <View wrap={false}>
+            <Text style={s.h2}>Site profile</Text>
+            <Text style={[s.small, s.muted]}>Considerations for this kind of site. Suggestions only; they do not change any score.</Text>
+            {m.siteProfiles.map((p, k) => (
+              <View key={k} style={{ marginTop: 4 }}>
+                <Text style={{ fontWeight: 700 }}>{p.label} ({p.reason})</Text>
+                {p.considerations.map((c, j) => <Text key={j}>• {c}</Text>)}
+              </View>
             ))}
           </View>
         )}

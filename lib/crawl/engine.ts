@@ -3,6 +3,7 @@
 // server only fetches small batches (/api/crawl/pages), so a crawl can run for
 // many minutes without hitting a serverless time limit.
 import { parseRobotsTxt, isAllowed, type ParsedRobots } from '../checks/robots';
+import { probeBases, type MissingProbe } from './soft404';
 import type { CrawledPage, FetchConfig, ResourceCheck, ResourceKind } from './types';
 import { normaliseUrl, makeScope, type Scope, type ScopeSettings } from './url';
 
@@ -38,6 +39,8 @@ export const DEFAULT_SETTINGS: CrawlSettings = {
 };
 
 export const LIMITS = { maxUrls: 2000, maxDepth: 30, maxResources: 3000 };
+/** Pages listed per linked file (the total is kept in usedOn). */
+export const RESOURCE_PAGES = 200;
 
 export type PageState = 'queued' | 'done' | 'blocked' | 'skipped';
 
@@ -68,9 +71,52 @@ export interface CrawlStartInfo {
   start: string;
   robots: { state: string; status?: number; content: string | null; token: string; sitemaps: string[] };
   sitemap: { urls: string[]; files: string[]; truncated: boolean; errors: string[] } | null;
-  /** The answer to a made-up URL on the site (soft 404 check); null when it could not be checked. */
-  probe?: { url: string; status: number; finalUrl: string; redirects: number; title: string | null; wordCount: number; contentHash: string | null; minhash: number[] | null; error?: string } | null;
 }
+
+/** How a crawl ended: everything reachable, stopped, cut by limits, or with failed fetches. */
+export type CrawlState = 'running' | 'complete' | 'interrupted' | 'truncated' | 'partially-failed';
+export const CRAWL_STATE_LABEL: Record<CrawlState, string> = {
+  running: 'Running',
+  complete: 'Complete: every reachable URL was crawled',
+  interrupted: 'Interrupted: stopped before the end',
+  truncated: 'Truncated: URL or depth limits left URLs out',
+  'partially-failed': 'Partially failed: some URLs could not be fetched',
+};
+export interface CrawlCounts { discovered: number; fetched: number; failed: number; blocked: number; skipped: number; pending: number }
+/** Found but not crawled, and why (limits). */
+export interface SkippedUrl { url: string; reason: string; from: string | null }
+/** robots.txt per host: each subdomain has its own. */
+export interface HostRobots { host: string; state: string; status?: number; error?: string }
+
+const MAX_SKIPPED = 20_000;
+const MAX_ATTEMPTS = 2;
+
+/** A crawl saved in the browser (IndexedDB), to survive a reload. No credentials. */
+export interface CrawlSnapshot {
+  version: 1;
+  savedAt: string;
+  settings: CrawlSettings;
+  hadCredentials: boolean;
+  info: CrawlStartInfo | null;
+  progress: CrawlProgress;
+  records: CrawlRecord[];
+  resources: (ResourceCheck & { kind: ResourceKind; from: string[]; usedOn?: number })[];
+  sitemapKeys: string[];
+  probes: MissingProbe[];
+  probeState: { tested: string[]; skippedByRobots: string[]; error?: string };
+  skipped: SkippedUrl[];
+  skippedTotal: number;
+  robotsHosts: HostRobots[];
+  robotsByHost: [string, ParsedRobots | null][];
+  resourcesSkipped: number;
+  limitHit: boolean;
+  queue: string[];
+  resourceQueue: string[];
+  verifyOnly: string[];
+}
+
+/** URLs that cannot exist, asked in up to this many folders. */
+export const PROBE_BUDGET = 5;
 
 type Post = (path: string, body: unknown) => Promise<Response>;
 
@@ -86,12 +132,31 @@ export class CrawlEngine {
   readonly settings: CrawlSettings;
   readonly scope: Scope;
   readonly records = new Map<string, CrawlRecord>();
-  readonly resources = new Map<string, ResourceCheck & { kind: ResourceKind; from: string[] }>();
+  readonly resources = new Map<string, ResourceCheck & { kind: ResourceKind; from: string[]; usedOn?: number }>();
   /** Sitemap URLs (normalised), for orphan detection. */
   readonly sitemapKeys = new Set<string>();
   info: CrawlStartInfo | null = null;
   robots: ParsedRobots | null = null;
   progress: CrawlProgress = { phase: 'starting', crawled: 0, queued: 0, errors: 0, resourcesChecked: 0, resourcesQueued: 0, current: [] };
+
+  /** Answers to URLs that cannot exist (soft 404 test), in up to PROBE_BUDGET folders. */
+  probes: MissingProbe[] = [];
+  /** Folders probed, and those left out because robots.txt disallows them. */
+  probeState: { tested: string[]; skippedByRobots: string[]; error?: string } = { tested: [], skippedByRobots: [] };
+  private probing: Promise<void> | null = null;
+  /** URLs found but left out by the URL or depth limit (at most MAX_SKIPPED listed; skippedTotal counts all). */
+  readonly skipped = new Map<string, SkippedUrl>();
+  skippedTotal = 0;
+  /** robots.txt per host; the start host is read at the start, others before their first URL. */
+  readonly robotsByHost = new Map<string, ParsedRobots | null>();
+  readonly robotsHosts: HostRobots[] = [];
+  /** Linked files not checked because the file limit was reached. */
+  resourcesSkipped = 0;
+  private attempts = new Map<string, number>();
+  /** Files being checked right now: saved back into the queue by snapshot(). */
+  private resourcesInFlight = new Set<string>();
+  /** Sitemap URLs fetched only to verify them (their links are not followed). */
+  readonly verifyOnly = new Set<string>();
 
   /** Links were dropped because the URL or depth limit was reached. */
   limitHit = false;
@@ -159,7 +224,7 @@ export class CrawlEngine {
       if (flags.list) existing.inList = true;
       return;
     }
-    if (this.records.size >= this.settings.maxUrls) { this.limitHit = true; return; }
+    if (this.records.size >= this.settings.maxUrls) { this.limitHit = true; this.skip(key, `URL limit (${this.settings.maxUrls}) reached`, from); return; }
     const rec: CrawlRecord = {
       key, url: key, finalUrl: key, status: 0, redirects: [], contentType: '', bytes: 0, ms: 0, isHtml: false,
       noindex: false, nofollowPage: false, canonical: null, title: null, metaDescription: null, h1: [], h2Count: 0,
@@ -167,23 +232,53 @@ export class CrawlEngine {
       foundDepth: depth, foundFrom: from, inSitemap: !!flags.sitemap, inList: !!flags.list,
     };
     this.records.set(key, rec);
-    if (this.settings.respectRobots && this.robots && !this.robotsAllow(key)) {
+    if (this.settings.respectRobots && !this.robotsAllow(key)) {
       rec.blockedByRobots = true;
       return;
     }
     this.queue.push(key);
   }
 
+  /** Allowed by the robots.txt of the URL's own host; true while that file is unknown (checked again before fetching). */
   private robotsAllow(url: string): boolean {
-    if (!this.robots) return true;
     try {
       const u = new URL(url);
-      // Rules apply to the start host; other subdomains are not checked here.
-      if (u.host !== new URL(this.info?.start || this.settings.startUrl).host) return true;
-      return isAllowed(this.robots, u.pathname + u.search, this.info?.robots.token === '*' ? '*' : this.info?.robots.token);
+      const robots = this.robotsByHost.get(u.host);
+      if (!robots) return true;
+      return isAllowed(robots, u.pathname + u.search, this.info?.robots.token === '*' ? '*' : this.info?.robots.token);
     } catch {
       return true;
     }
+  }
+
+  private skip(url: string, reason: string, from: string | null) {
+    if (this.skipped.has(url)) return;
+    this.skippedTotal++;
+    if (this.skipped.size < MAX_SKIPPED) this.skipped.set(url, { url, reason, from });
+  }
+
+  /** Reads robots.txt of hosts not seen yet (subdomains), then drops disallowed URLs from the batch. */
+  private async robotsCheck(batch: string[]): Promise<string[]> {
+    if (!this.settings.respectRobots || !this.info) return batch;
+    const hosts = [...new Set(batch.map((k) => { try { return new URL(k).host; } catch { return ''; } }).filter((h) => h && !this.robotsByHost.has(h) && !this.robotsHosts.some((x) => x.host === h)))];
+    for (const host of hosts) {
+      this.robotsByHost.set(host, null);
+      try {
+        const info = await this.call<CrawlStartInfo>('/api/crawl/start', { url: `${new URL(this.info.start).protocol}//${host}/`, config: this.settings.fetch, sitemaps: false });
+        this.robotsByHost.set(host, info.robots.content ? parseRobotsTxt(info.robots.content) : null);
+        this.robotsHosts.push({ host, state: info.robots.state, status: info.robots.status });
+      } catch (e) {
+        // Unknown rules: the URLs are fetched, but per-engine verdicts for this host stay inconclusive about robots.txt.
+        this.robotsByHost.delete(host);
+        this.robotsHosts.push({ host, state: 'unverified', error: e instanceof Error ? e.message : 'failed' });
+      }
+    }
+    return batch.filter((k) => {
+      if (this.robotsAllow(k)) return true;
+      const rec = this.records.get(k);
+      if (rec) rec.blockedByRobots = true;
+      return false;
+    });
   }
 
   async run(): Promise<void> {
@@ -198,10 +293,17 @@ export class CrawlEngine {
           sitemapUrl: s.mode === 'sitemap' ? s.sitemapUrl : '',
         });
         if (this.info.robots.content) this.robots = parseRobotsTxt(this.info.robots.content);
+        try {
+          const startHost = new URL(this.info.start).host;
+          this.robotsByHost.set(startHost, this.robots);
+          this.robotsHosts.push({ host: startHost, state: this.info.robots.state, status: this.info.robots.status });
+        } catch { /* invalid start */ }
         if (this.info.robots.state === 'server-error' && s.respectRobots) {
           throw new Error(`robots.txt answers HTTP ${this.info.robots.status}. Google stops crawling a site while that lasts, so this crawl stops too.`);
         }
         for (const u of this.info.sitemap?.urls ?? []) { const k = this.key(u); if (k) this.sitemapKeys.add(k); }
+        // First round of missing-page probes, next to the crawl: the root and sitemap sections.
+        this.probing = this.probeMissing(this.info.sitemap?.urls ?? []);
 
         if (s.mode === 'spider') {
           this.register(this.info.start, 0, null);
@@ -214,43 +316,90 @@ export class CrawlEngine {
       }
 
       this.emit({ phase: 'crawling' });
-      const speed = SPEED[s.speed] ?? SPEED.normal;
-      const batchSize = s.fetch.render === 'js' ? Math.min(3, speed.batch) : speed.batch;
-      const workers = Array.from({ length: speed.parallel }, async () => {
-        while (!this.stopped) {
-          const batch = this.queue.splice(0, batchSize);
-          if (!batch.length) {
-            // Another worker may still add links; wait for it before giving up.
-            if (this.progress.current.length === 0) return;
-            await sleep(200);
-            continue;
-          }
-          this.emit({ current: [...this.progress.current, ...batch] });
-          try {
-            const data = await this.call<{ pages: CrawledPage[] }>('/api/crawl/pages', { urls: batch, config: { ...s.fetch, includeHtml: !!this.onPage && s.fetch.includeHtml } });
-            for (const page of data.pages) this.absorb(page);
-          } catch (e) {
-            if (this.stopped) { this.queue.unshift(...batch); break; }
-            for (const k of batch) {
-              const rec = this.records.get(k);
-              if (rec) { rec.error = e instanceof Error ? e.message : 'Failed'; rec.ms = -1; }
-            }
-          }
-          this.emit({
-            current: this.progress.current.filter((c) => !batch.includes(c)),
-            crawled: [...this.records.values()].filter((r) => r.ms !== 0 || r.blockedByRobots).length,
-            errors: [...this.records.values()].filter((r) => r.error || r.status >= 400).length,
-          });
-          if (speed.pause) await sleep(speed.pause);
+      await this.drain();
+      if (this.stopped) { this.emit({ phase: 'stopped', current: [] }); return; }
+      // Sitemap URLs no link led to: fetch them (without following their links) so orphans are verified, not assumed.
+      if (s.mode === 'spider' && this.sitemapKeys.size) {
+        for (const k of this.sitemapKeys) {
+          if (this.records.has(k) || !this.scope.shouldCrawl(k) || /\.(kml|xml|jpe?g|png|webp|gif|pdf)$/i.test(k)) continue;
+          this.register(k, s.maxDepth, null, { sitemap: true });
+          // Only URLs the limit let in are fetched; the others are listed as skipped.
+          if (this.records.has(k)) this.verifyOnly.add(k);
         }
-      });
-      await Promise.all(workers);
+        if (this.queue.length) { this.emit({ message: 'Checking sitemap URLs that no link led to' }); await this.drain(); this.emit({ message: undefined }); }
+      }
       if (this.stopped) { this.emit({ phase: 'stopped', current: [] }); return; }
 
       await this.checkResources();
+      // Second round: sections found while crawling, within the same budget.
+      await this.probing;
+      if (!this.stopped) await this.probeMissing([...this.records.values()].filter((r) => r.ms > 0 && r.isHtml).map((r) => r.key));
       this.emit({ phase: this.stopped ? 'stopped' : 'done', current: [] });
     } catch (e) {
       this.emit({ phase: 'error', current: [], message: e instanceof Error ? e.message : 'Crawl failed' });
+    }
+  }
+
+  /** Fetches the queue with parallel workers until it is empty or the crawl stops. */
+  private async drain(): Promise<void> {
+    const s = this.settings;
+    const speed = SPEED[s.speed] ?? SPEED.normal;
+    const batchSize = s.fetch.render === 'js' ? Math.min(3, speed.batch) : speed.batch;
+    const workers = Array.from({ length: speed.parallel }, async () => {
+      while (!this.stopped) {
+        const batch = this.queue.splice(0, batchSize);
+        if (!batch.length) {
+          // Another worker may still add links; wait for it before giving up.
+          if (this.progress.current.length === 0) return;
+          await sleep(200);
+          continue;
+        }
+        this.emit({ current: [...this.progress.current, ...batch] });
+        const allowed = await this.robotsCheck(batch);
+        try {
+          if (allowed.length) {
+            const data = await this.call<{ pages: CrawledPage[] }>('/api/crawl/pages', { urls: allowed, config: { ...s.fetch, includeHtml: !!this.onPage && s.fetch.includeHtml } });
+            for (const page of data.pages) this.absorb(page);
+          }
+        } catch (e) {
+          if (this.stopped) { this.queue.unshift(...batch); this.emit({ current: this.progress.current.filter((c) => !batch.includes(c)) }); break; }
+          for (const k of allowed) {
+            const n = (this.attempts.get(k) ?? 0) + 1;
+            this.attempts.set(k, n);
+            const rec = this.records.get(k);
+            // Try a failed batch once more at the end of the queue before giving up on its URLs.
+            if (n < MAX_ATTEMPTS) this.queue.push(k);
+            else if (rec) { rec.error = e instanceof Error ? e.message : 'Failed'; rec.ms = -1; }
+          }
+        }
+        this.emit({
+          current: this.progress.current.filter((c) => !batch.includes(c)),
+          crawled: [...this.records.values()].filter((r) => r.ms !== 0 || r.blockedByRobots).length,
+          errors: [...this.records.values()].filter((r) => r.error || r.status >= 400).length,
+        });
+        if (speed.pause) await sleep(speed.pause);
+      }
+    });
+    await Promise.all(workers);
+  }
+
+  /** Asks for URLs that cannot exist in folders not tested yet; never fails the crawl. */
+  private async probeMissing(urls: string[]): Promise<void> {
+    if (!this.info) return;
+    const start = new URL(this.info.start);
+    const robotsOn = this.settings.respectRobots && !!this.robots;
+    const all = probeBases([this.info.start, ...urls], start.origin, { budget: PROBE_BUDGET + 4 });
+    const allowed = all.filter((b) => !robotsOn || this.robotsAllow(start.origin + b + 'x'));
+    for (const b of all) if (!allowed.includes(b) && !this.probeState.skippedByRobots.includes(b)) this.probeState.skippedByRobots.push(b);
+    const room = PROBE_BUDGET - this.probeState.tested.length;
+    const bases = allowed.filter((b) => !this.probeState.tested.includes(b)).slice(0, room);
+    if (!bases.length) return;
+    this.probeState.tested.push(...bases);
+    try {
+      const data = await this.call<{ probes?: MissingProbe[] }>('/api/crawl/probe', { start: this.info.start, bases, config: { ...this.settings.fetch, includeHtml: false } });
+      this.probes.push(...(data.probes ?? []));
+    } catch (e) {
+      this.probeState.error = e instanceof Error ? e.message : 'The missing-page test failed';
     }
   }
 
@@ -285,17 +434,20 @@ export class CrawlEngine {
     for (const r of rec.resources) {
       if (r.kind === 'page' || !s.resources[r.kind as Exclude<ResourceKind, 'page'>]) continue;
       const existing = this.resources.get(r.url);
-      if (existing) { if (existing.from.length < 20 && !existing.from.includes(rec.key)) existing.from.push(rec.key); continue; }
-      if (this.resources.size >= LIMITS.maxResources) continue;
+      if (existing) { if (!existing.from.includes(rec.key)) { existing.usedOn = (existing.usedOn ?? existing.from.length) + 1; if (existing.from.length < RESOURCE_PAGES) existing.from.push(rec.key); } continue; }
+      if (this.resources.size >= LIMITS.maxResources) { this.resourcesSkipped++; continue; }
       this.resources.set(r.url, { url: r.url, status: 0, finalUrl: r.url, redirects: 0, contentType: '', bytes: null, kind: r.kind, from: [rec.key] });
       this.resourceQueue.push(r.url);
     }
-    if (s.mode !== 'spider') return;
+    if (s.mode !== 'spider' || this.verifyOnly.has(rec.key)) return;
     const targets = rec.links.filter((l) => (l.follow || s.followNofollow)).map((l) => l.url);
     if (rec.canonical) targets.push(rec.canonical);
     if (rec.foundDepth >= s.maxDepth) {
       // Pages beyond the depth limit were left out, so the crawl cannot confirm orphans.
-      if (targets.some((u) => { const k = this.scope.shouldCrawl(u) ? this.key(u) : null; return !!k && !this.records.has(k); })) this.limitHit = true;
+      for (const u of targets) {
+        const k = this.scope.shouldCrawl(u) ? this.key(u) : null;
+        if (k && !this.records.has(k) && !/\.(jpe?g|png|gif|webp|avif|svg|ico|pdf|zip|docx?|xlsx?|pptx?|mp4|mp3|css|js)$/i.test(new URL(k).pathname)) { this.limitHit = true; this.skip(k, `Depth limit (${s.maxDepth}) reached`, rec.key); }
+      }
       return;
     }
     const depth = rec.foundDepth + 1;
@@ -316,6 +468,7 @@ export class CrawlEngine {
     const workers = Array.from({ length: speed.parallel }, async () => {
       while (!this.stopped && this.resourceQueue.length) {
         const batch = this.resourceQueue.splice(0, 25);
+        for (const u of batch) this.resourcesInFlight.add(u);
         try {
           const data = await this.call<{ resources: ResourceCheck[] }>('/api/crawl/pages', { resources: batch, config: this.settings.fetch });
           for (const c of data.resources) {
@@ -324,6 +477,8 @@ export class CrawlEngine {
           }
         } catch (e) {
           for (const u of batch) { const r = this.resources.get(u); if (r) r.error = e instanceof Error ? e.message : 'Failed'; }
+        } finally {
+          for (const u of batch) this.resourcesInFlight.delete(u);
         }
         this.emit({ resourcesChecked: this.resources.size - this.resourceQueue.length });
         if (speed.pause) await sleep(speed.pause);
@@ -332,9 +487,114 @@ export class CrawlEngine {
     await Promise.all(workers);
   }
 
-  /** Every reachable URL was crawled: no limit hit, nothing left in the queue. */
-  get complete() { return this.progress.phase === 'done' && !this.limitHit && this.queue.length === 0; }
+  /** URLs whose fetch failed or that answered with a temporary error, which a retry may fix. */
+  failedKeys(): string[] {
+    return [...this.records.values()].filter((r) => r.ms === -1 || (r.ms !== 0 && !r.status) || [429, 500, 502, 503, 504].includes(r.status) || (r.status >= 200 && r.status < 300 && !!r.error)).map((r) => r.key);
+  }
+
+  get counts(): CrawlCounts {
+    const recs = [...this.records.values()];
+    const failed = new Set(this.failedKeys());
+    const blocked = recs.filter((r) => r.blockedByRobots).length;
+    return {
+      discovered: this.records.size + this.skippedTotal,
+      fetched: recs.filter((r) => r.ms > 0 && !failed.has(r.key)).length,
+      failed: failed.size,
+      blocked,
+      skipped: this.skippedTotal,
+      pending: this.queue.length + this.progress.current.length,
+    };
+  }
+
+  get state(): CrawlState {
+    const p = this.progress.phase;
+    if (p === 'starting' || p === 'crawling' || p === 'resources') return 'running';
+    if (p === 'stopped' || p === 'error' || this.queue.length) return 'interrupted';
+    if (this.limitHit || this.skippedTotal) return 'truncated';
+    if (this.failedKeys().length) return 'partially-failed';
+    return 'complete';
+  }
+
+  /** Every reachable URL was crawled and read: no limit hit, nothing pending, nothing failed. */
+  get complete() { return this.state === 'complete'; }
+
+  /** Queues failed URLs again and continues the crawl. */
+  retryFailed(): Promise<void> {
+    const keys = this.failedKeys();
+    for (const k of keys) {
+      const rec = this.records.get(k);
+      if (!rec) continue;
+      Object.assign(rec, { status: 0, ms: 0, error: undefined, redirects: [], finalUrl: k });
+      this.attempts.delete(k);
+      this.queue.push(k);
+    }
+    return this.run();
+  }
 
   /** Continue after stop(). */
   resume() { return this.run(); }
+
+  /**
+   * Credentials entered again for a restored crawl (snapshots never hold them).
+   * headersFor() still sends them only to their own host, over HTTPS.
+   */
+  setCredentials(fetch: Pick<CrawlSettings['fetch'], 'auth' | 'authorised'>) {
+    this.settings.fetch = { ...this.settings.fetch, auth: fetch.authorised ? fetch.auth : undefined, authorised: !!fetch.authorised && !!fetch.auth };
+  }
+
+  /**
+   * Everything needed to show the report again and continue, as plain data.
+   * Credentials are never included: a restored crawl of a protected site
+   * needs them entered again before it can continue.
+   */
+  snapshot(): CrawlSnapshot {
+    const { fetch: f, ...rest } = this.settings;
+    return {
+      version: 1,
+      savedAt: new Date().toISOString(),
+      settings: { ...rest, fetch: { ...f, auth: undefined } },
+      hadCredentials: !!f.auth,
+      info: this.info,
+      progress: { ...this.progress, current: [] },
+      records: [...this.records.values()].map((r) => { const { html: _h, ...x } = r; return x; }),
+      resources: [...this.resources.values()],
+      sitemapKeys: [...this.sitemapKeys],
+      probes: this.probes,
+      probeState: this.probeState,
+      skipped: [...this.skipped.values()],
+      skippedTotal: this.skippedTotal,
+      robotsHosts: this.robotsHosts,
+      robotsByHost: [...this.robotsByHost.entries()],
+      resourcesSkipped: this.resourcesSkipped,
+      limitHit: this.limitHit,
+      // URLs in flight when the snapshot was taken go back to the queue.
+      queue: [...this.progress.current, ...this.queue],
+      resourceQueue: [...this.resourcesInFlight, ...this.resourceQueue],
+      verifyOnly: [...this.verifyOnly],
+    };
+  }
+
+  static restore(snap: CrawlSnapshot, opts: { post?: Post; onProgress?: (p: CrawlProgress) => void; onPage?: (r: CrawlRecord) => void } = {}): CrawlEngine {
+    const e = new CrawlEngine(snap.settings, opts);
+    e.info = snap.info;
+    e.robots = snap.info?.robots.content ? parseRobotsTxt(snap.info.robots.content) : null;
+    for (const r of snap.records) e.records.set(r.key, r);
+    for (const r of snap.resources) e.resources.set(r.url, r);
+    for (const k of snap.sitemapKeys) e.sitemapKeys.add(k);
+    e.probes = snap.probes;
+    e.probeState = snap.probeState;
+    for (const x of snap.skipped) e.skipped.set(x.url, x);
+    e.skippedTotal = snap.skippedTotal;
+    e.robotsHosts.push(...snap.robotsHosts);
+    for (const [h, r] of snap.robotsByHost) e.robotsByHost.set(h, r);
+    e.resourcesSkipped = snap.resourcesSkipped;
+    e.limitHit = snap.limitHit;
+    e.queue = snap.queue;
+    e.resourceQueue = snap.resourceQueue;
+    for (const k of snap.verifyOnly) e.verifyOnly.add(k);
+    const running = ['starting', 'crawling', 'resources'].includes(snap.progress.phase);
+    e.progress = { ...snap.progress, phase: running ? 'stopped' : snap.progress.phase, current: [], queued: e.queue.length };
+    if (running) e.stopped = true;
+    return e;
+  }
 }

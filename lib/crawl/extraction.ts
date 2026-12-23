@@ -38,7 +38,7 @@ export const RULE_PRESETS: Omit<ExtractionRule, 'id'>[] = [
   { name: 'Call to action', type: 'css', expr: '.elementor-button, a.button, a.btn, .wp-block-button__link, [class*="cta"] a', output: 'text', all: true },
   { name: 'Price', type: 'js', expr: "const p = document.querySelector('[itemprop=\"price\"]');\nif (p) return p.getAttribute('content') || p.textContent;\nreturn jsonLd('offers.price') || jsonLd('offers.lowPrice');", output: 'text', all: false },
   { name: 'Elementor widgets', type: 'css', expr: '[data-widget_type]', output: 'attr', attr: 'data-widget_type', all: true },
-  { name: 'Tour duration', type: 'regex', expr: '(\\d+\\s*(?:days?|nights?|hours?|Tage|Nächte|Stunden|дн(?:я|ей|и)|ноч(?:ь|и|ей)|час(?:а|ов)?|días|noches|horas|dias|noites|დღე|ღამე|საათი))', output: 'text', all: false },
+  { name: 'Duration', type: 'regex', expr: '(\\d+\\s*(?:days?|nights?|hours?|Tage|Nächte|Stunden|дн(?:я|ей|и)|ноч(?:ь|и|ей)|час(?:а|ов)?|días|noches|horas|dias|noites|დღე|ღამე|საათი))', output: 'text', all: false },
   { name: 'Legal disclaimer', type: 'regex', expr: '((?:disclaimer|haftungsausschluss|отказ от ответственности|aviso legal|isenção de responsabilidade)[^<]{0,200})', output: 'text', all: false },
   { name: 'Schema property', type: 'js', expr: "// Any JSON-LD property by path, e.g. 'aggregateRating.ratingValue'\nreturn jsonLd('aggregateRating.ratingValue');", output: 'text', all: false },
   { name: 'Schema types', type: 'js', expr: "return jsonLdAll().map(n => n['@type']).flat().filter(Boolean);", output: 'text', all: true },
