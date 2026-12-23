@@ -12,11 +12,12 @@ import { ReportNav, VersionLine, ReportCta, type NavGroup } from '../shell/Repor
 import { CHIP, card, kb, path, Url, Cell, Paged } from './ui';
 import { Indexability, LinkGraph, LinkExplorer, Anchors } from './SiteStructure';
 import { DuplicateContent } from './DuplicateContent';
+import { SearchVisibility } from './SearchVisibility';
 import { ENGINES, ENGINE_LABEL, ENGINE_STATUS_LABEL } from '@/lib/crawl/engineStatus';
 import type { ContentDuplicates } from '@/lib/crawl/duplicates';
 import { pairCountAt } from '@/lib/crawl/duplicates';
 
-export type CrawlExport = 'urls' | 'links' | 'graphml' | 'duplicates' | 'duplicates-json' | 'findings' | 'extraction' | 'resources' | 'json';
+export type CrawlExport = 'urls' | 'links' | 'graphml' | 'duplicates' | 'duplicates-json' | 'visibility' | 'findings' | 'extraction' | 'resources' | 'json';
 type Res = ResourceCheck & { kind: ResourceKind; from: string[]; usedOn?: number };
 
 /* ---------------------------------------------------------------- findings */
@@ -403,7 +404,7 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
   const nav: NavGroup[] = [
     { items: [{ id: 'overview', label: 'Overview' }, { id: 'findings', label: 'Issues found', count: fixCount, alert: fixCount > 0 }] },
     { title: 'Crawl', items: [{ id: 'urls', label: 'All URLs', count: rows.length }, { id: 'resources', label: 'Files', count: resources.length || undefined }, { id: 'settings', label: 'Settings' }] },
-    { title: 'Indexing', items: [{ id: 'indexability', label: 'Indexability', count: analysis?.indexability.conflicts.length || undefined, alert: !!analysis && (analysis.indexability.soft404.length > 0 || ['soft-404', 'redirect-home', 'redirect'].includes(analysis.indexability.missingPages.verdict)) }] },
+    { title: 'Indexing', items: [{ id: 'search-visibility', label: 'Search visibility' }, { id: 'indexability', label: 'Indexability', count: analysis?.indexability.conflicts.length || undefined, alert: !!analysis && (analysis.indexability.soft404.length > 0 || ['soft-404', 'redirect-home', 'redirect'].includes(analysis.indexability.missingPages.verdict)) }] },
     { title: 'Site structure', items: [{ id: 'linking', label: 'Internal linking' }, ...(analysis?.internal.orphans.length ? [{ id: 'finding-orphans', label: 'Orphan pages', count: analysis.internal.orphans.length, alert: true }] : []), { id: 'linkgraph', label: 'Link graph' }, { id: 'links', label: 'All links' }, { id: 'anchors', label: 'Anchor texts' }] },
     { title: 'Content', items: [{ id: 'duplicate-content', label: 'Duplicate content', count: dup ? pairCountAt(dup, dupThreshold) || undefined : undefined }, { id: 'duplicates', label: 'Duplicate overview', count: findings.filter((f) => f.group === 'duplicates').reduce((n, f) => n + (f.severity === 'advice' ? 0 : 1), 0) || undefined }, { id: 'extraction', label: 'Custom extraction', count: rules.length ? `${rules.length} rule${rules.length > 1 ? 's' : ''}` : undefined }] },
   ];
@@ -480,6 +481,7 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
           {analysis && <Findings findings={findings} />}
           <UrlTable rows={rows} records={records} extraction={extraction} rules={rules} onAudit={onAudit} />
           {analysis && <Indexability a={analysis} />}
+          {analysis && <SearchVisibility host={(() => { try { return new URL(info?.start || settings.startUrl).host; } catch { return 'site'; } })()} rows={rows} onExport={() => onExport('visibility')} />}
           {analysis && <Linking a={analysis} rows={rows} />}
           {analysis && <LinkGraph a={analysis} onDownload={() => onExport('graphml')} />}
           {analysis && <LinkExplorer records={records} rows={rows} keyOf={keyOf} isInternal={isInternal} />}

@@ -7,6 +7,7 @@ import { buildFindings, type Finding } from '@/lib/crawl/findings';
 import { extractFromPage, JsSandbox, type ExtractionRule, type ExtractionValues } from '@/lib/crawl/extraction';
 import { toGraphML } from '@/lib/crawl/graphml';
 import { ENGINE_STATUS_LABEL } from '@/lib/crawl/engineStatus';
+import { loadVisibility, visibilityCsv } from './SearchVisibility';
 import type { ContentDuplicates, DupInputPage } from '@/lib/crawl/duplicates';
 import { runDuplicateAnalysis, type DupJob } from '@/lib/crawl/dupClient';
 import { duplicateJson, duplicateRows } from '@/lib/crawl/dupExport';
@@ -162,6 +163,8 @@ export function useSiteCrawl() {
       if (!dup) return;
       if (what === 'duplicates') download(name('duplicate-content', 'csv'), toCsv(duplicateRows(dup, rows, dupThreshold)), 'text/csv;charset=utf-8');
       else download(name('duplicate-content', 'json'), JSON.stringify(duplicateJson(dup, rows, dupThreshold, { complete: e.complete, crawled: e.records.size }), null, 2), 'application/json');
+    } else if (what === 'visibility') {
+      download(name('search-visibility', 'csv'), visibilityCsv(loadVisibility(new URL(e.info?.start || e.settings.startUrl).host)), 'text/csv;charset=utf-8');
     } else if (what === 'graphml') {
       download(name('link-graph', 'graphml'), toGraphML(e.records.values(), rows, (u) => e.key(u), e.scope.isInternal), 'application/graphml+xml');
     } else if (what === 'findings') {
@@ -181,6 +184,7 @@ export function useSiteCrawl() {
         settings: { ...rest, fetch: { ...f, auth: f.auth ? { host: f.auth.host, kind: f.auth.kind } : undefined } },
         robots: e.info?.robots, sitemap: e.info?.sitemap ? { files: e.info.sitemap.files, urls: e.info.sitemap.urls.length } : null,
         urls: rows, findings: derived.findings, duplicates: derived.analysis?.duplicates, internal: derived.analysis?.internal,
+        searchVisibility: (() => { try { return loadVisibility(new URL(e.info?.start || e.settings.startUrl).host); } catch { return []; } })(),
         duplicateContent: dup ? duplicateJson(dup, rows, dupThreshold, { complete: e.complete, crawled: e.records.size }) : null,
         indexability: derived.analysis?.indexability, linkGraph: derived.analysis?.graph, anchors: derived.analysis?.anchors, missingPageTest: derived.analysis?.indexability.missingPages ?? null,
         extraction: Object.fromEntries(extraction.current), rules: runningRules.current, resources: [...e.resources.values()],

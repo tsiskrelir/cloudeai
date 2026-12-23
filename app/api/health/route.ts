@@ -9,6 +9,8 @@ import { redisCommand, redisConfig } from '@/lib/storage/redis';
 import { shareBackend } from '@/lib/storage/shareStore';
 import { signingKeySource } from '@/lib/security/signature';
 import { pagespeedKey } from '@/lib/fetch/pagespeed';
+import { providerStatus } from '@/lib/visibility/provider';
+import { webmasterStatus } from '@/lib/integrations/webmaster';
 
 export const dynamic = 'force-dynamic';
 
@@ -45,6 +47,8 @@ export async function GET() {
       rateLimit: redis === 'ok' ? 'shared' : 'per-instance',
       pagespeedKey: Boolean(psi.key),
       pagespeedKeyVariable: psi.name,
+      searchProvider: (({ configured, provider, dailyBudget }) => ({ configured, provider, dailyBudget }))(providerStatus()),
+      webmasterIntegrations: webmasterStatus(),
       commit: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) ?? null,
       warnings,
     },
