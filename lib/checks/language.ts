@@ -122,23 +122,80 @@ export interface LanguageGuess {
   /** True only when there was enough text and a clear winner. */
   confident: boolean;
   script: Script | null;
+  /**
+   * Languages of the text by share of letters (chunks detected one by one),
+   * largest first. Languages under MIN_LANGUAGE_SHARE are left out: a few
+   * English terms in German or Georgian text do not make the page English.
+   */
+  shares?: { lang: string; share: number }[];
+}
+
+/** A language below this share of the text is not counted as a language of the page. */
+export const MIN_LANGUAGE_SHARE = 0.1;
+
+/** Splits text into ~200-character chunks at word boundaries. */
+function chunksOf(sample: string, size = 200): string[] {
+  const chunks: string[] = [];
+  let current = '';
+  for (const word of sample.split(' ')) {
+    current += (current ? ' ' : '') + word;
+    if (current.length >= size) { chunks.push(current); current = ''; }
+  }
+  if (current.trim()) chunks.push(current);
+  return chunks;
+}
+
+function chunkLanguage(chunk: string): string | null {
+  const script = dominantScript(chunk);
+  if (!script) return null;
+  const byScript = SCRIPT_LANG[script] ?? (script === 'kana' ? 'ja' : script === 'han' ? 'zh' : null);
+  if (byScript) return byScript;
+  const [top, second] = francAll(chunk, { minLength: 20 });
+  const g = top?.[0];
+  if (!g || g === 'und') return null;
+  // Menus and run-together labels ("AgentPluginOpen Source") score almost the same
+  // for several languages: such a chunk says nothing about the page language.
+  if (second && second[1] >= 0.95 && !sameLanguage(ISO3_TO_1[second[0]] || second[0], ISO3_TO_1[g] || g)) return null;
+  return ISO3_TO_1[g] || g;
+}
+
+/** Share of each language in the text, by letters; languages under MIN_LANGUAGE_SHARE dropped. */
+export function languageShares(text: string): { lang: string; share: number }[] {
+  const sample = text.replace(/\s+/g, ' ').trim().slice(0, 8000);
+  const letters = new Map<string, number>();
+  let total = 0;
+  for (const chunk of chunksOf(sample)) {
+    const n = Object.values(scriptCounts(chunk)).reduce((a, b) => a + b, 0);
+    const lang = chunkLanguage(chunk);
+    if (!lang || !n) continue;
+    letters.set(lang, (letters.get(lang) ?? 0) + n);
+    total += n;
+  }
+  if (!total) return [];
+  return [...letters.entries()]
+    .map(([lang, n]) => ({ lang, share: Math.round((n / total) * 100) / 100 }))
+    .filter((x) => x.share >= MIN_LANGUAGE_SHARE)
+    .sort((a, b) => b.share - a.share);
 }
 
 export function detectLanguage(text: string): LanguageGuess {
   const sample = text.replace(/\s+/g, ' ').trim().slice(0, 4000);
+  const shares = languageShares(text);
   const script = dominantScript(sample);
-  if (!script) return { lang: null, confident: false, script: null };
+  if (!script) return shares[0] && shares[0].share >= 0.5 ? { lang: shares[0].lang, confident: false, script: null, shares } : { lang: null, confident: false, script: null, shares };
 
   const letters = Object.values(scriptCounts(sample)).reduce((a, b) => a + b, 0);
 
   const scriptLang = SCRIPT_LANG[script];
-  if (scriptLang) return { lang: scriptLang, confident: letters >= 40, script };
-  if (script === 'kana') return { lang: 'ja', confident: letters >= 40, script };
-  if (script === 'han') return { lang: 'zh', confident: letters >= 40, script };
+  if (scriptLang) return { lang: scriptLang, confident: letters >= 40, script, shares };
+  if (script === 'kana') return { lang: 'ja', confident: letters >= 40, script, shares };
+  if (script === 'han') return { lang: 'zh', confident: letters >= 40, script, shares };
 
   const top = francAll(sample, { minLength: 20 })[0];
-  if (!top || top[0] === 'und') return { lang: null, confident: false, script };
-  const lang = ISO3_TO_1[top[0]] || top[0];
+  if (!top || top[0] === 'und') return { lang: null, confident: false, script, shares };
+  let lang = ISO3_TO_1[top[0]] || top[0];
+  // English terminology in another language's text (under 10 %) does not make it English.
+  if (lang === 'en' && !shares.some((s) => s.lang === 'en') && shares[0]) lang = shares[0].lang;
 
   // franc's scores get closer together the longer the text, so they are no
   // confidence measure. Instead, detect ~200-character chunks separately and
@@ -158,7 +215,7 @@ export function detectLanguage(text: string): LanguageGuess {
     if (guess && sameLanguage(ISO3_TO_1[guess] || guess, lang)) agree++;
   }
   const confident = chunks.length >= 3 && agree / chunks.length >= 0.7;
-  return { lang, confident, script };
+  return { lang, confident, script, shares };
 }
 
 /**

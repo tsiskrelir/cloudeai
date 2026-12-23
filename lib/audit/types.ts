@@ -317,6 +317,14 @@ export interface InternationalData {
   issues: string[];
   duplicateHreflangs: string[];
   nonCanonicalHreflangs: string[];
+  /** Well-formed codes that are not ISO 639-1 / ISO 3166-1 alpha-2 (en-UK, jp, es-419), with the reason. */
+  nonIsoCodes?: string[];
+  /** Languages of the page text by share (under 10 % left out). */
+  contentLanguages?: { lang: string; share: number }[];
+  /** The language the page says it is in: its own hreflang, else <html lang> when it has hreflang. */
+  declaredForContent?: string | null;
+  /** Share of the text in that language (0-1), null when nothing is declared. */
+  declaredShare?: number | null;
   /** Alternates fetched and cross-checked (URL audits only). */
   cluster?: HreflangClusterData;
 }
@@ -623,7 +631,7 @@ export interface TechStack {
   cms: string[];
   /** Hosted site builder: the server language is not visible. */
   hostedPlatform: string | null;
-  plugins: { kind: 'plugin' | 'theme' | 'module' | 'extension'; platform: string; slug: string; name: string; version?: string }[];
+  plugins: { kind: 'plugin' | 'theme' | 'module' | 'extension' | 'app'; platform: string; slug: string; name: string; version?: string; evidence?: string }[];
   libraries: { name: string; version?: string }[];
 }
 

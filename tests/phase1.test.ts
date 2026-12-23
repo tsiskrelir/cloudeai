@@ -31,8 +31,13 @@ describe('Phase 1: report accuracy', () => {
     expect(r.links.internalUrls?.[0].href).toBe('https://example.com/folder/one');
     expect(r.images.imageUrls?.[0].src).toBe('https://example.com/folder/picture.jpg');
   });
-  it('does not deduct for warnings', () => {
-    expect(calculateScore([{ id: 'test', severity: 'high', status: 'warning', category: 'test', issue: 'test', location: '', fix: '' }])).toBe(100);
+  it('deducts half points for warnings, capped, and never caps the score for them', () => {
+    const w = (severity: 'critical' | 'high' | 'medium' | 'low') => ({ id: 'test', severity, status: 'warning' as const, category: 'test', issue: 'test', location: '', fix: '' });
+    expect(calculateScore([w('high')])).toBe(96);
+    expect(calculateScore([w('low'), w('low')])).toBe(99);
+    expect(calculateScore([w('critical')])).toBe(93); // 7.5 off, no cap at 49
+    expect(calculateScore(Array.from({ length: 20 }, () => w('high')))).toBe(80); // warnings take at most 20 points
+    expect(calculateScore([w('high'), { ...w('high'), status: undefined }])).toBe(79); // a real high issue still caps
   });
   it('shares a hard request cap across async operations', async () => {
     await withRequestBudget(2, 1000, async () => {

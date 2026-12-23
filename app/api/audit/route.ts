@@ -14,6 +14,7 @@ import {
   checkLinks,
   checkSSLCertificate,
   securityHeadersFrom,
+  SECURITY_HEADER_INFO,
   checkImageSize,
   checkWwwRedirect,
   checkHttpsRedirect,
@@ -355,10 +356,13 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
   // ---- security headers from the page's own response
   const sec = securityHeadersFrom(headers, isHttps);
   result.security.securityHeaders = sec;
-  if (sec.issues.length > 0) {
-    issues.push(issue('security-headers-missing', 'low', 'Security', `Missing ${sec.issues.length} security header(s)`, 'HTTP Headers',
-      'Add the missing headers in the server or CDN configuration',
-      `Low priority for SEO, good practice for security. ${sec.issues.join(', ')}.`));
+  // One warning per missing header, so each can be fixed and ticked off.
+  for (const missing of sec.issues) {
+    const name = missing.replace(/^Missing /, '');
+    const info = SECURITY_HEADER_INFO[name];
+    issues.push({ ...issue(`security-header-${name.toLowerCase()}`, name === 'Strict-Transport-Security' || name === 'Content-Security-Policy' ? 'medium' : 'low', 'Security', `Missing ${name} header`, 'HTTP response headers',
+      `Add "${name}: ${info?.example ?? '…'}" in the server, CDN or framework configuration`,
+      `Security, not a ranking factor, but browsers and security scanners expect it. ${info?.does ?? ''}`), status: 'warning' as const });
   }
 
   // ---- www / non-www and http → https

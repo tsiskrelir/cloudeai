@@ -107,7 +107,30 @@ export function collectIssues(data: PageAnalysis, sourceUrl = ''): AuditIssue[] 
   // they are an estimate of style, not proof of authorship, and Google does not rank by it.
 
   // Hreflang
+  if (international.hreflangs.length === 0) {
+    issues.push({ id: 'no-hreflang', severity: 'low', status: 'warning', category: 'International', issue: 'No hreflang annotations', location: '<head>',
+      fix: 'If the page has versions in other languages or for other countries, link them all with hreflang (including this page itself and, ideally, x-default)',
+      details: `${SEVERITY_PHRASES.low} hreflang tells Google and Yandex which language or country version to show. A site with a single language version does not need it; then this warning can be ignored.` });
+  }
   if (international.hreflangs.length > 0) {
+    if (international.nonIsoCodes?.length) {
+      issues.push({ id: 'hreflang-not-iso', severity: 'medium', status: 'warning', category: 'International', issue: `hreflang code${international.nonIsoCodes.length > 1 ? 's' : ''} not in ISO format (${international.nonIsoCodes.length})`, location: '<head>',
+        fix: 'Use an ISO 639-1 language code, optionally followed by an ISO 3166-1 alpha-2 country code: en, en-GB, de-AT, pt-BR',
+        details: `${SEVERITY_PHRASES.medium} Google ignores hreflang values it cannot read, so these versions may not be connected.\n${international.nonIsoCodes.map((x) => `• ${x}`).join('\n')}` });
+    }
+    // Hreflang language against the actual text: a warning when the declared language is a minor part of the page.
+    const declared = international.declaredForContent;
+    const shareOf = international.declaredShare;
+    const langs = international.contentLanguages ?? [];
+    const contradicted = issues.some((x) => x.id === 'lang-content-mismatch' || x.id === 'content-hreflang-mismatch') || !international.contentMatchesHreflang;
+    if (declared && shareOf !== null && shareOf !== undefined && langs.length && !contradicted && shareOf < 0.5) {
+      const found = langs.map((x) => `${langName(x.lang)} ${Math.round(x.share * 100)}%`).join(', ');
+      issues.push({ id: 'hreflang-language-differs', severity: 'medium', status: 'warning', category: 'International',
+        issue: shareOf === 0 ? `hreflang says ${langName(declared)}, but the text is not in ${langName(declared)}` : `hreflang says ${langName(declared)}, but only ${Math.round(shareOf * 100)}% of the text is ${langName(declared)}`,
+        location: international.selfHreflangLang ? `<link rel="alternate" hreflang="${international.selfHreflangLang}">` : `<html lang="${technical.language}">`,
+        fix: `Translate the main content to ${langName(declared)}, or correct the hreflang value`,
+        details: `${SEVERITY_PHRASES.medium} Languages found in the text: ${found}. Languages under 10% of the text are ignored, so a few English terms do not count. Users who search in ${langName(declared)} may land on text in another language.` });
+    }
     if (!international.hasXDefault) issues.push({ id: 'no-x-default', severity: 'low', status: 'warning', category: 'International', issue: 'Missing hreflang x-default', location: '<head>', fix: 'Consider x-default if there is a useful fallback version', details: `${SEVERITY_PHRASES.low} x-default indicates the default page for users whose language is not in the list.` });
     if (urlStructure.url !== 'pasted-html' && !international.hasSelfReference) issues.push({ id: 'no-self-hreflang', severity: 'high', category: 'International', issue: 'Missing self-referencing hreflang', location: '<head>', fix: 'Add hreflang pointing to current page', details: `${SEVERITY_PHRASES.high} All hreflang sets must include a self-referencing link to the current page.` });
     if (!international.canonicalInHreflang) issues.push({ id: 'canonical-not-in-hreflang', severity: 'high', category: 'International', issue: 'Canonical URL missing from hreflang set', location: '<head>', fix: 'Add canonical URL to hreflang set', details: `${SEVERITY_PHRASES.high} Canonical URL must be in the hreflang set.` });

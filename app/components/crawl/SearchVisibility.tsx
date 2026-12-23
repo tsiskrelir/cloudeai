@@ -10,6 +10,7 @@ import { btn, H2 } from '../shell/Brand';
 import { card, Paged } from './ui';
 import { FullUrl } from './DuplicateContent';
 import { toCsv } from '../utils';
+import { IndexStatus } from '../IndexStatus';
 
 const KEY = 'seo-visibility-v1';
 const MAX_RECORDS = 5000;
@@ -25,12 +26,37 @@ function saveVisibility(host: string, records: VisibilityRecord[]) {
   } catch { /* storage full or blocked: records stay for this visit */ }
 }
 
-/** Records for one site, kept in localStorage. */
+/**
+ * One shared store per site, so every component showing visibility records
+ * (the crawl table, the index status table) sees and writes the same list.
+ * localStorage is the backing copy; the memory copy also works when storage
+ * is blocked.
+ */
+const store = new Map<string, VisibilityRecord[]>();
+const listeners = new Map<string, Set<() => void>>();
+
+function recordsFor(host: string): VisibilityRecord[] {
+  if (!store.has(host)) store.set(host, loadVisibility(host));
+  return store.get(host)!;
+}
+function setRecordsFor(host: string, records: VisibilityRecord[]) {
+  store.set(host, records);
+  saveVisibility(host, records);
+  listeners.get(host)?.forEach((l) => l());
+}
+
+/** Records for one site, shared by every component that uses this hook. */
 export function useVisibility(host: string) {
   const [records, setRecords] = useState<VisibilityRecord[]>([]);
-  useEffect(() => { setRecords(loadVisibility(host)); }, [host]);
-  const add = useCallback((r: VisibilityRecord) => setRecords((rs) => { const next = [...rs, r]; saveVisibility(host, next); return next; }), [host]);
-  const clear = useCallback(() => { saveVisibility(host, []); setRecords([]); }, [host]);
+  useEffect(() => {
+    const update = () => setRecords(recordsFor(host));
+    update();
+    if (!listeners.has(host)) listeners.set(host, new Set());
+    listeners.get(host)!.add(update);
+    return () => { listeners.get(host)?.delete(update); };
+  }, [host]);
+  const add = useCallback((r: VisibilityRecord) => setRecordsFor(host, [...recordsFor(host), r]), [host]);
+  const clear = useCallback(() => setRecordsFor(host, []), [host]);
   return { records, add, clear };
 }
 
@@ -52,7 +78,6 @@ export function SearchVisibility({ host, rows, onExport }: { host: string; rows:
   const candidates = useMemo(() => rows.filter((r) => r.status >= 200 && r.status < 300 && r.engines.google?.status !== 'not-tested'), [rows]);
   const needle = q.trim().toLowerCase();
   const shown = candidates.filter((r) => !needle || r.url.toLowerCase().includes(needle) || (r.title ?? '').toLowerCase().includes(needle));
-  const domain = visibilityQueries(`https://${host}/`).filter((x) => x.kind === 'domain-site');
   const checked = new Set(records.map((r) => r.url)).size;
 
   return (
@@ -67,9 +92,10 @@ export function SearchVisibility({ host, rows, onExport }: { host: string; rows:
           <button type="button" className={btn.secondary} disabled={!records.length} onClick={() => { if (confirm('Delete all recorded checks for this site?')) clear(); }}>Clear checks</button>
         </div>
       </div>
-      <div className="mt-3 flex flex-wrap gap-3 items-center text-[14px]">
-        <span className="font-semibold">Whole domain:</span>
-        {domain.map((d) => <a key={d.href} href={d.href} target="_blank" rel="noopener noreferrer">{d.label}</a>)}
+      <h3 className="mt-4 mb-2 text-[17px]">Pages indexed (site:{host})</h3>
+      <IndexStatus host={host} crawledIndexable={rows.filter((r) => r.indexable).length} />
+      <h3 className="mt-5 mb-0 text-[17px]">Single URLs</h3>
+      <div className="mt-2 flex flex-wrap gap-3 items-center text-[14px]">
         <span className="text-ink-muted">· {checked} URL{checked === 1 ? '' : 's'} checked, {records.length} record{records.length === 1 ? '' : 's'}</span>
         <span className="text-ink-muted">· Provider: {provider?.configured ? `${provider.provider} (up to ${provider.dailyBudget} searches a day)` : 'none configured (manual checks only)'}</span>
       </div>

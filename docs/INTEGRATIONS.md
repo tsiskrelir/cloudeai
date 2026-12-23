@@ -32,12 +32,22 @@ only in your browser, and is exported as CSV and JSON.
 Absence from a `site:` query is **not** confirmation that a URL is not
 indexed: `site:` results are sampled and incomplete.
 
+Since v1.7.0, single-page audits have a section **Indexed in Google and
+Bing** (`site:` this URL, and `site:` the domain), and site crawls show the
+`site:` result estimate for the whole domain next to the number of indexable
+pages the crawl found. Without a provider you type in the count the search
+page shows. The count is the engine's rough estimate, not an index count;
+Search Console's Pages report and Bing Webmaster Tools give real numbers.
+
 The tool does not scrape Google or Bing, and does not use the retired Bing
 Search API.
 
 ## 3. Optional search results provider (server operator)
 
-A compliant SERP API can answer the same queries automatically. Only
+A compliant SERP API can answer the same queries automatically, including
+the result estimate for `site:` searches (`search_information.total_results`),
+which single-page audits request on their own when a provider is configured
+(four searches per audited host and page, cached for a day). Only
 SerpApi is supported. It is **off** unless the operator sets:
 
 | Variable | Purpose |

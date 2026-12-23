@@ -39,6 +39,7 @@ import {
   LoadedFilesSection,
   SecuritySection,
   InternationalSection,
+  SearchIndexSection,
   SchemaSection,
   GeoSection,
   SocialSection,
@@ -647,6 +648,7 @@ export default function SEOChecker() {
             <PassedChecks results={results} expanded={expanded} setExpanded={setExpanded} />
             <SitemapSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <TechnicalSection results={results} expanded={expanded} setExpanded={setExpanded} />
+            <SearchIndexSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <InternationalSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <LinksSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <SecuritySection results={results} expanded={expanded} setExpanded={setExpanded} />

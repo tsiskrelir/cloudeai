@@ -3,6 +3,31 @@
 All notable changes to the SEO Audit Tool. Versions follow the `version` in
 `package.json`, which the interface, `/api/health` and exported reports show.
 
+## 1.7.0 — 2026-12-23
+
+### Score
+- Warnings now count: each takes off half the points of its severity, at most 20 points together. They never cap the score. Expectations for the detected page type stay unscored, because the type is a guess.
+
+### Google and Bing index status (site:)
+- Single-page audits have a new section, **Indexed in Google and Bing**: whether `site:` shows this page, and the engine's estimate of results for `site:` the whole domain.
+- Site crawls show the same `site:` estimate for Google and Bing next to the number of indexable pages the crawl found.
+- With the optional provider (`SERP_PROVIDER=serpapi`, `SERPAPI_API_KEY`) the searches run automatically, cached for a day and within the daily budget. Without it, each search opens in a new tab and you record what you saw (indexed, not found, or the result count). Google and Bing are never scraped.
+- `site:` counts are estimates, shown as "about N", not as index counts.
+
+### hreflang and language
+- New warning when a page has no hreflang (only relevant for sites with other language or country versions).
+- New warning for codes that are well formed but not ISO 639-1 / ISO 3166-1 alpha-2, with a suggestion: `en-UK` → `GB`, `jp` → `ja`, `es-419` (not supported by Google), underscores.
+- New warning when the language that hreflang declares is under half of the page text, with the share of each language found.
+- Languages are measured per text chunk. A language under 10 % of the text does not count, so English terms in German or Georgian text no longer make a page "English". Run-together menu labels that fit several languages are ignored.
+
+### Security headers
+- Back in the report: a table with each security header, its value, or what it does when missing.
+- One warning per missing header with a typical value to add (Content-Security-Policy and Strict-Transport-Security medium, the rest low), instead of one combined note.
+
+### Technology
+- Shopify apps from the scripts and theme app extensions a store loads (Klaviyo, Judge.me, Yotpo, Loox, Stamped, Okendo, Recharge, PageFly, GemPages, Shogun, Rebuy, Omnisend, Smile.io, Gorgias, SEO apps and more), including the JSON-escaped app list in Shopify's loader.
+- Next.js features and packages: App Router or Pages Router, `next/image`, `next/font`, Vercel Analytics and Speed Insights, Partytown, NextAuth, Clerk, Sentry, next-intl, and headless CMSs (Sanity, Contentful, Storyblok, Prismic, DatoCMS, Builder.io, headless WordPress or Shopify).
+
 ## 1.6.1 — 2026-12-23
 
 Accuracy and completeness release. No features were removed.

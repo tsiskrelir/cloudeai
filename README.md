@@ -19,7 +19,9 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 - ✅ Sitemap crawler lists every URL from the sitemap (index files included, up to 5,000) and audits them in batches of 50: scan the first 50, then the next 50, with score or error per URL, filters and a link to each page's report. Long batches wait out the rate limit instead of failing
 - ✅ Links list one row per target with every anchor text (image links show the alt text), rel attributes (nofollow, sponsored, ugc, noopener) and target. Links to the www variant or another subdomain of the same site count as internal, not external
 - ✅ Image file sizes for up to 40 images per page (HEAD, with a one-byte range request when HEAD gives no length; lazy-loaded images read from data-src and similar), shown in the image inventory; files over 500 KB are flagged
-- ✅ Technology: server-side language with its evidence (X-Powered-By, Server, session cookies, file extensions, CMS), CMS generator, WordPress plugins and themes, Joomla extensions and Drupal modules with versions where the asset URLs carry them, and front-end libraries (jQuery, Bootstrap, Swiper, GSAP, …)
+- ✅ Technology: server-side language with its evidence (X-Powered-By, Server, session cookies, file extensions, CMS), CMS generator, WordPress plugins and themes, Shopify apps and themes, Next.js features and packages, Joomla extensions and Drupal modules with versions where the asset URLs carry them, and front-end libraries (jQuery, Bootstrap, Swiper, GSAP, …)
+- ✅ Index status in Google and Bing from `site:` searches: this page and the whole domain (result estimate), in single-page audits and next to the crawl's indexable pages; automatic with the optional SerpApi provider, otherwise opened and recorded by you. Never scraped.
+- ✅ Security headers: each header with its value, and a warning per missing header with a typical value
 - ✅ Social signals: the site's own profiles linked from the page, share buttons and share widgets, embedded social content, link-preview readiness, and profiles missing from the schema `sameAs`
 - ✅ CSS validation of up to 10 linked stylesheets and all `<style>` blocks against the CSS specifications' grammar (css-tree): syntax errors, unknown properties and invalid values, with file and line. Vendor prefixes, old IE hacks, `var()` values, `@supports` feature tests and `@font-face` descriptors are handled, so only declarations browsers really drop are reported
 - ✅ Open Graph & Twitter Cards
@@ -48,7 +50,7 @@ The **Site crawl** tab crawls a whole site from the browser: the queue lives in 
 
 **Site profiles:** the audit also detects the kind of site (general, WordPress, online shop, local business, professional services, publisher, multilingual, travel) from markup, CMS and hreflang, or uses the one chosen on the form, and adds considerations for it. Profiles never change checks or scores, and general advice is the default (`lib/audit/siteProfile.ts`).
 
-**Score:** starts at 100; each issue takes off points (critical 15, high 8, medium 4, low 1). A critical issue caps the score at 49, a high one at 79. Passed checks add nothing. The rules are in `lib/audit/score.ts` and shown in the report.
+**Score:** starts at 100; each issue takes off points (critical 15, high 8, medium 4, low 1); each warning takes off half of that, at most 20 points for all warnings together. A critical issue caps the score at 49, a high one at 79; warnings never cap it. Passed checks add nothing. The rules are in `lib/audit/score.ts` and shown in the report.
 
 ---
 
@@ -119,13 +121,14 @@ npm start
 
 ---
 
-## Audit semantics (v1.6.1)
+## Audit semantics (v1.7.0)
 
 - The interface, API health and newly exported reports use the package version.
-- Reports distinguish passed, failed, warning, not tested, not applicable and inconclusive (403, 429, 5xx and timeouts are inconclusive, never passed). Advisory findings do not reduce the SEO score. The score is not a Google ranking metric and cannot measure an incomplete audit's quality.
+- Reports distinguish passed, failed, warning, not tested, not applicable and inconclusive (403, 429, 5xx and timeouts are inconclusive, never passed). Warnings take off half the points of their severity, at most 20 points together, and never cap the score; expectations for the detected page type stay unscored. The score is not a Google ranking metric and cannot measure an incomplete audit's quality.
 - Pasted HTML does not trigger live network requests. An explicitly supplied source URL is context; the canonical does not establish source identity. Without one, the report uses `pasted-html`.
 - URLs are compared by HTTP identity (scheme, host, port, case-sensitive path, trailing slash, query); only fragments are ignored. Redirect equivalence needs separate evidence.
 - Link and sitemap checks report sampled or unverified coverage; 429/403, transport failures and temporary server errors do not prove a dead URL. Sitemap and crawl limits suppress conclusive orphan claims; a crawl that is not complete says so, with the URLs it left out.
+- Page languages are measured per text chunk; a language under 10 % of the text is ignored, so English terms do not make a page English. hreflang codes must be ISO 639-1 with an optional ISO 3166-1 alpha-2 country.
 - Mobile, readability and performance observations from HTML are heuristics. Rendered browser checks, actual index status and PageSpeed are separately measured or not tested.
 
 ## Hosting on Vercel

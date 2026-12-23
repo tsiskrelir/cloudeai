@@ -60,7 +60,7 @@ export const SocialSignalsBlock = ({ results }: { results: AuditResult }) => {
 export const TechStackBlock = ({ results }: { results: AuditResult }) => {
   const t = results.techStack;
   if (!t) return null;
-  const kinds = ['plugin', 'theme', 'module', 'extension'] as const;
+  const kinds = ['plugin', 'app', 'module', 'theme', 'extension'] as const;
   return (
     <div className="mt-4 space-y-3 text-sm">
       <div className="p-4 bg-gray-50 rounded-lg">
@@ -75,19 +75,22 @@ export const TechStackBlock = ({ results }: { results: AuditResult }) => {
         </div>
         {(t.poweredBy || /\d/.test(t.server || '')) && <p className="mt-2 text-xs text-orange-700">The server reveals software versions. Hiding them (expose_php = Off, server_tokens off) gives attackers less to go on.</p>}
       </div>
-      {kinds.map((k) => {
-        const list = t.plugins.filter((p) => p.kind === k);
-        if (!list.length) return null;
+      {[...new Set(t.plugins.map((p) => `${p.platform}|${p.kind}`))].sort((a, b) => kinds.indexOf(a.split('|')[1] as typeof kinds[number]) - kinds.indexOf(b.split('|')[1] as typeof kinds[number])).map((group) => {
+        const [platform, k] = group.split('|') as [string, typeof kinds[number]];
+        const list = t.plugins.filter((p) => p.platform === platform && p.kind === k);
+        const label = k === 'plugin' ? 'plugins' : k === 'theme' ? 'theme' : k === 'app' ? 'apps' : platform === 'Next.js' ? 'features and packages' : k === 'module' ? 'modules' : 'extensions';
         return (
-          <div key={k} className="p-4 bg-gray-50 rounded-lg">
-            <div className="font-medium text-gray-800 mb-2">{list[0].platform} {k === 'plugin' ? 'plugins' : k === 'theme' ? 'theme' : k === 'module' ? 'modules' : 'extensions'} ({list.length})</div>
+          <div key={group} className="p-4 bg-gray-50 rounded-lg">
+            <div className="font-medium text-gray-800 mb-2">{platform} {label} ({list.length})</div>
             <div className="flex flex-wrap gap-1.5">
-              {list.map((p) => <Chip key={p.slug} tone={k === 'theme' ? 'orange' : 'blue'} title={`${p.slug}${p.version ? ` · version from asset URL (?ver=), usually the ${k} version` : ''}`}>{p.name}{p.version ? ` ${p.version}` : ''}</Chip>)}
+              {list.map((p) => <Chip key={p.slug} tone={k === 'theme' ? 'orange' : 'blue'} title={[p.slug, p.version ? `version from asset URL (?ver=), usually the ${k} version` : '', p.evidence ?? ''].filter(Boolean).join(' · ')}>{p.name}{p.version ? ` ${p.version}` : ''}</Chip>)}
             </div>
           </div>
         );
       })}
       {t.plugins.some((p) => p.platform === 'WordPress') && <p className="text-xs text-gray-500">Only plugins that load files on this page are visible. Versions come from ?ver= in asset URLs and can be a theme or WordPress version instead.</p>}
+      {t.plugins.some((p) => p.platform === 'Shopify' && p.kind === 'app') && <p className="text-xs text-gray-500">Only Shopify apps that load scripts or theme app extensions on this page are visible; back-office apps cannot be seen from outside.</p>}
+      {t.plugins.some((p) => p.platform === 'Next.js') && <p className="text-xs text-gray-500">Next.js features and packages are recognised from the built page (paths, inline data, services it loads); server-only packages cannot be seen.</p>}
       {t.libraries.length > 0 && (
         <div className="p-4 bg-gray-50 rounded-lg">
           <div className="font-medium text-gray-800 mb-2">Front-end libraries and services ({t.libraries.length})</div>

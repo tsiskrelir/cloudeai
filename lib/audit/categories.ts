@@ -64,7 +64,8 @@ export function computeCategoryScores(result: Pick<AuditResult, 'issues' | 'inte
     const issues = all.filter((i) => categoryOf(i) === id);
     const scored = issues.filter((i) => i.status !== 'warning');
     let score = calculateScore(issues);
-    let basis = scored.length ? `${scored.length} issue${scored.length > 1 ? 's' : ''} found by the audit` : 'No scored issues found by the audit';
+    const warned = issues.length - scored.length;
+    let basis = (scored.length ? `${scored.length} issue${scored.length > 1 ? 's' : ''} found by the audit` : 'No issues found by the audit') + (warned ? `, ${warned} warning${warned > 1 ? 's' : ''} (half points)` : '');
     if (id === 'performance') {
       const psi = pageSpeedScore(result);
       if (psi) {
@@ -72,7 +73,8 @@ export function computeCategoryScores(result: Pick<AuditResult, 'issues' | 'inte
         basis += `; averaged with ${psi.basis}`;
       } else basis += '; no PageSpeed test, so speed itself is not measured';
     }
-    const applicable = id !== 'international' || result.international.hreflangs.length > 0 || issues.length > 0;
+    // A page without hreflang only gets the 'no-hreflang' note: that alone does not make the area apply.
+    const applicable = id !== 'international' || result.international.hreflangs.length > 0 || issues.some((i) => i.id !== 'no-hreflang');
     return { id, label: CATEGORY_LABELS[id], score, weight: weights[id], applicable, issues: scored.length, warnings: issues.length - scored.length, basis };
   });
 }
