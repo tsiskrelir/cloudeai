@@ -25,9 +25,8 @@ export const ENGINE_TOKEN: Record<SearchEngine, string> = { google: 'Googlebot',
 export const ENGINES: SearchEngine[] = ['google', 'bing'];
 
 export interface EngineContext {
-  /** robots.txt of the host it applies to; URLs on other hosts are not checked against it. */
-  robots: ParsedRobots | null;
-  robotsHost: string | null;
+  /** robots.txt per host: a parsed file, null when the host has none (all allowed), absent when unknown. */
+  robotsByHost: Map<string, ParsedRobots | null>;
   /** The crawl asked for a JavaScript render. */
   rendered: boolean;
 }
@@ -39,9 +38,10 @@ export function engineVerdict(r: Rec, engine: SearchEngine, ctx: EngineContext, 
   let robotsKnown = false;
   try {
     const u = new URL(r.key);
-    if (ctx.robots && ctx.robotsHost && u.host === ctx.robotsHost) {
+    if (ctx.robotsByHost.has(u.host)) {
       robotsKnown = true;
-      if (!isAllowed(ctx.robots, u.pathname + u.search, ENGINE_TOKEN[engine])) return { status: 'crawl-blocked', reason: `robots.txt disallows ${ENGINE_TOKEN[engine]}` };
+      const robots = ctx.robotsByHost.get(u.host);
+      if (robots && !isAllowed(robots, u.pathname + u.search, ENGINE_TOKEN[engine])) return { status: 'crawl-blocked', reason: `robots.txt of ${u.host} disallows ${ENGINE_TOKEN[engine]}` };
     }
   } catch { /* not a URL */ }
   if (r.blockedByRobots) return { status: 'not-tested', reason: `Not fetched: robots.txt blocks the crawl's user agent${robotsKnown ? `, not ${ENGINE_TOKEN[engine]}` : ''}` };

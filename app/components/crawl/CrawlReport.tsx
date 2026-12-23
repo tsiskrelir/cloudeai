@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from 'react';
 import type { CrawlProgress, CrawlRecord, CrawlSettings, CrawlStartInfo } from '@/lib/crawl/engine';
+import { CRAWL_STATE_LABEL } from '@/lib/crawl/engine';
 import type { SiteAnalysis, UrlRow } from '@/lib/crawl/analyze';
 import type { Finding, FindingSeverity } from '@/lib/crawl/findings';
 import type { ExtractionRule, ExtractionValues } from '@/lib/crawl/extraction';
@@ -13,6 +14,7 @@ import { CHIP, card, kb, path, Url, Cell, Paged } from './ui';
 import { Indexability, LinkGraph, LinkExplorer, Anchors } from './SiteStructure';
 import { DuplicateContent } from './DuplicateContent';
 import { SearchVisibility } from './SearchVisibility';
+import { CrawlCoverage, type Coverage } from './CrawlCoverage';
 import { ENGINES, ENGINE_LABEL, ENGINE_STATUS_LABEL } from '@/lib/crawl/engineStatus';
 import type { ContentDuplicates } from '@/lib/crawl/duplicates';
 import { pairCountAt } from '@/lib/crawl/duplicates';
@@ -364,7 +366,7 @@ function SettingsUsed({ s, info }: { s: CrawlSettings; info: CrawlStartInfo | nu
 
 /* ---------------------------------------------------------------- the view */
 
-export function CrawlReport({ settings, info, records, rows, analysis, findings, resources, extraction, rules, progress, onStop, onResume, onHome, onExport, onAudit, keyOf, isInternal, dup, dupBusy, dupError, dupThreshold, onDupThreshold, complete }: {
+export function CrawlReport({ settings, info, records, rows, analysis, findings, resources, extraction, rules, progress, onStop, onResume, onHome, onExport, onAudit, keyOf, isInternal, dup, coverage, onRetryFailed, dupBusy, dupError, dupThreshold, onDupThreshold, complete }: {
   settings: CrawlSettings;
   info: CrawlStartInfo | null;
   records: Map<string, CrawlRecord>;
@@ -383,6 +385,8 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
   keyOf: (u: string) => string | null;
   isInternal: (u: string) => boolean;
   dup: ContentDuplicates | null;
+  coverage: Coverage | null;
+  onRetryFailed: () => void;
   dupBusy: boolean;
   dupError: string | null;
   dupThreshold: number;
@@ -404,7 +408,7 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
   const nav: NavGroup[] = [
     { items: [{ id: 'overview', label: 'Overview' }, { id: 'findings', label: 'Issues found', count: fixCount, alert: fixCount > 0 }] },
     { title: 'Crawl', items: [{ id: 'urls', label: 'All URLs', count: rows.length }, { id: 'resources', label: 'Files', count: resources.length || undefined }, { id: 'settings', label: 'Settings' }] },
-    { title: 'Indexing', items: [{ id: 'search-visibility', label: 'Search visibility' }, { id: 'indexability', label: 'Indexability', count: analysis?.indexability.conflicts.length || undefined, alert: !!analysis && (analysis.indexability.soft404.length > 0 || ['soft-404', 'redirect-home', 'redirect'].includes(analysis.indexability.missingPages.verdict)) }] },
+    { title: 'Crawl', items: [{ id: 'coverage', label: 'Coverage', count: coverage ? coverage.counts.failed + coverage.counts.skipped || undefined : undefined, alert: !!coverage && coverage.state !== 'complete' && coverage.state !== 'running' }] }, { title: 'Indexing', items: [{ id: 'search-visibility', label: 'Search visibility' }, { id: 'indexability', label: 'Indexability', count: analysis?.indexability.conflicts.length || undefined, alert: !!analysis && (analysis.indexability.soft404.length > 0 || ['soft-404', 'redirect-home', 'redirect'].includes(analysis.indexability.missingPages.verdict)) }] },
     { title: 'Site structure', items: [{ id: 'linking', label: 'Internal linking' }, ...(analysis?.internal.orphans.length ? [{ id: 'finding-orphans', label: 'Orphan pages', count: analysis.internal.orphans.length, alert: true }] : []), { id: 'linkgraph', label: 'Link graph' }, { id: 'links', label: 'All links' }, { id: 'anchors', label: 'Anchor texts' }] },
     { title: 'Content', items: [{ id: 'duplicate-content', label: 'Duplicate content', count: dup ? pairCountAt(dup, dupThreshold) || undefined : undefined }, { id: 'duplicates', label: 'Duplicate overview', count: findings.filter((f) => f.group === 'duplicates').reduce((n, f) => n + (f.severity === 'advice' ? 0 : 1), 0) || undefined }, { id: 'extraction', label: 'Custom extraction', count: rules.length ? `${rules.length} rule${rules.length > 1 ? 's' : ''}` : undefined }] },
   ];
@@ -428,7 +432,7 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
               {progress.phase === 'starting' && (progress.message || 'Starting…')}
               {progress.phase === 'crawling' && `${progress.crawled} crawled, ${progress.queued} waiting${progress.message ? ` · ${progress.message}` : ''}`}
               {progress.phase === 'resources' && `Checking files: ${progress.resourcesChecked} of ${progress.resourcesChecked + progress.resourcesQueued}`}
-              {progress.phase === 'done' && `Finished: ${rows.length} URLs`}
+              {progress.phase === 'done' && `Finished: ${rows.length} URLs${coverage ? ` · ${CRAWL_STATE_LABEL[coverage.state].split(':')[0]}` : ''}`}
               {progress.phase === 'stopped' && `Stopped after ${progress.crawled} URLs. ${progress.queued} still waiting.`}
               {progress.phase === 'error' && <span className="text-bad">{progress.message}</span>}
             </div>
@@ -480,6 +484,7 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
 
           {analysis && <Findings findings={findings} />}
           <UrlTable rows={rows} records={records} extraction={extraction} rules={rules} onAudit={onAudit} />
+          {coverage && <CrawlCoverage c={coverage} onRetry={onRetryFailed} busy={running} />}
           {analysis && <Indexability a={analysis} />}
           {analysis && <SearchVisibility host={(() => { try { return new URL(info?.start || settings.startUrl).host; } catch { return 'site'; } })()} rows={rows} onExport={() => onExport('visibility')} />}
           {analysis && <Linking a={analysis} rows={rows} />}

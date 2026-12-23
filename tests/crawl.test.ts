@@ -170,8 +170,11 @@ describe('crawl: engine and site analysis', () => {
     expect(rec('/missing/')!.status).toBe(404);
     // Tracking parameters are stripped, so /tours/?utm_source=x is /tours/.
     expect(rec('/tours/?utm_source=x')).toBeUndefined();
-    // The sitemap is read for orphans, but spider mode only follows links.
-    expect(rec('/orphan/')).toBeUndefined();
+    // Spider mode follows links; sitemap URLs no link led to are fetched at the end to verify them, without following their links.
+    expect(rec('/orphan/')!.status).toBe(200);
+    expect(engine.verifyOnly.has(`${ORIGIN}/orphan/`)).toBe(true);
+    expect(engine.state).toBe('complete');
+    expect(engine.counts).toMatchObject({ failed: 0, skipped: 0, pending: 0 });
 
     const a = analyseSite([...engine.records.values()], { complete: engine.complete, startUrl: `${ORIGIN}/`, key: (u) => engine.key(u), isInternal: engine.scope.isInternal, sitemapKeys: engine.sitemapKeys });
     const row = (p: string) => a.rows.find((r) => r.url === `${ORIGIN}${p}`)!;

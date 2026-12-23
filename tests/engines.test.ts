@@ -13,7 +13,7 @@ const rec = (meta: string, headers: Record<string, string> = {}) => {
   return { ...p, url: URL_, key: URL_, status: 200, isHtml: true, redirects: [], ms: 100 };
 };
 const none = { redirectTo: null, canonical: null, canonicalised: false, soft404: null };
-const ctx = (robots = '') => ({ robots: robots ? parseRobotsTxt(robots) : null, robotsHost: 'site.example', rendered: false });
+const ctx = (robots = '') => ({ robotsByHost: new Map([['site.example', robots ? parseRobotsTxt(robots) : null]]), rendered: false });
 
 describe('robots directives per search engine', () => {
   it('reads a bingbot-only noindex meta tag for Bing, not for Google', () => {

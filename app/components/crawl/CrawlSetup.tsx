@@ -6,6 +6,7 @@ import type { CrawlAuth, ResourceKind, UserAgentPreset } from '@/lib/crawl/types
 import { compilePattern } from '@/lib/crawl/url';
 import { parseUrlList } from '../utils';
 import { RuleEditor } from './RuleEditor';
+import { btn } from '../shell/Brand';
 import type { ExtractionRule } from '@/lib/crawl/extraction';
 
 const SETTINGS_KEY = 'seo-crawl-settings';
@@ -77,13 +78,17 @@ function Check({ checked, onChange, children }: { checked: boolean; onChange: (v
   );
 }
 
-export function CrawlSetup({ settings, setSettings, rules, setRules, onStart, busy }: {
+export function CrawlSetup({ settings, setSettings, rules, setRules, onStart, busy, saved, onRestore, onDiscard }: {
   settings: CrawlSettings;
   setSettings: React.Dispatch<React.SetStateAction<CrawlSettings>>;
   rules: ExtractionRule[];
   setRules: React.Dispatch<React.SetStateAction<ExtractionRule[]>>;
   onStart: () => void;
   busy: boolean;
+  /** A crawl saved in this browser, which can be shown again after a reload. */
+  saved?: { host: string; urls: number; at: string; hadCredentials: boolean } | null;
+  onRestore?: () => void;
+  onDiscard?: () => void;
 }) {
   const [listText, setListText] = useState(settings.urlList.join('\n'));
   const set = (patch: Partial<CrawlSettings>) => setSettings((s) => ({ ...s, ...patch }));
@@ -114,6 +119,13 @@ export function CrawlSetup({ settings, setSettings, rules, setRules, onStart, bu
 
   return (
     <form className="flex flex-col gap-6" onSubmit={(e) => { e.preventDefault(); if (!problem) onStart(); }}>
+      {saved && onRestore && (
+        <div role="status" className="p-4 rounded-[12px] border border-line bg-[#EEF2FB] flex flex-wrap items-center gap-3">
+          <span className="flex-[1_1_260px]">Saved crawl of <strong>{saved.host}</strong>: {saved.urls.toLocaleString('en')} URLs, {new Date(saved.at).toLocaleString('en')}. Kept in this browser only{saved.hadCredentials ? ', without its credentials' : ''}.</span>
+          <button type="button" onClick={onRestore} className={btn.primary}>Show the saved crawl</button>
+          {onDiscard && <button type="button" onClick={onDiscard} className={btn.secondary}>Delete it</button>}
+        </div>
+      )}
       <Fieldset legend="What to crawl">
         <Radio name="mode" value={settings.mode} onChange={(mode) => set({ mode })} options={[
           ['spider', 'Follow links from a start page', 'Like a search engine: finds pages through internal links. Gives click depth and orphan pages.'],

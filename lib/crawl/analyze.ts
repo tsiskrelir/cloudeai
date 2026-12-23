@@ -133,8 +133,8 @@ export interface AnalyseOptions {
   complete?: boolean;
   /** The site's answer to a made-up URL (soft 404 check). */
   probes?: MissingProbe[];
-  /** robots.txt of the start host, for per-engine checks. */
-  robots?: ParsedRobots | null;
+  /** robots.txt per host (null: the host has none), for per-engine checks. */
+  robotsByHost?: Map<string, ParsedRobots | null>;
   /** The crawl rendered JavaScript. */
   rendered?: boolean;
   probeState?: { skippedByRobots: string[]; error?: string };
@@ -362,7 +362,7 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
       else unlinkedSoFar.push(row.url);
     }
   }
-  // Sitemap URLs the crawl never reached: orphans if the crawl was complete, otherwise unknown.
+  // Sitemap URLs the crawl never fetched stay unverified: a confirmed orphan was fetched and answered 200.
   const orphans = rows.filter((r) => r.orphan).map((r) => r.url);
   const notReached: string[] = [...unlinkedSoFar];
   if (opts.sitemapKeys) {
@@ -370,7 +370,7 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
       if (byKey.has(k) || incoming.has(k) || k === startKey) continue;
       // Files listed in a sitemap (KML, images) are not pages.
       if (/\.(kml|xml|jpe?g|png|webp|gif|pdf)$/i.test(new URL(k).pathname)) continue;
-      (opts.complete ? orphans : notReached).push(k);
+      notReached.push(k);
     }
   }
 
@@ -460,9 +460,7 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
   }).map((r) => ({ url: r.key, status: r.status, chain: [...r.redirects.map((h) => `${h.url} (${h.status})`), answer(r)?.key ?? ''].join(' → ') }));
 
   // ---- indexability per engine ----
-  let robotsHost: string | null = null;
-  try { robotsHost = new URL(opts.startUrl).host; } catch { /* none */ }
-  const ectx = { robots: opts.robots ?? null, robotsHost, rendered: !!opts.rendered };
+  const ectx = { robotsByHost: opts.robotsByHost ?? new Map<string, ParsedRobots | null>(), rendered: !!opts.rendered };
   for (const r of records) {
     const row = rowOf.get(r.key);
     if (!row) continue;

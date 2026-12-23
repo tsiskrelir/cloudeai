@@ -522,6 +522,8 @@ export default function SEOChecker() {
         keyOf={crawl.keyOf}
         isInternal={crawl.isInternal}
         dup={crawl.dup}
+        coverage={crawl.coverage}
+        onRetryFailed={crawl.retryFailed}
         dupBusy={crawl.dupBusy}
         dupError={crawl.dupError}
         dupThreshold={crawl.dupThreshold}
@@ -550,7 +552,7 @@ export default function SEOChecker() {
       sitemapScan={sitemapScan}
       showSitemapResult={showSitemapResult}
       shownUrl={results?.url}
-      crawlPanel={<CrawlSetup settings={crawl.settings} setSettings={crawl.setSettings} rules={crawl.rules} setRules={crawl.setRules} busy={['starting', 'crawling', 'resources'].includes(crawl.progress.phase) && crawl.active} onStart={() => { crawl.start(); setShowCrawl(true); window.scrollTo({ top: 0 }); }} />}
+      crawlPanel={<CrawlSetup saved={crawl.active ? null : crawl.saved} onRestore={() => { void crawl.restore().then(() => { setShowCrawl(true); window.scrollTo({ top: 0 }); }); }} onDiscard={crawl.discardSaved} settings={crawl.settings} setSettings={crawl.setSettings} rules={crawl.rules} setRules={crawl.setRules} busy={['starting', 'crawling', 'resources'].includes(crawl.progress.phase) && crawl.active} onStart={() => { crawl.start(); setShowCrawl(true); window.scrollTo({ top: 0 }); }} />}
     />
   );
 

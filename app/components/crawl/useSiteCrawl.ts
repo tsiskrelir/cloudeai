@@ -1,7 +1,9 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CrawlEngine, DEFAULT_SETTINGS, type CrawlProgress, type CrawlSettings } from '@/lib/crawl/engine';
+import { CrawlEngine, DEFAULT_SETTINGS, type CrawlProgress, type CrawlSettings, type CrawlRecord } from '@/lib/crawl/engine';
+import { saveSnapshot, loadSnapshot, clearSnapshot } from './persist';
+import type { Coverage } from './CrawlCoverage';
 import { analyseSite, type SiteAnalysis } from '@/lib/crawl/analyze';
 import { buildFindings, type Finding } from '@/lib/crawl/findings';
 import { extractFromPage, JsSandbox, type ExtractionRule, type ExtractionValues } from '@/lib/crawl/extraction';
@@ -47,6 +49,26 @@ export function useSiteCrawl() {
   const [dupThreshold, setDupThreshold] = useState(0.85);
   const dupJob = useRef<DupJob | null>(null);
   const dupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The last crawl survives a reload (IndexedDB, without credentials).
+  const [saved, setSaved] = useState<{ host: string; urls: number; at: string; hadCredentials: boolean } | null>(null);
+  const lastSave = useRef(0);
+  const restoredFrom = useRef<{ at: string; hadCredentials: boolean } | null>(null);
+  const persist = useCallback((force = false) => {
+    const e = engine.current;
+    if (!e || !e.info) return;
+    const now = Date.now();
+    if (!force && now - lastSave.current < 5000) return;
+    lastSave.current = now;
+    void saveSnapshot(e.snapshot());
+  }, []);
+  useEffect(() => {
+    void loadSnapshot().then((s) => {
+      if (!s) return;
+      let host = 'site';
+      try { host = new URL(s.info?.start || s.settings.startUrl).host; } catch { /* keep */ }
+      setSaved({ host, urls: s.records.length, at: s.savedAt, hadCredentials: s.hadCredentials });
+    });
+  }, []);
 
   useEffect(() => { setSettings(loadCrawlSettings()); setRules(loadRules()); }, []);
   useEffect(() => { saveRules(rules); }, [rules]);
@@ -71,6 +93,34 @@ export function useSiteCrawl() {
     }
   }, []);
 
+  const onProgress = useCallback((p: CrawlProgress) => {
+    setProgress(p);
+    // Re-render the report at most every 1.5 s while crawling, and save the crawl every 5 s.
+    const now = Date.now();
+    const end = ['done', 'stopped', 'error'].includes(p.phase);
+    if (now - lastRender.current > 1500 || end) { lastRender.current = now; setVersion((v) => v + 1); }
+    persist(end);
+  }, [persist]);
+
+  /** Shows the saved crawl again; it can continue with Resume (credentials must be entered again). */
+  const restore = useCallback(async () => {
+    const s = await loadSnapshot();
+    if (!s) { setSaved(null); return; }
+    engine.current?.stop();
+    const e = CrawlEngine.restore(s, { onProgress });
+    restoredFrom.current = { at: s.savedAt, hadCredentials: s.hadCredentials };
+    engine.current = e;
+    extraction.current = new Map();
+    runningRules.current = [];
+    dupJob.current?.cancel();
+    setDup(null);
+    setProgress(e.progress);
+    setActive(true);
+    setVersion((v) => v + 1);
+  }, [onProgress]);
+  const discardSaved = useCallback(() => { void clearSnapshot(); setSaved(null); }, []);
+  const retryFailed = useCallback(() => { void engine.current?.retryFailed(); }, []);
+
   const start = useCallback(() => {
     engine.current?.stop();
     saveCrawlSettings(settings);
@@ -80,34 +130,38 @@ export function useSiteCrawl() {
     const withRules = runningRules.current.length > 0;
     const startUrl = settings.mode === 'list' && settings.urlList[0] ? settings.startUrl || new URL(settings.urlList[0]).origin + '/' : settings.startUrl.trim();
     const e = new CrawlEngine({ ...settings, startUrl, fetch: { ...settings.fetch, includeHtml: withRules } }, {
-      onProgress: (p) => {
-        setProgress(p);
-        // Re-render the report at most every 1.5 s while crawling.
-        const now = Date.now();
-        if (now - lastRender.current > 1500 || ['done', 'stopped', 'error'].includes(p.phase)) { lastRender.current = now; setVersion((v) => v + 1); }
-      },
-      onPage: withRules ? (rec) => { if (rec.html) { queue.current.push({ url: rec.key, html: rec.html }); void pump(); } } : undefined,
+      onProgress,
+      onPage: withRules ? (rec: CrawlRecord) => { if (rec.html) { queue.current.push({ url: rec.key, html: rec.html }); void pump(); } } : undefined,
     });
     engine.current = e;
+    restoredFrom.current = null;
     dupJob.current?.cancel();
     setDup(null);
     setActive(true);
     setProgress({ ...IDLE });
     void e.run();
-  }, [settings, rules, pump]);
+  }, [settings, rules, pump, onProgress]);
 
   const stop = useCallback(() => engine.current?.stop(), []);
   const resume = useCallback(() => { void engine.current?.resume(); }, []);
 
   const derived = useMemo(() => {
     const e = engine.current;
-    if (!e) return { records: [], analysis: null as SiteAnalysis | null, findings: [] as Finding[], resources: [] };
+    if (!e) return { records: [], analysis: null as SiteAnalysis | null, findings: [] as Finding[], resources: [], coverage: null as Coverage | null };
     const records = [...e.records.values()];
     const resources = [...e.resources.values()];
-    if (!records.some((r) => r.ms !== 0)) return { records, analysis: null, findings: [], resources };
-    const analysis = analyseSite(records, { probes: e.probes, probeState: e.probeState, robots: e.robots, rendered: e.settings.fetch.render === 'js', complete: e.complete, startUrl: e.info?.start || e.settings.startUrl, key: (u) => e.key(u), isInternal: e.scope.isInternal, sitemapKeys: e.sitemapKeys });
+    if (!records.some((r) => r.ms !== 0)) return { records, analysis: null, findings: [], resources, coverage: null };
+    const analysis = analyseSite(records, { probes: e.probes, probeState: e.probeState, robotsByHost: e.robotsByHost, rendered: e.settings.fetch.render === 'js', complete: e.complete, startUrl: e.info?.start || e.settings.startUrl, key: (u) => e.key(u), isInternal: e.scope.isInternal, sitemapKeys: e.sitemapKeys });
     const findings = buildFindings(records, analysis, resources, { mode: e.settings.mode, dup: dup ? { result: dup, threshold: dupThreshold } : null });
-    return { records, analysis, findings, resources };
+    const failedSet = new Set(e.failedKeys());
+    const coverage: Coverage = {
+      state: e.state, counts: e.counts, skipped: [...e.skipped.values()], skippedTotal: e.skippedTotal,
+      failed: records.filter((r) => failedSet.has(r.key)).map((r) => ({ url: r.key, why: r.error || (r.status ? `HTTP ${r.status}` : 'No answer') })),
+      robotsHosts: e.robotsHosts, resourcesSkipped: e.resourcesSkipped,
+      sitemap: e.info?.sitemap ? { urls: e.info.sitemap.urls.length, files: e.info.sitemap.files, truncated: e.info.sitemap.truncated, errors: e.info.sitemap.errors } : null,
+      verified: e.verifyOnly.size, restored: restoredFrom.current,
+    };
+    return { records, analysis, findings, resources, coverage };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version, dup, dupThreshold]);
 
@@ -196,6 +250,7 @@ export function useSiteCrawl() {
     settings, setSettings, rules, setRules, progress, active, setActive, start, stop, resume, exportAs,
     keyOf, isInternal,
     dup, dupBusy, dupError, dupThreshold, setDupThreshold,
+    saved, restore, discardSaved, retryFailed,
     engine: engine.current, extraction: extraction.current, runningRules: runningRules.current,
     ...derived,
   };
