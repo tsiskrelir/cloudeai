@@ -12,6 +12,13 @@ import { JSDOM } from 'jsdom';
 import type { CrawledPage } from '../lib/crawl/types';
 import type { RequestResult } from '../lib/fetch/request';
 import { toGraphML } from '../lib/crawl/graphml';
+import { analyseDuplicates, pairsAt } from '../lib/crawl/duplicates';
+import { probePath, toProbe } from '../lib/crawl/soft404';
+import type { CrawlRecord } from '../lib/crawl/engine';
+
+/** The duplicate analysis the report runs in a worker, on the pages that answered 200 with HTML. */
+const dupOf = (records: CrawlRecord[]) => analyseDuplicates(records.filter((r) => r.isHtml && r.status >= 200 && r.status < 300 && !r.error && !r.redirects.length)
+  .map((r) => ({ url: r.key, title: r.title, wordCount: r.wordCount, contentHash: r.contentHash, passages: r.passages, passagesTruncated: r.passagesTruncated })));
 
 const ORIGIN = 'https://tours.example';
 const words = (n: number, seed: string) => Array.from({ length: n }, (_, i) => `${seed}${i % 37} word${(i * 7) % 53}`).join(' ');
@@ -188,8 +195,10 @@ describe('crawl: engine and site analysis', () => {
     expect(a.internal.genericAnchors.map((p) => p.anchor)).toEqual(expect.arrayContaining(['click here', 'Read more']));
 
     expect(a.duplicates.titles[0].urls).toHaveLength(2);
-    expect(a.duplicates.near[0]).toMatchObject({ a: `${ORIGIN}/tours/kazbegi/`, b: `${ORIGIN}/tours/kazbegi-2/` });
-    expect(a.duplicates.repeatedBlocks[0].urls.length).toBeGreaterThanOrEqual(2);
+    const dup = dupOf([...engine.records.values()]);
+    expect(pairsAt(dup, 0.85)[0].kind).toBe('near');
+    expect([pairsAt(dup, 0.85)[0].a, pairsAt(dup, 0.85)[0].b].sort()).toEqual([`${ORIGIN}/tours/kazbegi-2/`, `${ORIGIN}/tours/kazbegi/`]);
+    expect(dup.shared.find((x) => x.text.includes('booking terms apply'))!.urls.length).toBeGreaterThanOrEqual(2);
     expect(a.duplicates.paramVariants.map((v) => v.path)).toContain(`${ORIGIN}/tours/`);
     expect(a.duplicates.cannibalisation.some((c) => c.urls.includes(`${ORIGIN}/tours/kazbegi/`))).toBe(true);
   });
@@ -239,7 +248,7 @@ describe('crawl: findings', () => {
     await engine.run();
     const records = [...engine.records.values()];
     const a = analyseSite(records, { complete: engine.complete, startUrl: `${ORIGIN}/`, key: (u) => engine.key(u), isInternal: engine.scope.isInternal, sitemapKeys: engine.sitemapKeys });
-    const f = buildFindings(records, a, [...engine.resources.values()], { mode: 'spider' });
+    const f = buildFindings(records, a, [...engine.resources.values()], { mode: 'spider', dup: { result: dupOf(records), threshold: 0.85 } });
     const ids = f.map((x) => x.id);
     expect(ids).toEqual(expect.arrayContaining(['broken-links', 'links-to-redirects', 'links-to-canonicalised', 'orphans', 'duplicate-titles', 'near-duplicates', 'cannibalisation', 'generic-anchors']));
     const order = ['critical', 'high', 'medium', 'low', 'advice'];
@@ -361,9 +370,13 @@ describe('crawl: soft 404s, conflicting directives and the link graph', () => {
   const post = async (path: string, b: unknown): Promise<Response> => {
     const req = b as { urls?: string[] };
     if (path === '/api/crawl/start') {
+      return new Response(JSON.stringify({ start: `${ORIGIN}/`, robots: { state: 'missing', content: null, token: '*', sitemaps: [] }, sitemap: { urls: [`${ORIGIN}/conflict/`], files: [], truncated: false, errors: [] } }), { status: 200 });
+    }
+    if (path === '/api/crawl/probe') {
       // This site answers 200 for missing pages.
-      const probe = await crawlPage(`${ORIGIN}/xyz-missing/`, { userAgent: 'chrome-mobile', render: 'html' }, fetcher as never);
-      return new Response(JSON.stringify({ start: `${ORIGIN}/`, robots: { state: 'missing', content: null, token: '*', sitemaps: [] }, sitemap: { urls: [`${ORIGIN}/conflict/`], files: [], truncated: false, errors: [] }, probe: { url: probe.url, status: probe.status, finalUrl: probe.finalUrl, redirects: probe.redirects.length, title: probe.title, wordCount: probe.wordCount, contentHash: probe.contentHash, minhash: probe.minhash } }), { status: 200 });
+      const bases = (b as { bases: string[] }).bases;
+      const probes = await Promise.all(bases.map(async (base) => toProbe(await crawlPage(`${ORIGIN}${probePath(base, 'abc123')}`, { userAgent: 'chrome-mobile', render: 'html' }, fetcher as never), base)));
+      return new Response(JSON.stringify({ probes }), { status: 200 });
     }
     const pages: CrawledPage[] = [];
     for (const u of req.urls ?? []) pages.push(await crawlPage(u, { userAgent: 'chrome-mobile', render: 'html' }, fetcher as never));
@@ -374,9 +387,11 @@ describe('crawl: soft 404s, conflicting directives and the link graph', () => {
     const engine = new CrawlEngine(settings({ followNofollow: true }), { post });
     await engine.run();
     const records = [...engine.records.values()];
-    const a = analyseSite(records, { probe: engine.info?.probe, complete: engine.complete, startUrl: `${ORIGIN}/`, key: (u) => engine.key(u), isInternal: engine.scope.isInternal, sitemapKeys: engine.sitemapKeys });
+    const a = analyseSite(records, { probes: engine.probes, probeState: engine.probeState, complete: engine.complete, startUrl: `${ORIGIN}/`, key: (u) => engine.key(u), isInternal: engine.scope.isInternal, sitemapKeys: engine.sitemapKeys });
     const ix = a.indexability;
-    expect(ix.probe?.verdict).toBe('soft-200');
+    expect(ix.missingPages.verdict).toBe('soft-404');
+    expect(ix.missingPages.probes.map((p) => p.base)).toEqual(expect.arrayContaining(['/', '/tours/', '/blog/']));
+    expect(ix.missingPages.probes.length).toBeLessThanOrEqual(5);
     expect(ix.soft404.map((x) => x.url)).toContain(`${ORIGIN}/soft/`);
     expect(ix.toHome.map((x) => x.url)).toEqual([`${ORIGIN}/gone/`]);
     const conflicts = (p: string) => ix.conflicts.filter((c) => c.url === `${ORIGIN}${p}`).map((c) => c.detail).join(' | ');

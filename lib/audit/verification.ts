@@ -48,6 +48,7 @@ export function finalizeAudit(result: AuditResult, verified: VerificationCheck[]
     failedChecks: result.checks.filter(c => c.status === 'failed').length,
     notTestedChecks: result.checks.filter(c => c.status === 'not-tested').length,
     notApplicableChecks: result.checks.filter(c => c.status === 'not-applicable').length,
+    inconclusiveChecks: result.checks.filter(c => c.status === 'inconclusive').length,
   };
   return result;
 }

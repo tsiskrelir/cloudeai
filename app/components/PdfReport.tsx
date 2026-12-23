@@ -126,7 +126,7 @@ export const PdfReport = ({ result }: { result: AuditResult }) => {
           </View>
         </View>
         <Text style={[s.small, s.muted, { marginTop: 6 }]}>
-          Checks: {cov.counts.passed} passed, {cov.counts.failed} failed, {cov.counts.warning} warnings, {cov.counts['not-tested']} not tested, {cov.counts['not-applicable']} not applicable. {m.scoreRules}
+          Checks: {cov.counts.passed} passed, {cov.counts.failed} failed, {cov.counts.warning} warnings, {cov.counts.inconclusive ? `${cov.counts.inconclusive} inconclusive, ` : ''}{cov.counts['not-tested']} not tested, {cov.counts['not-applicable']} not applicable. {m.scoreRules}
         </Text>
 
         {m.priorities.length > 0 && <Text style={s.h2}>Fix first</Text>}

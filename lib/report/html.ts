@@ -66,7 +66,7 @@ export function reportToHtml(m: ReportModel): string {
     <div class="tile"><div class="muted small">SEO score</div><div class="big ${scoreClass(m.score)}">${m.score}</div><div>${esc(m.scoreLabel)}</div></div>
     <div class="tile"><div class="muted small">Weighted for ${esc(pt?.label.toLowerCase() || 'this page')}</div><div class="big ${scoreClass(m.profileScore)}">${m.profileScore}</div><div class="muted small">Areas weighted by page type</div></div>
     <div class="tile"><div class="muted small">Scored issues</div><div style="margin-top:6px">${sev}</div></div>
-    <div class="tile"><div class="muted small">Checks</div><div><strong>${cov.counts.passed}</strong> passed · <strong>${cov.counts.failed}</strong> failed · ${cov.counts.warning} warnings</div><div class="muted small">${cov.counts['not-tested']} not tested · ${cov.counts['not-applicable']} not applicable</div></div>
+    <div class="tile"><div class="muted small">Checks</div><div><strong>${cov.counts.passed}</strong> passed · <strong>${cov.counts.failed}</strong> failed · ${cov.counts.warning} warnings</div><div class="muted small">${cov.counts.inconclusive ? `${cov.counts.inconclusive} inconclusive · ` : ''}${cov.counts['not-tested']} not tested · ${cov.counts['not-applicable']} not applicable</div></div>
   </div><p class="muted small">${esc(m.scoreRules)} The score measures detected problems, not ranking potential.</p></section>`);
 
   if (m.priorities.length) parts.push(`<section><h2>Fix first</h2><ul class="issues">${m.priorities.map(issue).join('')}</ul></section>`);

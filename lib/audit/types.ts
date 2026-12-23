@@ -40,7 +40,7 @@ export interface SiteTreeNode {
  * AUDIT ISSUES
  * ========================================================================== */
 
-export type CheckStatus = 'passed' | 'failed' | 'warning' | 'not-tested' | 'not-applicable';
+export type CheckStatus = 'passed' | 'failed' | 'warning' | 'not-tested' | 'not-applicable' | 'inconclusive';
 export interface VerificationCheck { id: string; label: string; status: CheckStatus; evidence: string }
 
 export type CategoryId = 'indexing' | 'onpage' | 'content' | 'structured' | 'links' | 'performance' | 'mobile' | 'international' | 'security' | 'ai';
@@ -211,6 +211,8 @@ export interface TechnicalData {
 
   /** Where the site is hosted (URL audits only). */
   hosting?: HostingInfo;
+  /** Soft 404 check: this page's signals and the site's answer to URLs that cannot exist. */
+  soft404?: import('@/lib/audit/soft404Check').SinglePageSoft404;
 
   llmsTxt: {
     found: boolean;
@@ -946,6 +948,7 @@ export interface AuditSummary {
   failedChecks?: number;
   notTestedChecks?: number;
   notApplicableChecks?: number;
+  inconclusiveChecks?: number;
 }
 
 export interface AiCrawlerAccess {

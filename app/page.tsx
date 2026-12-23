@@ -521,6 +521,12 @@ export default function SEOChecker() {
         onAudit={auditFromCrawl}
         keyOf={crawl.keyOf}
         isInternal={crawl.isInternal}
+        dup={crawl.dup}
+        dupBusy={crawl.dupBusy}
+        dupError={crawl.dupError}
+        dupThreshold={crawl.dupThreshold}
+        onDupThreshold={crawl.setDupThreshold}
+        complete={!!crawl.engine?.complete}
       />
     );
   }

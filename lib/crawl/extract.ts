@@ -2,12 +2,54 @@
 // Turns a fetched HTML page into the compact record the crawler works with.
 import { createHash } from 'crypto';
 import { JSDOM } from 'jsdom';
-import type { CrawledPage, PageLink, PageResource, LinkPosition, ResourceKind, ContentBlock, PageDirectives } from './types';
-import { normaliseText, minhash, fnv1a } from './hash';
+import type { CrawledPage, PageLink, PageResource, LinkPosition, ResourceKind, ContentBlock, PageDirectives, ContentPassage } from './types';
+import { normaliseText, minhash, fnv1a, PASSAGE_WORDS } from './hash';
 
 const MAX_LINKS = 1500;
 const MAX_RESOURCES = 400;
 const MAX_BLOCKS = 60;
+
+const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'IFRAME', 'BUTTON', 'SELECT', 'OPTION']);
+const INLINE = new Set(['A', 'ABBR', 'B', 'BDI', 'BDO', 'CITE', 'CODE', 'DATA', 'DFN', 'EM', 'I', 'KBD', 'MARK', 'Q', 'S', 'SAMP', 'SMALL', 'SPAN', 'STRONG', 'SUB', 'SUP', 'TIME', 'U', 'VAR', 'WBR', 'BR', 'LABEL', 'FONT', 'DEL', 'INS']);
+
+/**
+ * Splits main content into passages: text is grouped by its nearest block-level
+ * element, so text in page-builder <div>s is kept as well as <p> and <li>.
+ */
+export function contentPassages(root: Element): { passages: ContentPassage[]; truncated: boolean } {
+  const passages: ContentPassage[] = [];
+  let words = 0;
+  let truncated = false;
+  // Listing pages repeat the excerpts of the pages they list.
+  const listing = root.querySelectorAll('article').length > 1;
+  const kindOf = (el: Element): ContentPassage['k'] => (el.closest('table, dl') ? 'spec' : el.closest(TEASER) || (listing && el.closest('article')) ? 'teaser' : undefined);
+  const flush = (text: string, el: Element) => {
+    const t = clean(text);
+    if (!t || !/[\p{L}\p{N}]/u.test(t)) return;
+    const n = t.split(' ').length;
+    if (words + n > PASSAGE_WORDS) { truncated = true; return; }
+    words += n;
+    const k = kindOf(el);
+    passages.push(k ? { t, k } : { t });
+  };
+  const walk = (el: Element) => {
+    let run = '';
+    for (const node of Array.from(el.childNodes)) {
+      if (truncated) return;
+      if (node.nodeType === 3) { run += node.textContent ?? ''; continue; }
+      if (node.nodeType !== 1) continue;
+      const child = node as Element;
+      if (SKIP.has(child.tagName)) continue;
+      if (INLINE.has(child.tagName) && !child.querySelector('p, div, li, h1, h2, h3, h4, h5, h6, table, ul, ol, section, article')) { run += ` ${child.textContent ?? ''} `; continue; }
+      flush(run, el);
+      run = '';
+      walk(child);
+    }
+    flush(run, el);
+  };
+  walk(root);
+  return { passages, truncated };
+}
 
 /** Cards, excerpts, sliders and related-posts widgets. */
 const TEASER = 'a, [class*="excerpt" i], [class*="teaser" i], [class*="card" i], [class*="related" i], [class*="carousel" i], [class*="slider" i], [class*="swiper" i], [class*="post-content-container" i], [class*="blog-shortcode" i], [class*="recent-posts" i], [class*="testimonial" i]';
@@ -155,6 +197,7 @@ export function extractPage(input: ExtractInput): Omit<CrawledPage, 'url' | 'fin
   for (const l of links) { const k = kindFromUrl(l.url); if (k !== 'page') addRes(l.url, k, l.anchor); }
 
   const main = mainContent(doc);
+  const { passages, truncated: passagesTruncated } = main ? contentPassages(main) : { passages: [], truncated: false };
   const mainText = normaliseText(main?.textContent || '');
   const wordCount = mainText ? mainText.split(' ').length : 0;
 
@@ -190,6 +233,8 @@ export function extractPage(input: ExtractInput): Omit<CrawledPage, 'url' | 'fin
     contentHash: mainText ? createHash('sha1').update(mainText).digest('hex') : null,
     minhash: minhash(mainText),
     blocks,
+    passages,
+    ...(passagesTruncated ? { passagesTruncated } : {}),
     links,
     resources,
   };

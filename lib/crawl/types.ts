@@ -54,6 +54,18 @@ export interface ContentBlock {
   text: string;
 }
 
+/**
+ * One block of main-content text (paragraph, list item, heading, table cell or
+ * a run of text in a <div>), in document order. Used for near-duplicate
+ * comparison and the side-by-side view.
+ */
+export interface ContentPassage {
+  /** The text, whitespace collapsed. */
+  t: string;
+  /** spec: inside a table or definition list; teaser: an excerpt or card of another page. */
+  k?: 'spec' | 'teaser';
+}
+
 export interface RedirectHop { url: string; status: number }
 
 /** The raw indexing signals of a page, for spotting conflicts between them. */
@@ -104,6 +116,10 @@ export interface CrawledPage {
   /** MinHash signature of 5-word shingles of the main content. */
   minhash: number[] | null;
   blocks: ContentBlock[];
+  /** Main-content passages (at most PASSAGE_WORDS words in all). */
+  passages?: ContentPassage[];
+  /** The main content was longer than the passages kept. */
+  passagesTruncated?: boolean;
   links: PageLink[];
   resources: PageResource[];
   /** Only when FetchConfig.includeHtml is set, at most 1.5 MB. */

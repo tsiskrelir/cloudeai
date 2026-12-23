@@ -11,8 +11,11 @@ import { BrandMark, BrandWord, btn, H2 } from '../shell/Brand';
 import { ReportNav, VersionLine, ReportCta, type NavGroup } from '../shell/Report';
 import { CHIP, card, kb, path, Url, Cell, Paged } from './ui';
 import { Indexability, LinkGraph, LinkExplorer, Anchors } from './SiteStructure';
+import { DuplicateContent } from './DuplicateContent';
+import type { ContentDuplicates } from '@/lib/crawl/duplicates';
+import { pairCountAt } from '@/lib/crawl/duplicates';
 
-export type CrawlExport = 'urls' | 'links' | 'graphml' | 'findings' | 'extraction' | 'resources' | 'json';
+export type CrawlExport = 'urls' | 'links' | 'graphml' | 'duplicates' | 'duplicates-json' | 'findings' | 'extraction' | 'resources' | 'json';
 type Res = ResourceCheck & { kind: ResourceKind; from: string[] };
 
 /* ---------------------------------------------------------------- findings */
@@ -238,12 +241,12 @@ function Linking({ a, rows }: { a: SiteAnalysis; rows: UrlRow[] }) {
 /* ---------------------------------------------------------------- duplicates overview */
 
 function Duplicates({ a, findings }: { a: SiteAnalysis; findings: Finding[] }) {
-  const ids = ['exact-duplicates', 'near-duplicates', 'duplicate-titles', 'duplicate-descriptions', 'duplicate-h1', 'repeated-blocks', 'param-variants', 'case-slash-variants', 'cannibalisation'];
-  const label: Record<string, string> = { 'exact-duplicates': 'Exact duplicate content', 'near-duplicates': 'Near-duplicate pairs', 'duplicate-titles': 'Pages sharing a title', 'duplicate-descriptions': 'Pages sharing a description', 'duplicate-h1': 'Pages sharing an H1', 'repeated-blocks': 'Repeated paragraphs', 'param-variants': 'Paths with parameter variants', 'case-slash-variants': 'Case or slash variants', cannibalisation: 'Possible cannibalisation groups' };
+  const ids = ['exact-duplicates', 'near-duplicates', 'duplicate-titles', 'duplicate-descriptions', 'duplicate-h1', 'copied-passages', 'param-variants', 'case-slash-variants', 'cannibalisation'];
+  const label: Record<string, string> = { 'exact-duplicates': 'Exact duplicate content (pages)', 'near-duplicates': 'Near-duplicate pairs to fix', 'duplicate-titles': 'Pages sharing a title', 'duplicate-descriptions': 'Pages sharing a description', 'duplicate-h1': 'Pages sharing an H1', 'copied-passages': 'Paragraphs copied between pages', 'param-variants': 'Paths with parameter variants', 'case-slash-variants': 'Case or slash variants', cannibalisation: 'Possible cannibalisation groups' };
   return (
     <section id="duplicates" className="scroll-mt-4">
       <H2>Duplicate and near-duplicate content</H2>
-      <p className="mt-1 mb-0 text-ink-muted">Compared across all indexable pages. Main content only: menus, headers, footers and sidebars are left out. Near duplicates use MinHash over 5-word shingles (85% similar or more).</p>
+      <p className="mt-1 mb-0 text-ink-muted">Titles, descriptions and headings are compared across indexable pages; main content across every page that answered 200 (details, every match and the threshold in <a href="#duplicate-content">Duplicate content</a>).</p>
       <div className={`mt-5 ${card} overflow-hidden`}>
         <table className="data-table">
           <thead><tr><th scope="col">Check</th><th scope="col" className="text-right">Found</th><th scope="col">Details</th></tr></thead>
@@ -357,7 +360,7 @@ function SettingsUsed({ s, info }: { s: CrawlSettings; info: CrawlStartInfo | nu
 
 /* ---------------------------------------------------------------- the view */
 
-export function CrawlReport({ settings, info, records, rows, analysis, findings, resources, extraction, rules, progress, onStop, onResume, onHome, onExport, onAudit, keyOf, isInternal }: {
+export function CrawlReport({ settings, info, records, rows, analysis, findings, resources, extraction, rules, progress, onStop, onResume, onHome, onExport, onAudit, keyOf, isInternal, dup, dupBusy, dupError, dupThreshold, onDupThreshold, complete }: {
   settings: CrawlSettings;
   info: CrawlStartInfo | null;
   records: Map<string, CrawlRecord>;
@@ -375,6 +378,12 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
   onAudit: (url: string) => void;
   keyOf: (u: string) => string | null;
   isInternal: (u: string) => boolean;
+  dup: ContentDuplicates | null;
+  dupBusy: boolean;
+  dupError: string | null;
+  dupThreshold: number;
+  onDupThreshold: (t: number) => void;
+  complete: boolean;
 }) {
   const [active, setActive] = useState('overview');
   const [menu, setMenu] = useState(false);
@@ -391,9 +400,9 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
   const nav: NavGroup[] = [
     { items: [{ id: 'overview', label: 'Overview' }, { id: 'findings', label: 'Issues found', count: fixCount, alert: fixCount > 0 }] },
     { title: 'Crawl', items: [{ id: 'urls', label: 'All URLs', count: rows.length }, { id: 'resources', label: 'Files', count: resources.length || undefined }, { id: 'settings', label: 'Settings' }] },
-    { title: 'Indexing', items: [{ id: 'indexability', label: 'Indexability', count: analysis?.indexability.conflicts.length || undefined, alert: !!analysis && (analysis.indexability.soft404.length > 0 || !!analysis.indexability.probe && !['ok', 'unverified'].includes(analysis.indexability.probe.verdict)) }] },
+    { title: 'Indexing', items: [{ id: 'indexability', label: 'Indexability', count: analysis?.indexability.conflicts.length || undefined, alert: !!analysis && (analysis.indexability.soft404.length > 0 || ['soft-404', 'redirect-home', 'redirect'].includes(analysis.indexability.missingPages.verdict)) }] },
     { title: 'Site structure', items: [{ id: 'linking', label: 'Internal linking' }, ...(analysis?.internal.orphans.length ? [{ id: 'finding-orphans', label: 'Orphan pages', count: analysis.internal.orphans.length, alert: true }] : []), { id: 'linkgraph', label: 'Link graph' }, { id: 'links', label: 'All links' }, { id: 'anchors', label: 'Anchor texts' }] },
-    { title: 'Content', items: [{ id: 'duplicates', label: 'Duplicates', count: findings.filter((f) => f.group === 'duplicates').reduce((n, f) => n + (f.severity === 'advice' ? 0 : 1), 0) || undefined }, { id: 'extraction', label: 'Custom extraction', count: rules.length ? `${rules.length} rule${rules.length > 1 ? 's' : ''}` : undefined }] },
+    { title: 'Content', items: [{ id: 'duplicate-content', label: 'Duplicate content', count: dup ? pairCountAt(dup, dupThreshold) || undefined : undefined }, { id: 'duplicates', label: 'Duplicate overview', count: findings.filter((f) => f.group === 'duplicates').reduce((n, f) => n + (f.severity === 'advice' ? 0 : 1), 0) || undefined }, { id: 'extraction', label: 'Custom extraction', count: rules.length ? `${rules.length} rule${rules.length > 1 ? 's' : ''}` : undefined }] },
   ];
   const pick = (id: string) => {
     setActive(id);
@@ -428,8 +437,8 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
             </button>
             {menu && (
               <div role="menu" className="absolute z-20 right-0 top-[52px] min-w-[220px] p-1.5 bg-white border border-line-strong rounded-[10px] shadow-[0_16px_32px_-12px_rgba(11,20,64,0.35)] flex flex-col">
-                {([['urls', 'URLs (CSV)'], ['links', 'All links (CSV)'], ['graphml', 'Link graph (GraphML)'], ['findings', 'Issues (CSV)'], ['extraction', 'Extracted data (CSV)'], ['resources', 'Files (CSV)'], ['json', 'Everything (JSON)']] as [CrawlExport, string][])
-                  .filter(([k]) => k !== 'extraction' || rules.length).map(([k, l]) => (
+                {([['urls', 'URLs (CSV)'], ['links', 'All links (CSV)'], ['duplicates', 'Duplicate content (CSV)'], ['duplicates-json', 'Duplicate content (JSON)'], ['graphml', 'Link graph (GraphML)'], ['findings', 'Issues (CSV)'], ['extraction', 'Extracted data (CSV)'], ['resources', 'Files (CSV)'], ['json', 'Everything (JSON)']] as [CrawlExport, string][])
+                  .filter(([k]) => (k !== 'extraction' || rules.length) && (!k.startsWith('duplicates') || dup)).map(([k, l]) => (
                     <button key={k} role="menuitem" type="button" onClick={() => { setMenu(false); onExport(k); }} className="min-h-[44px] px-3 text-left bg-transparent border-0 rounded-md text-ink font-medium text-[15px] hover:bg-[#E3E8F5] cursor-pointer">{l}</button>
                   ))}
               </div>
@@ -461,7 +470,7 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
               </div>
             </div>
             <p className="mt-7 mb-0 pt-4 border-t border-hero-rule text-[15px] text-hero-soft">
-              {analysis ? `${analysis.internal.orphans.length} orphan pages · ${analysis.duplicates.near.length} near-duplicate pairs · ${analysis.duplicates.titles.length} duplicate titles · ${resources.length} files checked` : 'The analysis appears as soon as the first pages are in.'}
+              {analysis ? `${analysis.internal.orphans.length} orphan pages · ${dup ? pairCountAt(dup, dupThreshold) : '…'} near- or exact-duplicate pairs · ${analysis.duplicates.titles.length} duplicate titles · ${resources.length} files checked` : 'The analysis appears as soon as the first pages are in.'}
             </p>
           </section>
 
@@ -472,6 +481,7 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
           {analysis && <LinkGraph a={analysis} onDownload={() => onExport('graphml')} />}
           {analysis && <LinkExplorer records={records} rows={rows} keyOf={keyOf} isInternal={isInternal} />}
           {analysis && <Anchors a={analysis} />}
+          {analysis && <DuplicateContent dup={dup} busy={dupBusy} error={dupError} threshold={dupThreshold} onThreshold={onDupThreshold} records={records} rows={rows} complete={complete} onExport={onExport} />}
           {analysis && <Duplicates a={analysis} findings={findings} />}
           <Extraction rules={rules} extraction={extraction} rows={rows} />
           {resources.length > 0 && <Resources resources={resources} />}

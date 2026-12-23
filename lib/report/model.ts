@@ -87,7 +87,7 @@ export function buildReportModel(result: AuditResult): ReportModel {
 
   const checks = effectiveChecks(result);
   const summary = effectiveSummary(result);
-  const counts = { passed: 0, failed: 0, warning: 0, 'not-tested': 0, 'not-applicable': 0 } as Record<CheckStatus, number>;
+  const counts: Record<CheckStatus, number> = { passed: 0, failed: 0, warning: 0, 'not-tested': 0, 'not-applicable': 0, inconclusive: 0 };
   checks.forEach((c) => { counts[c.status] += 1; });
 
   const t = result.technical;

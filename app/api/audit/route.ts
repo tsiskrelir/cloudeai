@@ -26,6 +26,7 @@ import { parseRobotsTxt, isAllowed } from '@/lib/checks/robots';
 import { validateLlmsTxt } from '@/lib/checks/llmsTxt';
 import { getHostingInfo, type HostingInfo } from '@/lib/fetch/hosting';
 import { checkCanonicalTarget } from '@/lib/fetch/canonicalTarget';
+import { checkSoft404 } from '@/lib/audit/soft404Check';
 import { canonicalTargetIssues } from '@/lib/checks/canonical';
 import { checkHreflangCluster, codesForPage } from '@/lib/fetch/hreflangCluster';
 import { hreflangClusterIssues } from '@/lib/audit/hreflangIssues';
@@ -202,7 +203,7 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
     const step = Math.max(1, Math.floor(own.length / 10));
     return own.filter((_, i) => i % step === 0).slice(0, 10).map((l) => ({ href: l.resolved!, text: l.text }));
   })();
-  const [internalR, externalR, sslR, wwwR, httpsR, imagesR, faviconR, sitemapSampleR, hreflangR, canonicalR, llmsLinksR, cssR] = await Promise.allSettled([
+  const [internalR, externalR, sslR, wwwR, httpsR, imagesR, faviconR, sitemapSampleR, hreflangR, canonicalR, llmsLinksR, cssR, soft404R] = await Promise.allSettled([
     checkLinks(linkTargets, 5),
     checkLinks(externalTargets, 3),
     isHttps ? checkSSLCertificate(finalUrl) : Promise.resolve(null),
@@ -215,7 +216,25 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
     canonicalTargetUrl ? checkCanonicalTarget(canonicalTargetUrl, finalUrl, robots) : Promise.resolve(null),
     llmsSample.length ? checkLinks(llmsSample, 5) : Promise.resolve(null),
     checkStylesheets(html, finalUrl),
+    checkSoft404(html, finalUrl, headers as Record<string, string | string[] | undefined>, robots),
   ]);
+
+  // ---- soft 404: the page's own signals and the answer to URLs that cannot exist
+  const soft = settled(soft404R);
+  if (soft) {
+    tech.soft404 = soft;
+    const probeList = soft.probes.map((p) => `• ${p.url}: ${p.detail}. Chain: ${p.chain.join(' → ')}`).join('\n');
+    if (soft.page) {
+      issues.push({ ...issue(soft.page.level === 'probable' ? 'soft-404-page' : 'soft-404-page-suspected', soft.page.level === 'probable' ? 'high' : 'medium', 'Indexing',
+        `${soft.page.level === 'probable' ? 'Probable' : 'Suspected'} soft 404: this page answers 200 but looks like an error page`, finalUrl, soft.page.fix,
+        `Confidence ${Math.round(soft.page.confidence * 100)}% (detected by this tool, not confirmed by a search engine). Signals:\n${soft.page.signals.map((x) => `• ${x.detail}`).join('\n')}`), ...(soft.page.level === 'suspected' ? { status: 'warning' as const } : {}) });
+    }
+    if (soft.verdict === 'soft-404') issues.push(issue('missing-pages-200', 'high', 'Indexing', 'URLs that cannot exist answer 200 instead of 404', 'Server', 'Make the server answer 404 (or 410) for URLs that do not exist',
+      `Every mistyped or deleted URL looks like a real page, so search engines report soft 404s and broken links stay invisible.\n${probeList}`));
+    else if (soft.verdict === 'redirect-home' || soft.verdict === 'redirect') issues.push(issue('missing-pages-redirect', 'medium', 'Indexing', soft.verdict === 'redirect-home' ? 'URLs that cannot exist redirect to the home page' : 'URLs that cannot exist redirect to an unrelated page', 'Server',
+      'Answer 404 or 410 for URLs that do not exist; redirect a removed page only to its closest replacement', `Google treats such redirects as soft 404s.\n${probeList}`));
+    else if (soft.verdict === 'correct') result.passed.push('URLs that cannot exist answer 404 ✓');
+  }
 
   // ---- llms.txt: format and links (a proposal no search engine ranks on; recommendations only)
   const llmsLinks = settled(llmsLinksR);
@@ -511,6 +530,8 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
     check('hreflang-http', 'Hreflang reciprocal targets', !result.international.hreflangs.length ? 'not-applicable' : issues.some(i => i.id.startsWith('hreflang-') && i.status !== 'warning') ? 'failed' : clusterComplete && cluster!.alternates.every(a => a.returnLink && !a.noindex && !a.canonicalIsOther) ? 'passed' : 'not-tested', cluster ? `${cluster.checked} of ${cluster.total} alternate targets checked.` : 'No verified alternate responses.'),
     check('canonical-http', 'Canonical target HTTP/indexability verification', !canonicalTargetUrl ? 'not-applicable' : !canonicalTarget || canonicalTarget.state === 'unverified' ? 'not-tested' : issues.some(i => /^canonical-(redirects|broken|target-noindex|blocked|not-html)$/.test(i.id)) ? 'failed' : canonicalTarget.canonicalIsOther ? 'warning' : 'passed',
       !canonicalTargetUrl ? (tech.canonical.isSelf ? 'The canonical is this page.' : 'No single canonical to another URL.') : canonicalTarget ? `${canonicalTarget.url}: ${canonicalTarget.status ? `HTTP ${canonicalTarget.status}` : canonicalTarget.error || 'no response'}${canonicalTarget.location ? ` → ${canonicalTarget.location}` : ''}.` : 'Not checked.'),
+    check('soft-404', 'Soft 404: page signals and missing-page answers', !soft ? 'not-tested' : soft.page?.level === 'probable' || soft.verdict === 'soft-404' ? 'failed' : soft.page || soft.verdict === 'redirect-home' || soft.verdict === 'redirect' ? 'warning' : soft.verdict === 'inconclusive' ? 'inconclusive' : soft.verdict === 'untested' ? 'not-tested' : 'passed',
+      !soft ? 'The missing-page test did not run.' : `${soft.probes.map((p) => `${p.base}: ${p.detail}`).join('; ') || 'No folder tested'}${soft.skippedByRobots.length ? `; not tested (robots.txt): ${soft.skippedByRobots.join(', ')}` : ''}. This page: ${soft.page ? `${soft.page.level} soft 404 (${soft.page.signals.map((x) => x.detail).join('; ')})` : 'no soft 404 signals'}.`),
     check('host-redirect', 'WWW and HTTPS redirect behavior', www?.bothAccessible || (https?.httpAccessible && !https.httpRedirectsToHttps) ? 'warning' : 'not-tested', 'A failed or inaccessible alternate host is not proof of a correct redirect.'),
   ];
   return finalizeAudit(result, network);

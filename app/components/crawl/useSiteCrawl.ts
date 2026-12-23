@@ -6,6 +6,9 @@ import { analyseSite, type SiteAnalysis } from '@/lib/crawl/analyze';
 import { buildFindings, type Finding } from '@/lib/crawl/findings';
 import { extractFromPage, JsSandbox, type ExtractionRule, type ExtractionValues } from '@/lib/crawl/extraction';
 import { toGraphML } from '@/lib/crawl/graphml';
+import type { ContentDuplicates, DupInputPage } from '@/lib/crawl/duplicates';
+import { runDuplicateAnalysis, type DupJob } from '@/lib/crawl/dupClient';
+import { duplicateJson, duplicateRows } from '@/lib/crawl/dupExport';
 import { toCsv } from '../utils';
 import { loadCrawlSettings, saveCrawlSettings } from './CrawlSetup';
 import { loadRules, saveRules } from './RuleEditor';
@@ -35,6 +38,13 @@ export function useSiteCrawl() {
   const runningRules = useRef<ExtractionRule[]>([]);
   const extracting = useRef(false);
   const lastRender = useRef(0);
+  // Duplicate content runs in a worker; the threshold filters its pairs.
+  const [dup, setDup] = useState<ContentDuplicates | null>(null);
+  const [dupBusy, setDupBusy] = useState(false);
+  const [dupError, setDupError] = useState<string | null>(null);
+  const [dupThreshold, setDupThreshold] = useState(0.85);
+  const dupJob = useRef<DupJob | null>(null);
+  const dupTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => { setSettings(loadCrawlSettings()); setRules(loadRules()); }, []);
   useEffect(() => { saveRules(rules); }, [rules]);
@@ -77,6 +87,8 @@ export function useSiteCrawl() {
       onPage: withRules ? (rec) => { if (rec.html) { queue.current.push({ url: rec.key, html: rec.html }); void pump(); } } : undefined,
     });
     engine.current = e;
+    dupJob.current?.cancel();
+    setDup(null);
     setActive(true);
     setProgress({ ...IDLE });
     void e.run();
@@ -91,10 +103,33 @@ export function useSiteCrawl() {
     const records = [...e.records.values()];
     const resources = [...e.resources.values()];
     if (!records.some((r) => r.ms !== 0)) return { records, analysis: null, findings: [], resources };
-    const analysis = analyseSite(records, { probe: e.info?.probe, complete: e.complete, startUrl: e.info?.start || e.settings.startUrl, key: (u) => e.key(u), isInternal: e.scope.isInternal, sitemapKeys: e.sitemapKeys });
-    const findings = buildFindings(records, analysis, resources, { mode: e.settings.mode });
+    const analysis = analyseSite(records, { probes: e.probes, probeState: e.probeState, complete: e.complete, startUrl: e.info?.start || e.settings.startUrl, key: (u) => e.key(u), isInternal: e.scope.isInternal, sitemapKeys: e.sitemapKeys });
+    const findings = buildFindings(records, analysis, resources, { mode: e.settings.mode, dup: dup ? { result: dup, threshold: dupThreshold } : null });
     return { records, analysis, findings, resources };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [version, dup, dupThreshold]);
+
+  // Re-run the duplicate analysis as pages come in (at most every 4 s), and once more at the end.
+  useEffect(() => {
+    const e = engine.current;
+    if (!e) return;
+    const finished = !['starting', 'crawling'].includes(e.progress.phase);
+    if (dupTimer.current) clearTimeout(dupTimer.current);
+    dupTimer.current = setTimeout(() => {
+      const pages: DupInputPage[] = [];
+      for (const r of e.records.values()) {
+        if (!r.isHtml || r.status < 200 || r.status >= 300 || r.error || r.redirects.length) continue;
+        pages.push({ url: r.key, title: r.title, wordCount: r.wordCount, contentHash: r.contentHash, passages: r.passages, passagesTruncated: r.passagesTruncated });
+      }
+      if (pages.length < 2) return;
+      dupJob.current?.cancel();
+      const job = runDuplicateAnalysis(pages);
+      dupJob.current = job;
+      setDupBusy(true);
+      job.promise.then((r) => { if (dupJob.current === job) { setDup(r); setDupError(null); setDupBusy(false); } })
+        .catch((err: Error) => { if (dupJob.current === job && err.message !== 'cancelled') { setDupError(err.message); setDupBusy(false); } });
+    }, finished ? 50 : 4000);
+    return () => { if (dupTimer.current) clearTimeout(dupTimer.current); };
   }, [version]);
 
   // Read the engine at call time; stable identities keep the link list memoised.
@@ -122,6 +157,10 @@ export function useSiteCrawl() {
         out.push([rec.key, l.url, l.anchor, l.rel, l.follow ? 'yes' : 'no', l.position, internal ? 'yes' : 'no', t?.statusLabel ?? '', t ? (t.indexable ? 'yes' : 'no') : '']);
       }
       download(name('links', 'csv'), toCsv(out), 'text/csv;charset=utf-8');
+    } else if (what === 'duplicates' || what === 'duplicates-json') {
+      if (!dup) return;
+      if (what === 'duplicates') download(name('duplicate-content', 'csv'), toCsv(duplicateRows(dup, rows, dupThreshold)), 'text/csv;charset=utf-8');
+      else download(name('duplicate-content', 'json'), JSON.stringify(duplicateJson(dup, rows, dupThreshold, { complete: e.complete, crawled: e.records.size }), null, 2), 'application/json');
     } else if (what === 'graphml') {
       download(name('link-graph', 'graphml'), toGraphML(e.records.values(), rows, (u) => e.key(u), e.scope.isInternal), 'application/graphml+xml');
     } else if (what === 'findings') {
@@ -139,15 +178,17 @@ export function useSiteCrawl() {
         settings: { ...rest, fetch: { ...f, auth: f.auth ? { host: f.auth.host, kind: f.auth.kind } : undefined } },
         robots: e.info?.robots, sitemap: e.info?.sitemap ? { files: e.info.sitemap.files, urls: e.info.sitemap.urls.length } : null,
         urls: rows, findings: derived.findings, duplicates: derived.analysis?.duplicates, internal: derived.analysis?.internal,
-        indexability: derived.analysis?.indexability, linkGraph: derived.analysis?.graph, anchors: derived.analysis?.anchors, missingPageTest: e.info?.probe ? { url: e.info.probe.url, status: e.info.probe.status, finalUrl: e.info.probe.finalUrl } : null,
+        duplicateContent: dup ? duplicateJson(dup, rows, dupThreshold, { complete: e.complete, crawled: e.records.size }) : null,
+        indexability: derived.analysis?.indexability, linkGraph: derived.analysis?.graph, anchors: derived.analysis?.anchors, missingPageTest: derived.analysis?.indexability.missingPages ?? null,
         extraction: Object.fromEntries(extraction.current), rules: runningRules.current, resources: [...e.resources.values()],
       }, null, 2), 'application/json');
     }
-  }, [derived]);
+  }, [derived, dup, dupThreshold]);
 
   return {
     settings, setSettings, rules, setRules, progress, active, setActive, start, stop, resume, exportAs,
     keyOf, isInternal,
+    dup, dupBusy, dupError, dupThreshold, setDupThreshold,
     engine: engine.current, extraction: extraction.current, runningRules: runningRules.current,
     ...derived,
   };

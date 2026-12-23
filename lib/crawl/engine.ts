@@ -3,6 +3,7 @@
 // server only fetches small batches (/api/crawl/pages), so a crawl can run for
 // many minutes without hitting a serverless time limit.
 import { parseRobotsTxt, isAllowed, type ParsedRobots } from '../checks/robots';
+import { probeBases, type MissingProbe } from './soft404';
 import type { CrawledPage, FetchConfig, ResourceCheck, ResourceKind } from './types';
 import { normaliseUrl, makeScope, type Scope, type ScopeSettings } from './url';
 
@@ -38,6 +39,8 @@ export const DEFAULT_SETTINGS: CrawlSettings = {
 };
 
 export const LIMITS = { maxUrls: 2000, maxDepth: 30, maxResources: 3000 };
+/** Pages listed per linked file (the total is kept in usedOn). */
+export const RESOURCE_PAGES = 200;
 
 export type PageState = 'queued' | 'done' | 'blocked' | 'skipped';
 
@@ -68,9 +71,10 @@ export interface CrawlStartInfo {
   start: string;
   robots: { state: string; status?: number; content: string | null; token: string; sitemaps: string[] };
   sitemap: { urls: string[]; files: string[]; truncated: boolean; errors: string[] } | null;
-  /** The answer to a made-up URL on the site (soft 404 check); null when it could not be checked. */
-  probe?: { url: string; status: number; finalUrl: string; redirects: number; title: string | null; wordCount: number; contentHash: string | null; minhash: number[] | null; error?: string } | null;
 }
+
+/** URLs that cannot exist, asked in up to this many folders. */
+export const PROBE_BUDGET = 5;
 
 type Post = (path: string, body: unknown) => Promise<Response>;
 
@@ -86,12 +90,18 @@ export class CrawlEngine {
   readonly settings: CrawlSettings;
   readonly scope: Scope;
   readonly records = new Map<string, CrawlRecord>();
-  readonly resources = new Map<string, ResourceCheck & { kind: ResourceKind; from: string[] }>();
+  readonly resources = new Map<string, ResourceCheck & { kind: ResourceKind; from: string[]; usedOn?: number }>();
   /** Sitemap URLs (normalised), for orphan detection. */
   readonly sitemapKeys = new Set<string>();
   info: CrawlStartInfo | null = null;
   robots: ParsedRobots | null = null;
   progress: CrawlProgress = { phase: 'starting', crawled: 0, queued: 0, errors: 0, resourcesChecked: 0, resourcesQueued: 0, current: [] };
+
+  /** Answers to URLs that cannot exist (soft 404 test), in up to PROBE_BUDGET folders. */
+  probes: MissingProbe[] = [];
+  /** Folders probed, and those left out because robots.txt disallows them. */
+  probeState: { tested: string[]; skippedByRobots: string[]; error?: string } = { tested: [], skippedByRobots: [] };
+  private probing: Promise<void> | null = null;
 
   /** Links were dropped because the URL or depth limit was reached. */
   limitHit = false;
@@ -202,6 +212,8 @@ export class CrawlEngine {
           throw new Error(`robots.txt answers HTTP ${this.info.robots.status}. Google stops crawling a site while that lasts, so this crawl stops too.`);
         }
         for (const u of this.info.sitemap?.urls ?? []) { const k = this.key(u); if (k) this.sitemapKeys.add(k); }
+        // First round of missing-page probes, next to the crawl: the root and sitemap sections.
+        this.probing = this.probeMissing(this.info.sitemap?.urls ?? []);
 
         if (s.mode === 'spider') {
           this.register(this.info.start, 0, null);
@@ -248,9 +260,32 @@ export class CrawlEngine {
       if (this.stopped) { this.emit({ phase: 'stopped', current: [] }); return; }
 
       await this.checkResources();
+      // Second round: sections found while crawling, within the same budget.
+      await this.probing;
+      if (!this.stopped) await this.probeMissing([...this.records.values()].filter((r) => r.ms > 0 && r.isHtml).map((r) => r.key));
       this.emit({ phase: this.stopped ? 'stopped' : 'done', current: [] });
     } catch (e) {
       this.emit({ phase: 'error', current: [], message: e instanceof Error ? e.message : 'Crawl failed' });
+    }
+  }
+
+  /** Asks for URLs that cannot exist in folders not tested yet; never fails the crawl. */
+  private async probeMissing(urls: string[]): Promise<void> {
+    if (!this.info) return;
+    const start = new URL(this.info.start);
+    const robotsOn = this.settings.respectRobots && !!this.robots;
+    const all = probeBases([this.info.start, ...urls], start.origin, { budget: PROBE_BUDGET + 4 });
+    const allowed = all.filter((b) => !robotsOn || this.robotsAllow(start.origin + b + 'x'));
+    for (const b of all) if (!allowed.includes(b) && !this.probeState.skippedByRobots.includes(b)) this.probeState.skippedByRobots.push(b);
+    const room = PROBE_BUDGET - this.probeState.tested.length;
+    const bases = allowed.filter((b) => !this.probeState.tested.includes(b)).slice(0, room);
+    if (!bases.length) return;
+    this.probeState.tested.push(...bases);
+    try {
+      const data = await this.call<{ probes?: MissingProbe[] }>('/api/crawl/probe', { start: this.info.start, bases, config: { ...this.settings.fetch, includeHtml: false } });
+      this.probes.push(...(data.probes ?? []));
+    } catch (e) {
+      this.probeState.error = e instanceof Error ? e.message : 'The missing-page test failed';
     }
   }
 
@@ -285,7 +320,7 @@ export class CrawlEngine {
     for (const r of rec.resources) {
       if (r.kind === 'page' || !s.resources[r.kind as Exclude<ResourceKind, 'page'>]) continue;
       const existing = this.resources.get(r.url);
-      if (existing) { if (existing.from.length < 20 && !existing.from.includes(rec.key)) existing.from.push(rec.key); continue; }
+      if (existing) { if (!existing.from.includes(rec.key)) { existing.usedOn = (existing.usedOn ?? existing.from.length) + 1; if (existing.from.length < RESOURCE_PAGES) existing.from.push(rec.key); } continue; }
       if (this.resources.size >= LIMITS.maxResources) continue;
       this.resources.set(r.url, { url: r.url, status: 0, finalUrl: r.url, redirects: 0, contentType: '', bytes: null, kind: r.kind, from: [rec.key] });
       this.resourceQueue.push(r.url);
