@@ -11,6 +11,7 @@ import { card, Paged } from './ui';
 import { FullUrl } from './DuplicateContent';
 import { toCsv } from '../utils';
 import { IndexStatus } from '../IndexStatus';
+import { WebmasterCrawl } from '../WebmasterIndex';
 
 const KEY = 'seo-visibility-v1';
 const MAX_RECORDS = 5000;
@@ -92,7 +93,9 @@ export function SearchVisibility({ host, rows, onExport }: { host: string; rows:
           <button type="button" className={btn.secondary} disabled={!records.length} onClick={() => { if (confirm('Delete all recorded checks for this site?')) clear(); }}>Clear checks</button>
         </div>
       </div>
-      <h3 className="mt-4 mb-2 text-[17px]">Pages indexed (site:{host})</h3>
+      <h3 className="mt-4 mb-2 text-[17px]">Index status from Search Console and Bing Webmaster Tools</h3>
+      <WebmasterCrawl rows={rows} />
+      <h3 className="mt-6 mb-2 text-[17px]">Pages indexed (site:{host})</h3>
       <IndexStatus host={host} crawledIndexable={rows.filter((r) => r.indexable).length} />
       <h3 className="mt-5 mb-0 text-[17px]">Single URLs</h3>
       <div className="mt-2 flex flex-wrap gap-3 items-center text-[14px]">

@@ -62,26 +62,63 @@ responsible for the provider's terms and costs. This integration was **not
 verified against the live service** in v1.6.1, because no credentials were
 available; `/api/health` shows whether it is configured.
 
-## 4. Google Search Console and Bing Webmaster Tools (not implemented)
+## 4. Google Search Console and Bing Webmaster Tools (since 1.9.0)
 
-Real index status for a URL needs the site owner's own account: the Search
-Console URL Inspection API or Bing Webmaster Tools. v1.6.1 contains only
-the interface (`lib/integrations/webmaster.ts`): a normalised
-`IndexInspection` result and a `WebmasterProvider` contract. Nothing calls
-either service, and the report never claims index status.
+Exact index status of your own sites, from the site owner's accounts. Off
+unless the operator sets the variables below in Vercel (Project → Settings →
+Environment Variables). Nothing is scraped; both services are used read-only.
 
-Variables reserved for a future implementation (names only; `/api/health`
-reports whether they are set, never their values):
-
-| Service | Variables |
+| Variable | Purpose |
 |---|---|
-| Google Search Console | `GSC_SERVICE_ACCOUNT_JSON`, `GSC_PROPERTY` |
-| Bing Webmaster Tools | `BING_WEBMASTER_API_KEY`, `BING_WEBMASTER_SITE` |
+| `GSC_SERVICE_ACCOUNT_JSON` | Google Cloud service account key file (JSON, or the JSON base64 encoded). |
+| `GSC_PROPERTY` | Optional. Search Console properties to use, comma separated (`sc-domain:example.com`, `https://www.example.com/`). Without it, every property the service account can see is used. |
+| `GSC_DAILY_BUDGET` | Optional. Inspections per property per day (default 2,000, Google's limit). |
+| `BING_WEBMASTER_API_KEY` | Bing Webmaster Tools API key (Settings → API access). One key covers all your verified sites. |
+| `BING_WEBMASTER_SITE` | Optional. Bing sites to use, comma separated. Without it, all verified sites of the key's user. |
+| `BING_DAILY_BUDGET` | Optional. Bing inspections per day (default 1,000). |
+| `WEBMASTER_ACCESS_KEY` | Required to open the feature: a password of 16+ characters that users type into the report. Search Console data is private, and the tool is public. |
+| `WEBMASTER_PUBLIC` | `1` lets anyone inspect without the key. Not recommended on a public deployment. |
 
-Requirements for an implementation:
+### Google setup
 
-- read-only scopes (`webmasters.readonly` for Google);
-- credentials only on the server, never in the browser, reports, logs or exports;
-- per-property quotas respected (URL Inspection: 2,000 calls a day, 600 a minute per property), results cached;
-- the inspected URL must belong to the configured, verified property;
-- a failed or skipped inspection shows as *not checked*, never as *not indexed*.
+1. In Google Cloud Console, create a project (or use one), enable the
+   **Google Search Console API**, and create a **service account**. Create a
+   JSON key for it and paste the file content into `GSC_SERVICE_ACCOUNT_JSON`.
+2. In Search Console, for each property: Settings → Users and permissions →
+   Add user → the service account's e-mail (`…@….iam.gserviceaccount.com`),
+   permission *Restricted* is enough. The report shows this e-mail once the
+   access key is entered.
+
+The URL Inspection API allows 2,000 inspections a day and 600 a minute per
+property. Verdicts PASS and PARTIAL count as indexed, FAIL and NEUTRAL
+(excluded) as not indexed. The report also shows the coverage state, last
+crawl, Google-selected and declared canonical, robots.txt, fetch state,
+sitemaps and a link to the inspection in Search Console.
+
+### Bing setup
+
+Bing Webmaster Tools → Settings → API access → generate the key, and set
+`BING_WEBMASTER_API_KEY`. The JSON API (`ssl.bing.com/webmaster/api.svc/json/`)
+is used; the SOAP and POX APIs were retired on 31 August 2026.
+
+Bing's API has **no "indexed" flag**. The tool reads `GetUrlInfo` (HTTP
+status, discovery and last crawl dates) and `GetUrlTrafficInfo`
+(impressions, clicks). A URL counts as indexed only when Bing reports search
+impressions for it; otherwise the report says *Not confirmed* and shows the
+crawl data. It never claims "not indexed" for Bing.
+
+### Where it shows
+
+- Single-page audit, section **Indexed in Google and Bing**: both services
+  for the audited URL, inspected automatically once the key is entered.
+- Site crawl, section **Search visibility**: inspect the crawled pages in
+  batches of 50 (indexable first), with counts of indexed, not indexed,
+  Google-chosen other canonical, the coverage states, filters, and CSV.
+
+Answers are cached on the server for 12 hours (Redis when configured, else
+memory) and kept in the browser. Credentials never reach the browser,
+reports, logs or exports; `/api/health` only says whether each service is
+configured. The access key is kept in the browser tab (or on the device when
+the user ticks *Remember*). Verified against the live endpoints with invalid
+credentials only (both services answered with the expected refusals); not yet
+verified with a real property.
