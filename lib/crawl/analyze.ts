@@ -108,6 +108,7 @@ export function statusLabel(r: Pick<CrawlRecord, 'status' | 'error' | 'blockedBy
   if (r.blockedByRobots) return 'Blocked by robots.txt';
   if (r.ms === 0) return 'Not crawled';
   if (r.error && !r.status) return r.error;
+  if (r.error) return `${r.status}, not read: ${r.error}`;
   return `${r.status} ${STATUS_TEXT[r.status] ?? ''}`.trim();
 }
 
@@ -249,6 +250,7 @@ export function analyseSite(records: CrawlRecord[], opts: AnalyseOptions): SiteA
     else if (isRedirect(r)) reason = 'Redirect';
     else if (isBroken(r)) reason = r.status ? `HTTP ${r.status}` : 'No response';
     else if (r.status < 200 || r.status >= 300) reason = `HTTP ${r.status}`;
+    else if (r.error) reason = 'Could not be read';
     else if (r.noindex) reason = 'noindex';
     else if (canonicalised) reason = 'Canonicalised';
     else if (!r.isHtml) reason = 'Not HTML';

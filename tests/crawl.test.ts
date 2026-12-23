@@ -240,6 +240,29 @@ describe('crawl: findings', () => {
   });
 });
 
+describe('crawl: pages that answered but could not be read', () => {
+  it('are not counted as indexable and are reported', async () => {
+    const post = fakePost([]);
+    const broken = async (path: string, body: unknown) => {
+      const res = await post(path, body);
+      if (path !== '/api/crawl/pages') return res;
+      const data = await res.json() as { pages: CrawledPage[]; resources: unknown[] };
+      // Simulates a render that got the response but lost the page while reading it.
+      for (const p of data.pages) if (p.url.endsWith('/contact/')) Object.assign(p, { error: 'Execution context was destroyed', links: [], wordCount: 0 });
+      return new Response(JSON.stringify(data), { status: 200 });
+    };
+    const engine = new CrawlEngine(settings(), { post: broken });
+    await engine.run();
+    const records = [...engine.records.values()];
+    const a = analyseSite(records, { complete: engine.complete, startUrl: `${ORIGIN}/`, key: (u) => engine.key(u), isInternal: engine.scope.isInternal, sitemapKeys: engine.sitemapKeys });
+    const row = a.rows.find((r) => r.url === `${ORIGIN}/contact/`)!;
+    expect(row.indexable).toBe(false);
+    expect(row.reason).toBe('Could not be read');
+    expect(row.statusLabel).toMatch(/^200, not read/);
+    expect(buildFindings(records, a, [], { mode: 'spider' }).find((f) => f.id === 'not-read')!.rows[0][0]).toBe(`${ORIGIN}/contact/`);
+  });
+});
+
 describe('crawl: custom extraction', () => {
   const html = `<html><head><meta name="author" content="Nino Beridze"><meta property="article:published_time" content="2026-05-01"></head><body>
     <h2>Day 1</h2><h2>Day 2</h2>

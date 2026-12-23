@@ -2,7 +2,7 @@
 // JavaScript rendering for the crawler: loads pages in headless Chromium
 // (through the same SSRF-safe proxy as /api/render) and returns the DOM
 // after scripts ran, in the same record as an HTML fetch.
-import type { HTTPRequest } from 'puppeteer-core';
+import type { HTTPRequest, HTTPResponse } from 'puppeteer-core';
 import { launchBrowser } from '../render/renderPage';
 import { startSafeProxy } from '../render/safeProxy';
 import { extractPage } from './extract';
@@ -39,12 +39,16 @@ export async function renderPages(urls: string[], config: FetchConfig): Promise<
           delete extra['User-Agent'];
           void req.continue(Object.keys(extra).length ? { headers: { ...req.headers(), ...extra } } : undefined);
         });
-        let response = null;
+        // The main document's last response, kept even when waiting for the network times out.
+        let mainResponse: HTTPResponse | null = null;
+        page.on('response', (r: HTTPResponse) => { if (r.request().isNavigationRequest() && r.frame() === page.mainFrame()) mainResponse = r; });
+        let response: HTTPResponse | null = null;
         try {
           response = await page.goto(url, { waitUntil: 'networkidle2', timeout: 20_000 });
         } catch (e) {
           if (!/timeout/i.test(String((e as Error)?.message))) throw e;
         }
+        response ??= mainResponse;
         const chain = response?.request().redirectChain() ?? [];
         out.redirects = chain.map((r): RedirectHop => ({ url: r.url(), status: r.response()?.status() ?? 0 }));
         out.finalUrl = page.url();
@@ -53,7 +57,12 @@ export async function renderPages(urls: string[], config: FetchConfig): Promise<
         out.contentType = (headers['content-type'] || 'text/html').split(';')[0].trim();
         out.isHtml = /html/.test(out.contentType);
         if (out.isHtml) {
-          const html = await page.content();
+          // A script that navigates or reloads can destroy the page while it is read: wait and try once more.
+          let html: string;
+          try { html = await page.content(); } catch {
+            await new Promise((r) => setTimeout(r, 1500));
+            html = await page.content();
+          }
           out.bytes = Buffer.byteLength(html);
           Object.assign(out, extractPage({ url, finalUrl: out.finalUrl, status: out.status, html, headers }));
           if (config.includeHtml) out.html = html.length > HTML_KEEP ? html.slice(0, HTML_KEEP) : html;

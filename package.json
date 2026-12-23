@@ -36,5 +36,10 @@
   },
   "engines": {
     "node": "^22.22.2 || ^24.15.0"
+  },
+  "overrides": {
+    "linkedom": {
+      "htmlparser2": "^12.0.0"
+    }
   }
 }
