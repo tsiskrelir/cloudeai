@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { visibilityQueries, outcomeFromResults, urlOutcome, sameUrl, type VisibilityRecord } from '../lib/visibility/search';
-import { providerSearch, providerStatus, ProviderError } from '../lib/visibility/provider';
+import { providerSearch, providerStatus, ProviderError, totalFrom } from '../lib/visibility/provider';
 import { webmasterStatus } from '../lib/integrations/webmaster';
 
 const URL_ = 'https://www.site.example/tours/kazbegi/';
@@ -52,6 +52,17 @@ describe('optional search-results provider', () => {
     for (let i = 0; i < 8 && !err; i++) { try { await providerSearch('google', `budget-${i}`, URL_, fake, env); } catch (e) { err = e; } }
     expect(err).toBeInstanceOf(ProviderError);
     expect((err as ProviderError).status).toBe(429);
+  });
+  it('returns the engine estimate for site: results, and treats "no results" as an empty answer', async () => {
+    const env = { SERP_PROVIDER: 'serpapi', SERPAPI_API_KEY: 'k', SERP_DAILY_BUDGET: '1000' };
+    const google = (async () => new Response(JSON.stringify({ search_information: { total_results: 1230 }, organic_results: [{ link: 'https://site.example/' }] }), { status: 200 })) as unknown as typeof fetch;
+    expect((await providerSearch('google', 'site:count-a.example', 'https://count-a.example/', google, env)).total).toBe(1230);
+    const bingText = (async () => new Response(JSON.stringify({ search_information: { total_results: 'About 45 results' }, organic_results: [] }), { status: 200 })) as unknown as typeof fetch;
+    expect((await providerSearch('bing', 'site:count-b.example', 'https://count-b.example/', bingText, env)).total).toBe(45);
+    const none = (async () => new Response(JSON.stringify({ error: "Google hasn't returned any results for this query." }), { status: 200 })) as unknown as typeof fetch;
+    const n = await providerSearch('google', 'site:count-c.example', 'https://count-c.example/', none, env);
+    expect(n).toMatchObject({ total: 0, outcome: 'not-observed' });
+    expect(totalFrom(undefined, 3)).toBeNull();
   });
 });
 

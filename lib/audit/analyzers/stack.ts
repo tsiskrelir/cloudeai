@@ -26,6 +26,75 @@ const WP_PLUGINS: Record<string, string> = {
   'cookie-notice': 'Cookie Notice', 'real-cookie-banner': 'Real Cookie Banner', 'borlabs-cookie': 'Borlabs Cookie', 'wp-fastest-cache': 'WP Fastest Cache', 'sg-cachepress': 'SiteGround Optimizer', 'hostinger': 'Hostinger Tools',
 };
 
+/**
+ * Shopify apps, from the scripts they load. Theme app extensions are also read
+ * from their cdn.shopify.com/extensions/<id>/<app-handle>-<n>/ path.
+ */
+const SHOPIFY_APPS: { name: string; re: RegExp }[] = [
+  { name: 'Klaviyo', re: /static\.klaviyo\.com|klaviyo\.js/i },
+  { name: 'Judge.me Reviews', re: /judge\.me\b|judgeme/i },
+  { name: 'Yotpo', re: /yotpo\.com/i },
+  { name: 'Loox Reviews', re: /loox\.io/i },
+  { name: 'Stamped Reviews', re: /stamped\.io/i },
+  { name: 'Okendo Reviews', re: /okendo\.io/i },
+  { name: 'Shopify Product Reviews', re: /productreviews\.shopifycdn\.com/i },
+  { name: 'Privy', re: /privy\.com/i },
+  { name: 'Omnisend', re: /omnisnippet|omnisend\.com/i },
+  { name: 'Smile.io Rewards', re: /js\.smile\.io|sweettooth\.io/i },
+  { name: 'Recharge Subscriptions', re: /rechargecdn\.com|rechargepayments\.com/i },
+  { name: 'Bold Commerce', re: /boldapps\.net|boldcommerce\.com/i },
+  { name: 'PageFly', re: /pagefly/i },
+  { name: 'GemPages', re: /gempages/i },
+  { name: 'Shogun Page Builder', re: /getshogun\.com|shogun-frontend/i },
+  { name: 'Rebuy', re: /rebuyengine\.com/i },
+  { name: 'Gorgias Chat', re: /gorgias\.chat|gorgias\.io/i },
+  { name: 'Tidio Chat', re: /code\.tidio\.co/i },
+  { name: 'Shopify Inbox', re: /shopify_chat|shopify-chat/i },
+  { name: 'Shop Pay', re: /shopifycloud\/shop-js|shop\.app\/pay/i },
+  { name: 'Afterpay', re: /afterpay\.com|afterpay-/i },
+  { name: 'Klarna', re: /klarna(?:services|cdn)?\.(?:com|net)|js\.klarna\.com/i },
+  { name: 'Searchanise Search', re: /searchanise/i },
+  { name: 'Boost Product Filter & Search', re: /boostcommerce|bc-sf-filter/i },
+  { name: 'Weglot Translate', re: /cdn\.weglot\.com/i },
+  { name: 'Langify', re: /langify/i },
+  { name: 'Vitals', re: /vitals\.app|appsolve\.io/i },
+  { name: 'Instafeed', re: /instafeed\.nfcube\.com/i },
+  { name: 'Hextom', re: /hextom\.com/i },
+  { name: 'Avada SEO', re: /avada-seo|seo\.avada\.io/i },
+  { name: 'TinyIMG SEO', re: /tiny-?img/i },
+  { name: 'SEO Manager (venntov)', re: /venntov/i },
+  { name: 'Plug in SEO', re: /pluginseo/i },
+  { name: 'Smart SEO', re: /smartseo|sherpas-design/i },
+  { name: 'Tapcart', re: /tapcart/i },
+  { name: 'Lucky Orange', re: /luckyorange/i },
+  { name: 'Hotjar', re: /static\.hotjar\.com/i },
+];
+
+/** Next.js features and packages visible in the page. */
+const NEXT_FEATURES: { name: string; slug: string; re: RegExp }[] = [
+  { name: 'App Router (React Server Components)', slug: 'app-router', re: /self\.__next_f\.push|\/_next\/static\/chunks\/app\//i },
+  { name: 'Pages Router', slug: 'pages-router', re: /id="__NEXT_DATA__"|\/_next\/static\/chunks\/pages\//i },
+  { name: 'next/image (image optimisation)', slug: 'next-image', re: /\/_next\/image\?url=/i },
+  { name: 'next/font', slug: 'next-font', re: /\/_next\/static\/media\/[^"']+\.woff2|__className_[a-f0-9]{5,}|__variable_[a-f0-9]{5,}/i },
+  { name: 'Static export or ISR data (getStaticProps)', slug: 'static-data', re: /"isFallback"\s*:|"gsp"\s*:\s*true/i },
+  { name: 'Server-side rendering (getServerSideProps)', slug: 'ssr-data', re: /"gssp"\s*:\s*true/i },
+  { name: 'Vercel Web Analytics', slug: 'vercel-analytics', re: /\/_vercel\/insights\/script\.js|va\.vercel-scripts\.com/i },
+  { name: 'Vercel Speed Insights', slug: 'vercel-speed-insights', re: /\/_vercel\/speed-insights\/script\.js/i },
+  { name: 'Partytown', slug: 'partytown', re: /~partytown|partytown/i },
+  { name: 'NextAuth.js / Auth.js', slug: 'next-auth', re: /\/api\/auth\/(?:signin|session|csrf)|next-auth/i },
+  { name: 'Clerk', slug: 'clerk', re: /clerk\.(?:browser\.)?js|__clerk|clerk\.accounts\.dev/i },
+  { name: 'Sentry', slug: 'sentry', re: /sentry-cdn\.com|@sentry\/|sentry\.io\/api/i },
+  { name: 'next-intl / i18n routing', slug: 'next-intl', re: /next-intl|NEXT_LOCALE/i },
+  { name: 'Sanity CMS', slug: 'sanity', re: /cdn\.sanity\.io/i },
+  { name: 'Contentful CMS', slug: 'contentful', re: /images\.ctfassets\.net|ctfassets\.net/i },
+  { name: 'Storyblok CMS', slug: 'storyblok', re: /a\.storyblok\.com/i },
+  { name: 'Prismic CMS', slug: 'prismic', re: /images\.prismic\.io|prismic\.io/i },
+  { name: 'DatoCMS', slug: 'datocms', re: /datocms-assets\.com/i },
+  { name: 'Builder.io', slug: 'builder-io', re: /cdn\.builder\.io/i },
+  { name: 'Headless WordPress', slug: 'headless-wordpress', re: /\/wp-content\/uploads\/|\/wp-json\//i },
+  { name: 'Shopify (headless storefront)', slug: 'shopify-storefront', re: /cdn\.shopify\.com/i },
+];
+
 /** JS/CSS libraries recognised by their file names; version from the file name or ?ver=. */
 const LIBRARIES: { name: string; re: RegExp }[] = [
   { name: 'jQuery', re: /\/jquery(?:[.-](\d+\.\d+(?:\.\d+)?))?(?:\.slim)?(?:\.min)?\.js(?:\?ver=([\d.]+))?/i },
@@ -186,6 +255,31 @@ export function analyzeStack(doc: Document, html: string, headers: IncomingHttpH
   if (/All in One SEO(?: Pro)? \(AIOSEO\)/i.test(html)) add('plugin', 'WordPress', 'all-in-one-seo-pack', 'All in One SEO');
   const shopifyTheme = html.match(/Shopify\.theme\s*=\s*\{[^}]*"name"\s*:\s*"([^"]+)"/)?.[1];
   if (shopifyTheme) add('theme', 'Shopify', shopifyTheme.toLowerCase(), shopifyTheme);
+
+  // Shopify apps: only on a Shopify store, from the scripts and app extensions it loads.
+  const isShopify = /cdn\.shopify\.com|Shopify\.theme|\.myshopify\.com/i.test(html) || cms.some((c) => /shopify/i.test(c));
+  if (isShopify) {
+    // Apps are often listed JSON-escaped (https:\/\/static.klaviyo.com\/...) in Shopify's asyncLoad list.
+    const unescaped = html.replace(/\\\//g, '/');
+    const scriptText = [...assets, ...(unescaped.match(/https?:\/\/[^"'\s)<>\\]+/g) || [])].join('\n');
+    for (const app of SHOPIFY_APPS) if (app.re.test(scriptText)) add('app', 'Shopify', app.name.toLowerCase().replace(/[^a-z0-9]+/g, '-'), app.name);
+    // Theme app extensions name the app in their path.
+    for (const m of unescaped.matchAll(/cdn\.shopify\.com\/extensions\/[a-z0-9-]+\/([a-z0-9-]+?)-\d+\/assets\//gi)) {
+      const handle = m[1].toLowerCase();
+      if (![...plugins.values()].some((p) => p.kind === 'app' && handle.includes(p.slug.split('-')[0]))) add('app', 'Shopify', handle, handle.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()));
+    }
+  }
+
+  // Next.js: router, built-in features and the packages and services the page shows.
+  const isNext = /\/_next\/static\/|__NEXT_DATA__|self\.__next_f/i.test(html) || /next\.js/i.test(String(headers?.['x-powered-by'] ?? ''));
+  if (isNext) {
+    for (const f of NEXT_FEATURES) {
+      if (f.slug === 'shopify-storefront' && isShopify && !/\/_next\//.test(html)) continue;
+      if (f.re.test(html)) add('module', 'Next.js', f.slug, f.name);
+    }
+    const buildId = html.match(/"buildId"\s*:\s*"([^"]+)"/)?.[1];
+    if (buildId && plugins.has('module:pages-router')) plugins.get('module:pages-router')!.evidence = `build ${buildId}`;
+  }
 
   const libraries = new Map<string, string | undefined>();
   for (const a of assets) for (const lib of LIBRARIES) {

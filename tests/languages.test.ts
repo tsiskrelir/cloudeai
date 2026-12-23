@@ -133,7 +133,9 @@ describe.each(SAMPLES)('language support: $lang', (sample) => {
 
     // The declared language matches the content: no language warnings.
     expect(result.content.detectedLanguage).toBe(sample.lang);
-    expect(ids.filter((id) => id.includes('lang'))).toEqual([]);
+    expect(ids.filter((id) => id.includes('lang') && id !== 'no-hreflang')).toEqual([]);
+    // The page has no hreflang: only the advisory warning.
+    expect(result.issues.find((i) => i.id === 'no-hreflang')?.status).toBe('warning');
 
     // Readability in this language (Georgian: statistics only).
     expect(result.content.readability.language).toBe(sample.lang);

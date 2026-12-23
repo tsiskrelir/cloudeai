@@ -158,6 +158,7 @@ export function auditNav(r: AuditResult): NavGroup[] {
     { title: 'Crawling', items: [
       { id: 'sec-sitemap', label: 'Sitemap & structure', count: sitemapUrls ? `${sitemapUrls} URLs` : undefined },
       { id: 'sec-technical', label: 'Technical details' },
+      { id: 'sec-search-index', label: 'Indexed in Google / Bing' },
       { id: 'sec-international', label: 'Hreflang', count: langs ? `${langs} language${langs > 1 ? 's' : ''}` : undefined },
       { id: 'sec-links', label: 'Links', count: broken ? `${broken} broken` : undefined, alert: broken > 0 },
       { id: 'sec-security', label: 'Security' },

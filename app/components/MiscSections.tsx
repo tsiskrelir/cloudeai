@@ -6,6 +6,7 @@ import { COLORS, safeHref } from './constants';
 import { Section, CheckBadge } from './Section';
 import { SocialSignalsBlock, TechStackBlock } from './TechSocial';
 import { DonutChart } from './charts';
+import { IndexStatus } from './IndexStatus';
 import type { AuditResult } from './types';
 
 interface SectionProps {
@@ -510,8 +511,60 @@ export const SecuritySection = ({ results, expanded, setExpanded }: SectionProps
         <div className="text-sm text-gray-600">Protocol-relative</div>
       </div>
     </div>
+    <SecurityHeaders results={results} />
   </Section>
 );
+
+const HEADER_HINT: Record<string, string> = {
+  'Content-Security-Policy': 'Limits where scripts and frames may load from (XSS protection).',
+  'Strict-Transport-Security': 'Forces HTTPS for later visits.',
+  'X-Content-Type-Options': 'Stops browsers from guessing file types. Expected: nosniff.',
+  'X-Frame-Options': 'Stops framing by other sites (clickjacking).',
+  'Referrer-Policy': 'How much of the URL other sites receive.',
+  'Permissions-Policy': 'Turns off unused browser features.',
+};
+
+/** Each security header of the page's response, with its value or what is missing. */
+const SecurityHeaders = ({ results }: { results: AuditResult }) => {
+  const sec = results.security.securityHeaders;
+  if (!sec) return <p className="mt-4 mb-0 text-sm text-gray-500">Security headers were not checked: they need the live response (not available for pasted HTML).</p>;
+  const missing = new Set(sec.issues.map((x) => x.replace(/^Missing /, '')));
+  return (
+    <div className="mt-5">
+      <h4 className="m-0 mb-2 font-semibold text-gray-800">Security headers ({Object.keys(sec.headers).length - missing.size} of {Object.keys(sec.headers).length - (results.security.isHttps ? 0 : 1)} set)</h4>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm border-collapse">
+          <thead><tr className="text-left text-gray-600"><th scope="col" className="py-2 pr-3">Header</th><th scope="col" className="py-2 pr-3">Status</th><th scope="col" className="py-2">Value or purpose</th></tr></thead>
+          <tbody>
+            {Object.entries(sec.headers).map(([name, value]) => {
+              const notNeeded = !value && !missing.has(name);
+              return (
+                <tr key={name} className="border-t border-gray-200 align-top">
+                  <th scope="row" className="py-2 pr-3 text-left font-mono font-medium text-gray-800 whitespace-nowrap">{name}</th>
+                  <td className="py-2 pr-3 whitespace-nowrap">{value ? <span className="px-2 py-0.5 rounded text-xs bg-green-100 text-green-800">Set</span> : notNeeded ? <span className="px-2 py-0.5 rounded text-xs bg-gray-200 text-gray-600">Not needed</span> : <span className="px-2 py-0.5 rounded text-xs bg-yellow-100 text-yellow-800">Missing (warning)</span>}</td>
+                  <td className="py-2 text-gray-700 [overflow-wrap:anywhere]">{value ? <code className="text-xs">{value}</code> : notNeeded ? (name === 'X-Frame-Options' ? 'Covered by CSP frame-ancestors.' : 'Only applies over HTTPS.') : HEADER_HINT[name]}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+};
+
+/* ─── Search index (Google, Bing) ─────────────────────────────────────── */
+export const SearchIndexSection = ({ results, expanded, setExpanded }: SectionProps) => {
+  let host = '';
+  try { host = new URL(results.url).host; } catch { return null; }
+  if (!/^https?:/i.test(results.url)) return null;
+  return (
+    <Section title="Indexed in Google and Bing" id="search-index" expanded={expanded} setExpanded={setExpanded}>
+      <p className="mt-4 mb-3 text-sm text-gray-700">Whether Google and Bing show this page for a <code>site:</code> search, and roughly how many pages of the site they show. Technical blockers (noindex, robots.txt, canonical) are in Technical details.</p>
+      <IndexStatus url={results.url} host={host} />
+    </Section>
+  );
+};
 
 /* ─── International / Hreflang ───────────────────────────────────────── */
 type AlternateCheck = NonNullable<AuditResult['international']['cluster']>['alternates'][number];
@@ -529,9 +582,26 @@ function alternateStatus(a: AlternateCheck): { label: string; tone: 'ok' | 'bad'
 
 const TONES = { ok: 'bg-green-100 text-green-800', bad: 'bg-red-100 text-red-800', warn: 'bg-yellow-100 text-yellow-800', muted: 'bg-gray-200 text-gray-600' } as const;
 
+/** English name of a language code, without loading the language detector in the browser. */
+const langName = (code: string) => { try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) || code; } catch { return code; } };
+
 export const InternationalSection = ({ results, expanded, setExpanded }: SectionProps) => {
   const intl = results.international;
-  if (intl.hreflangs.length === 0) return null;
+  const langs = intl.contentLanguages ?? [];
+  const languageLine = langs.length ? (
+    <p className="mt-3 mb-0 text-sm text-gray-700">
+      Languages in the text: {langs.map((l) => `${langName(l.lang)} ${Math.round(l.share * 100)}%`).join(', ')}
+      <span className="text-gray-500"> (languages under 10% are ignored, so a few English terms do not count)</span>
+    </p>
+  ) : null;
+  if (intl.hreflangs.length === 0) {
+    return (
+      <Section title="Hreflang / International" icon={Icons.Languages} id="international" expanded={expanded} setExpanded={setExpanded} badge={<span className="px-2 py-0.5 bg-amber-100 text-amber-800 rounded-full text-sm">No hreflang</span>}>
+        <p className="mt-4 mb-0 text-sm text-gray-700">This page has no hreflang annotations. They are needed only when the page has versions in other languages or for other countries.</p>
+        {languageLine}
+      </Section>
+    );
+  }
   const cluster = intl.cluster;
   const resolveHref = (href: string) => { try { return new URL(href, results.url).href; } catch { return href; } };
   const checkFor = (h: { hreflang: string; href: string }) => cluster?.alternates.find((a) => a.codes.includes(h.hreflang) && a.href === resolveHref(h.href));
@@ -554,6 +624,10 @@ export const InternationalSection = ({ results, expanded, setExpanded }: Section
           );
         })}
       </div>
+      {languageLine}
+      {intl.nonIsoCodes && intl.nonIsoCodes.length > 0 && (
+        <ul className="mt-3 mb-0 pl-5 text-sm text-amber-800">{intl.nonIsoCodes.map((x) => <li key={x}>{x}</li>)}</ul>
+      )}
       <div className="mt-4 flex flex-wrap gap-3">
         <CheckBadge ok={intl.hasXDefault} label="x-default" />
         <CheckBadge ok={intl.hasSelfReference} label="Self-reference" />

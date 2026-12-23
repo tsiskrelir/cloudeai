@@ -36,7 +36,8 @@ describe('well-built pages produce no false positives', () => {
   for (const page of GOOD_PAGES) {
     it(page.file, async () => {
       const result = await runAudit(fixture(page.file), page.url);
-      const unexpected = result.issues.filter((i) => !page.acceptable.includes(i.id));
+      // 'no-hreflang' is an advisory warning on every page without hreflang (single-language sites can ignore it).
+      const unexpected = result.issues.filter((i) => !page.acceptable.includes(i.id) && i.id !== 'no-hreflang');
       expect(unexpected.map((i) => `${i.severity}: ${i.id} — ${i.issue}`)).toEqual([]);
       expect(result.accessibility.colorContrastIssues).toBe(0);
       expect(result.mobile.horizontalScrollRisk).toBe(false);

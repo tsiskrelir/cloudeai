@@ -23,6 +23,8 @@ export interface VisibilityRecord {
   /** What was seen: a note, a result snippet, or the provider's answer. */
   evidence?: string;
   source: 'manual' | 'provider';
+  /** For site: searches: the number of results the engine estimated (an estimate, not an index count). */
+  count?: number;
 }
 
 export const OUTCOME_LABEL: Record<VisibilityOutcome, string> = {
@@ -92,6 +94,19 @@ export function latest(records: VisibilityRecord[]): Map<string, VisibilityRecor
     if (!prev || prev.at < r.at) m.set(k, r);
   }
   return m;
+}
+
+/** Latest site:domain record for a host in one engine (the one holding the result estimate). */
+export function domainRecord(records: VisibilityRecord[], host: string, engine: VisibilityEngine): VisibilityRecord | null {
+  const url = `https://${host}/`;
+  return latest(records).get(`${url}\u0000${engine}\u0000domain-site`) ?? null;
+}
+
+/** "about 1,230" style label for a site: estimate. */
+export function countLabel(n: number | undefined): string {
+  if (n === undefined) return 'Not checked';
+  if (n === 0) return 'None shown';
+  return `About ${n.toLocaleString('en')}`;
 }
 
 /** Summary outcome of a URL in one engine: the most positive of its latest checks. */

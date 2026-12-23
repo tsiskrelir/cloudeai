@@ -1,9 +1,10 @@
 // lib/audit/analyzers/international.ts
-import { contradictsDeclared, baseLang } from '../../checks/language';
+import { contradictsDeclared, baseLang, sameLanguage } from '../../checks/language';
 import type { LanguageGuess } from '../../checks/language';
 import type { HreflangTag, InternationalData } from '../types';
 import { normalizeUrlForComparison } from '../shared';
 import { hreflangsFromLinkHeader } from '../../checks/hreflang';
+import { hreflangCodeProblem } from '../../checks/isoCodes';
 
 export function analyzeInternational(doc: Document, sourceUrl: string, canonicalHref: string | null, htmlLang: string | null, languageGuess: LanguageGuess, linkHeader?: string | null): InternationalData {
   // Google reads hreflang from <head> and from the HTTP Link header; both count.
@@ -61,6 +62,7 @@ export function analyzeInternational(doc: Document, sourceUrl: string, canonical
   const nonCanonicalHreflangs: string[] = [];
   const relative: string[] = [];
   const invalidCodes: string[] = [];
+  const nonIsoCodes: string[] = [];
   hreflangs.forEach((h) => {
     if (!/^https?:\/\//i.test(h.href)) relative.push(h.href || '(empty)');
     else {
@@ -74,10 +76,19 @@ export function analyzeInternational(doc: Document, sourceUrl: string, canonical
     }
     // Language (ISO 639-1), optional script, optional region (ISO 3166-1 alpha-2 or UN M.49). Case does not matter.
     if (h.hreflang.toLowerCase() !== 'x-default' && !/^[a-z]{2,3}(-[a-z]{4})?(-([a-z]{2}|\d{3}))?$/i.test(h.hreflang)) invalidCodes.push(h.hreflang || '(empty)');
+    else {
+      // Well-formed, but not a code Google supports (en-UK, jp, es-419, ...).
+      const problem = hreflangCodeProblem(h.hreflang);
+      if (problem && !nonIsoCodes.includes(problem)) nonIsoCodes.push(problem);
+    }
   });
   if (relative.length > 0) issues.push(`Hreflang must use absolute URLs: ${relative.slice(0, 3).join(', ')}`);
   if (invalidCodes.length > 0) issues.push(`Invalid hreflang code(s): ${invalidCodes.slice(0, 5).join(', ')}`);
 
-  return { hreflangs, hasXDefault, hasSelfReference, canonicalInHreflang, langMatchesHreflang, contentMatchesHreflang, selfHreflangLang, issues, duplicateHreflangs, nonCanonicalHreflangs };
+  // Share of the text written in the language the page's own hreflang (else <html lang>) declares.
+  const contentLanguages = languageGuess.shares ?? [];
+  const declaredForContent = selfHreflangLang ?? (hreflangs.length ? baseLang(htmlLang) : null);
+  const declaredShare = declaredForContent ? (contentLanguages.find((x) => sameLanguage(x.lang, declaredForContent))?.share ?? 0) : null;
+  return { hreflangs, hasXDefault, hasSelfReference, canonicalInHreflang, langMatchesHreflang, contentMatchesHreflang, selfHreflangLang, issues, duplicateHreflangs, nonCanonicalHreflangs, nonIsoCodes, contentLanguages, declaredForContent, declaredShare };
 }
 

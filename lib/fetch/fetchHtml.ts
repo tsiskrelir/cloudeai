@@ -182,6 +182,16 @@ export async function checkLinks(links: { href: string; text: string }[], concur
 // Security headers (from the page's own response)
 // --------------------
 
+/** What each security header does and a typical value, for the report. */
+export const SECURITY_HEADER_INFO: Record<string, { does: string; example: string }> = {
+  'Content-Security-Policy': { does: 'Limits where scripts, styles and frames may load from, which blocks most injected scripts (XSS).', example: "default-src 'self'; frame-ancestors 'self' (start with Content-Security-Policy-Report-Only to test)" },
+  'Strict-Transport-Security': { does: 'Tells browsers to use HTTPS only, so no one can downgrade a visit to HTTP.', example: 'max-age=31536000; includeSubDomains' },
+  'X-Content-Type-Options': { does: 'Stops browsers from guessing file types, which can turn an upload into a script.', example: 'nosniff' },
+  'X-Frame-Options': { does: 'Stops other sites from showing this page in a frame (clickjacking). CSP frame-ancestors does the same.', example: 'SAMEORIGIN' },
+  'Referrer-Policy': { does: 'Controls how much of the URL is sent to other sites when a visitor follows a link.', example: 'strict-origin-when-cross-origin' },
+  'Permissions-Policy': { does: 'Turns off browser features the site does not use (camera, microphone, location).', example: 'camera=(), microphone=(), geolocation=()' },
+};
+
 const SECURITY_HEADERS: Record<string, string> = {
   'content-security-policy': 'Content-Security-Policy',
   'strict-transport-security': 'Strict-Transport-Security',
