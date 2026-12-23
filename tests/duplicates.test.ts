@@ -170,3 +170,14 @@ describe('side-by-side comparison', () => {
     expect(rows.map((r) => r.status)).toEqual(['same', 'similar', 'only-a', 'only-b']);
   });
 });
+
+it('retains long substantive shared prose even if all four pages contain it', () => {
+  const common = Array.from({ length: 1000 }, (_, i) => 'sharedword' + i).join(' ');
+  const pages = Array.from({ length: 4 }, (_, i) => {
+    const unique = Array.from({ length: 60 }, (_, j) => 'unique' + i + 'word' + j).join(' ');
+    return { url: 'https://site.example/service/' + i, title: 'Service', wordCount: 1060, contentHash: hash(common + unique), passages: [{ t: common }, { t: unique }] };
+  });
+  const result = analyseDuplicates(pages);
+  expect(result.shared.find(x => x.text.startsWith('sharedword0'))?.kind).toBe('content');
+  expect(pairsAt(result, 0.85)).toHaveLength(6);
+});

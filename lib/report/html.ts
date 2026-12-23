@@ -67,7 +67,7 @@ export function reportToHtml(m: ReportModel): string {
     <div class="tile"><div class="muted small">Weighted for ${esc(pt?.label.toLowerCase() || 'this page')}</div><div class="big ${scoreClass(m.profileScore)}">${m.profileScore}</div><div class="muted small">Areas weighted by page type</div></div>
     <div class="tile"><div class="muted small">Scored issues</div><div style="margin-top:6px">${sev}</div></div>
     <div class="tile"><div class="muted small">Checks</div><div><strong>${cov.counts.passed}</strong> passed · <strong>${cov.counts.failed}</strong> failed · ${cov.counts.warning} warnings</div><div class="muted small">${cov.counts.inconclusive ? `${cov.counts.inconclusive} inconclusive · ` : ''}${cov.counts['not-tested']} not tested · ${cov.counts['not-applicable']} not applicable</div></div>
-  </div><p class="muted small">${esc(m.scoreRules)} The score measures detected problems, not ranking potential.</p></section>`);
+  </div><p class="muted small">${cov.assessment.percent == null ? 'Verification coverage unavailable.' : `Verification coverage: ${cov.assessment.percent}% (${cov.assessment.measured}/${cov.assessment.applicable}); ${cov.assessment.provisional ? 'provisional score' : 'all applicable checks assessed'}.`} ${esc(m.scoreRules)} The score measures detected problems, not ranking potential.</p></section>`);
 
   if (m.priorities.length) parts.push(`<section><h2>Fix first</h2><ul class="issues">${m.priorities.map(issue).join('')}</ul></section>`);
 
@@ -85,7 +85,7 @@ export function reportToHtml(m: ReportModel): string {
     parts.push(`<section><h2>All issues by area</h2>${m.issuesByArea.map((g) => `<h3>${esc(g.area)}${g.score != null ? ` <span class="${scoreClass(g.score)}">${g.score}</span>` : ''}</h3><ul class="issues">${g.issues.map(issue).join('')}</ul>`).join('')}</section>`);
   }
   if (m.recommendations.length) {
-    parts.push(`<section><h2>Recommendations (not scored)</h2><ul class="issues">${m.recommendations.map((i) => issue({ ...i, severity: i.severity })).join('')}</ul></section>`);
+    parts.push(`<section><h2>Warnings and recommendations</h2><ul class="issues">${m.recommendations.map((i) => issue({ ...i, severity: i.severity })).join('')}</ul></section>`);
   }
 
   if (ps) {

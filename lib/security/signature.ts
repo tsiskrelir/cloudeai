@@ -13,6 +13,7 @@
 //    from the same process (on Vercel: the same instance, so mostly not).
 
 import crypto from 'crypto';
+import { requireProductionSecurity } from './production';
 import { redisConfig } from '../storage/redis';
 
 let fallbackSecret: string | null = null;
@@ -51,11 +52,17 @@ export const ATTACHMENT_KEYS = ['pageSpeed', 'rendered'] as const;
 function digest(payload: Record<string, unknown>): string {
   const rest: Record<string, unknown> = { ...payload };
   delete rest.signature;
-  for (const key of ATTACHMENT_KEYS) delete rest[key];
+  // Only the audit envelope has optional separately signed attachments.
+  // The rendered snapshot itself is part of a render result and MUST be signed.
+  if (typeof rest.score === 'number' && Array.isArray(rest.issues)) {
+    for (const key of ATTACHMENT_KEYS) delete rest[key];
+    delete rest.reportMetrics; // derived export view, never trusted by the server
+  }
   return crypto.createHmac('sha256', getSecret()).update(JSON.stringify(rest)).digest('hex');
 }
 
 export function signResult<T extends object>(result: T): T & { signature: string } {
+  requireProductionSecurity();
   const signature = digest(result as Record<string, unknown>);
   return Object.assign(result, { signature });
 }
@@ -73,7 +80,7 @@ const sameTarget = (a: unknown, b: unknown) => {
   try {
     const x = new URL(String(a));
     const y = new URL(String(b));
-    return x.origin === y.origin && x.pathname.replace(/\/$/, '') === y.pathname.replace(/\/$/, '') && x.search === y.search;
+    return x.origin === y.origin && x.pathname === y.pathname && x.search === y.search;
   } catch {
     return false;
   }
@@ -89,8 +96,12 @@ export function verifyAttachments(audit: Record<string, unknown>): void {
   const ps = audit.pageSpeed;
   if (ps && typeof ps === 'object' && !Array.isArray(ps)) {
     const kept: Record<string, unknown> = {};
-    for (const strategy of ['mobile', 'desktop']) if (ok((ps as Record<string, unknown>)[strategy])) kept[strategy] = (ps as Record<string, unknown>)[strategy];
+    for (const strategy of ['mobile', 'desktop']) {
+      const entry = (ps as Record<string, unknown>)[strategy] as Record<string, unknown> | undefined;
+      if (entry && ok(entry) && entry.strategy === strategy && typeof entry.fetchedAt === 'string' && entry.result && typeof (entry.result as Record<string, unknown>).score === 'number') kept[strategy] = entry;
+    }
     if (Object.keys(kept).length) audit.pageSpeed = kept; else delete audit.pageSpeed;
   } else delete audit.pageSpeed;
-  if (!ok(audit.rendered)) delete audit.rendered;
+  const render = audit.rendered as Record<string, unknown> | undefined;
+  if (!render || !ok(render) || typeof render.fetchedAt !== 'string' || !render.rendered || typeof render.rendered !== 'object' || 'strategy' in render) delete audit.rendered;
 }

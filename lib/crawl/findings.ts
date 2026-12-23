@@ -1,6 +1,7 @@
 // lib/crawl/findings.ts
 // Turns a crawl and its analysis into a ranked list of findings, each with
 // the affected URLs as a table (also used for the CSV export).
+import type { HreflangReport } from './hreflang';
 import type { CrawlRecord } from './engine';
 import type { SiteAnalysis, LinkProblem } from './analyze';
 import type { ResourceCheck, ResourceKind } from './types';
@@ -10,7 +11,7 @@ import { PROBE_LABEL } from './soft404';
 import { ENGINE_STATUS_LABEL } from './engineStatus';
 
 export type FindingSeverity = 'critical' | 'high' | 'medium' | 'low' | 'advice';
-export type FindingGroup = 'links' | 'duplicates' | 'indexing' | 'content' | 'resources';
+export type FindingGroup = 'links' | 'duplicates' | 'indexing' | 'content' | 'resources' | 'international';
 
 export interface Finding {
   id: string;
@@ -34,7 +35,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 const verb = (n: number, one: string, many: string) => (n === 1 ? one : many);
 const linkRows = (list: LinkProblem[], withTarget = false) => list.map((p) => [p.from, p.to, p.anchor || '(no anchor text)', withTarget ? p.target ?? '' : String(p.status || '')]);
 
-export function buildFindings(records: CrawlRecord[], a: SiteAnalysis, resources: (ResourceCheck & { kind: ResourceKind; from: string[]; usedOn?: number })[], opts: { mode: 'spider' | 'sitemap' | 'list'; dup?: { result: ContentDuplicates; threshold: number } | null }): Finding[] {
+export function buildFindings(records: CrawlRecord[], a: SiteAnalysis, resources: (ResourceCheck & { kind: ResourceKind; from: string[]; usedOn?: number })[], opts: { mode: 'spider' | 'sitemap' | 'list'; dup?: { result: ContentDuplicates; threshold: number } | null; hreflang?: HreflangReport }): Finding[] {
   const out: Finding[] = [];
   const add = (f: Omit<Finding, 'count'> & { count?: number }) => { const count = f.count ?? f.rows.length; if (count > 0) out.push({ ...f, count }); };
   const rowOf = new Map(a.rows.map((r) => [r.url, r]));
@@ -42,6 +43,14 @@ export function buildFindings(records: CrawlRecord[], a: SiteAnalysis, resources
   const html = fetched.filter((r) => r.isHtml && r.status >= 200 && r.status < 300);
   const indexable = html.filter((r) => rowOf.get(r.key)?.indexable);
 
+  // Exact URL, language and target evidence, including unverified declarations.
+  for (const code of new Set(opts.hreflang?.problems.map(p => p.code) ?? [])) {
+    const problems = opts.hreflang!.problems.filter(p => p.code === code);
+    for (const severity of new Set(problems.map(p => p.severity))) {
+      const rows = problems.filter(p => p.severity === severity);
+      add({ id: 'hreflang-' + code + '-' + severity, severity, group: 'international', title: 'Hreflang: ' + code.replaceAll('-', ' '), fix: 'Review the source, language and target; use reciprocal, self-referencing, canonical indexable URLs. Verify unknown targets in an appropriate crawl.', why: 'Search engines can ignore inconsistent or invalid alternate-language declarations.', columns: ['Source URL', 'Language', 'Target URL', 'Evidence'], rows: rows.map(p => [p.page, p.lang, p.target, p.detail]) });
+    }
+  }
   // ---- status and indexing ----
   const server = fetched.filter((r) => r.status >= 500);
   add({ id: 'server-errors', severity: 'critical', group: 'indexing', title: `${plural(server.length, 'URL')} answer with a server error (5xx)`, fix: 'Check the server logs and fix the errors', why: 'Google slows down crawling of a site that returns server errors and drops URLs that keep failing.', columns: ['URL', 'Status'], rows: server.map((r) => [r.key, String(r.status)]) });

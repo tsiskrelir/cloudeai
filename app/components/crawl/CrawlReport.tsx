@@ -4,6 +4,8 @@ import React, { useMemo, useState } from 'react';
 import type { CrawlProgress, CrawlRecord, CrawlSettings, CrawlStartInfo } from '@/lib/crawl/engine';
 import { CRAWL_STATE_LABEL } from '@/lib/crawl/engine';
 import type { SiteAnalysis, UrlRow } from '@/lib/crawl/analyze';
+import type { HreflangReport } from '@/lib/crawl/hreflang';
+import { CrawlHistory } from './CrawlHistory';
 import type { Finding, FindingSeverity } from '@/lib/crawl/findings';
 import type { ExtractionRule, ExtractionValues } from '@/lib/crawl/extraction';
 import type { ResourceCheck, ResourceKind } from '@/lib/crawl/types';
@@ -19,7 +21,7 @@ import { ENGINES, ENGINE_LABEL, ENGINE_STATUS_LABEL } from '@/lib/crawl/engineSt
 import type { ContentDuplicates } from '@/lib/crawl/duplicates';
 import { pairCountAt } from '@/lib/crawl/duplicates';
 
-export type CrawlExport = 'urls' | 'links' | 'graphml' | 'duplicates' | 'duplicates-json' | 'visibility' | 'findings' | 'extraction' | 'resources' | 'json';
+export type CrawlExport = 'urls' | 'links' | 'graphml' | 'duplicates' | 'duplicates-json' | 'visibility' | 'findings' | 'extraction' | 'resources' | 'hreflang' | 'json';
 type Res = ResourceCheck & { kind: ResourceKind; from: string[]; usedOn?: number };
 
 /* ---------------------------------------------------------------- findings */
@@ -366,7 +368,7 @@ function SettingsUsed({ s, info }: { s: CrawlSettings; info: CrawlStartInfo | nu
 
 /* ---------------------------------------------------------------- the view */
 
-export function CrawlReport({ settings, info, records, rows, analysis, findings, resources, extraction, rules, progress, onStop, onResume, onHome, onExport, onAudit, keyOf, isInternal, dup, coverage, onRetryFailed, dupBusy, dupError, dupThreshold, onDupThreshold, complete }: {
+export function CrawlReport({ settings, info, records, rows, analysis, findings, resources, extraction, rules, progress, onStop, onResume, onHome, onExport, onAudit, keyOf, isInternal, dup, coverage, onRetryFailed, dupBusy, dupError, dupThreshold, onDupThreshold, complete, hreflang, runId }: {
   settings: CrawlSettings;
   info: CrawlStartInfo | null;
   records: Map<string, CrawlRecord>;
@@ -392,6 +394,8 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
   dupThreshold: number;
   onDupThreshold: (t: number) => void;
   complete: boolean;
+  hreflang: HreflangReport | null;
+  runId: string;
 }) {
   const [active, setActive] = useState('overview');
   const [menu, setMenu] = useState(false);
@@ -407,7 +411,7 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
 
   const nav: NavGroup[] = [
     { items: [{ id: 'overview', label: 'Overview' }, { id: 'findings', label: 'Issues found', count: fixCount, alert: fixCount > 0 }] },
-    { title: 'Crawl', items: [{ id: 'urls', label: 'All URLs', count: rows.length }, { id: 'resources', label: 'Files', count: resources.length || undefined }, { id: 'settings', label: 'Settings' }] },
+    { title: 'Crawl', items: [{ id: 'urls', label: 'All URLs', count: rows.length }, { id: 'resources', label: 'Files', count: resources.length || undefined }, { id: 'hreflang', label: 'Hreflang', count: hreflang?.problems.length || undefined }, { id: 'crawl-history', label: 'Crawl comparison' }, { id: 'settings', label: 'Settings' }] },
     { title: 'Crawl', items: [{ id: 'coverage', label: 'Coverage', count: coverage ? coverage.counts.failed + coverage.counts.skipped || undefined : undefined, alert: !!coverage && coverage.state !== 'complete' && coverage.state !== 'running' }] }, { title: 'Indexing', items: [{ id: 'search-visibility', label: 'Search visibility' }, { id: 'indexability', label: 'Indexability', count: analysis?.indexability.conflicts.length || undefined, alert: !!analysis && (analysis.indexability.soft404.length > 0 || ['soft-404', 'redirect-home', 'redirect'].includes(analysis.indexability.missingPages.verdict)) }] },
     { title: 'Site structure', items: [{ id: 'linking', label: 'Internal linking' }, ...(analysis?.internal.orphans.length ? [{ id: 'finding-orphans', label: 'Orphan pages', count: analysis.internal.orphans.length, alert: true }] : []), { id: 'linkgraph', label: 'Link graph' }, { id: 'links', label: 'All links' }, { id: 'anchors', label: 'Anchor texts' }] },
     { title: 'Content', items: [{ id: 'duplicate-content', label: 'Duplicate content', count: dup ? pairCountAt(dup, dupThreshold) || undefined : undefined }, { id: 'duplicates', label: 'Duplicate overview', count: findings.filter((f) => f.group === 'duplicates').reduce((n, f) => n + (f.severity === 'advice' ? 0 : 1), 0) || undefined }, { id: 'extraction', label: 'Custom extraction', count: rules.length ? `${rules.length} rule${rules.length > 1 ? 's' : ''}` : undefined }] },
@@ -445,7 +449,7 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
             </button>
             {menu && (
               <div role="menu" className="absolute z-20 right-0 top-[52px] min-w-[220px] p-1.5 bg-white border border-line-strong rounded-[10px] shadow-[0_16px_32px_-12px_rgba(11,20,64,0.35)] flex flex-col">
-                {([['urls', 'URLs (CSV)'], ['links', 'All links (CSV)'], ['duplicates', 'Duplicate content (CSV)'], ['duplicates-json', 'Duplicate content (JSON)'], ['graphml', 'Link graph (GraphML)'], ['findings', 'Issues (CSV)'], ['extraction', 'Extracted data (CSV)'], ['resources', 'Files (CSV)'], ['json', 'Everything (JSON)']] as [CrawlExport, string][])
+                {([['urls', 'URLs (CSV)'], ['links', 'All links (CSV)'], ['duplicates', 'Duplicate content (CSV)'], ['duplicates-json', 'Duplicate content (JSON)'], ['graphml', 'Link graph (GraphML)'], ['findings', 'Issues (CSV)'], ['hreflang', 'Hreflang (CSV)'], ['extraction', 'Extracted data (CSV)'], ['resources', 'Files (CSV)'], ['json', 'Everything (JSON)']] as [CrawlExport, string][])
                   .filter(([k]) => (k !== 'extraction' || rules.length) && (!k.startsWith('duplicates') || dup)).map(([k, l]) => (
                     <button key={k} role="menuitem" type="button" onClick={() => { setMenu(false); onExport(k); }} className="min-h-[44px] px-3 text-left bg-transparent border-0 rounded-md text-ink font-medium text-[15px] hover:bg-[#E3E8F5] cursor-pointer">{l}</button>
                   ))}
@@ -483,6 +487,13 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
           </section>
 
           {analysis && <Findings findings={findings} />}
+          {hreflang && <section id="hreflang" className="scroll-mt-4">
+            <H2>Site-wide hreflang validation</H2>
+            <p>{hreflang.pages} source URLs · {hreflang.declarations} declarations · {hreflang.verified} reciprocal targets observed · {hreflang.unverified} unverified declarations.</p>
+            <p className="text-ink-muted">HTML, HTTP Link headers and loaded XML sitemaps. External, blocked and uncrawled targets are not requested beyond the selected crawl scope. See Issues found for exact source and target URLs, language codes and errors.</p>
+            <button type="button" className="underline" onClick={() => onExport('hreflang')}>Export all declarations and findings (CSV)</button>
+          </section>}
+          {analysis && <CrawlHistory runId={runId} settings={settings} info={info} rows={rows} records={records} findings={findings} coverage={coverage} running={running} />}
           <UrlTable rows={rows} records={records} extraction={extraction} rules={rules} onAudit={onAudit} />
           {coverage && <CrawlCoverage c={coverage} onRetry={onRetryFailed} busy={running} />}
           {analysis && <Indexability a={analysis} />}

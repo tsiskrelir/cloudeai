@@ -49,8 +49,8 @@ const FIELD_SCORE = { good: 100, 'needs-improvement': 65, poor: 35 } as const;
 
 /** Performance from PageSpeed (mobile, as Google indexes mobile-first): real users if known, else the lab score. */
 export function pageSpeedScore(result: Pick<AuditResult, 'pageSpeed'>): { score: number; basis: string } | null {
-  const run = result.pageSpeed?.mobile ?? result.pageSpeed?.desktop;
-  if (!run || run.result.error) return null;
+  const run = [result.pageSpeed?.mobile, result.pageSpeed?.desktop].find(r => r && !r.result.error);
+  if (!run) return null;
   const field = run.result.fieldData;
   if (field?.overall) return { score: FIELD_SCORE[field.overall], basis: `real-user Core Web Vitals ${field.overall === 'good' ? 'passed' : 'not passed'} (${run.strategy})` };
   return { score: run.result.score, basis: `Lighthouse lab score ${run.result.score} (${run.strategy})` };

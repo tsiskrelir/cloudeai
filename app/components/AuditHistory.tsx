@@ -1,4 +1,5 @@
 'use client';
+import { effectiveScore } from '@/lib/audit/attachments';
 
 import React from 'react';
 import type { AuditResult } from './types';
@@ -43,7 +44,7 @@ export const AuditHistory = ({ auditHistory, clearHistory, loadHistoryEntry, cop
             const selected = isSelected(entry);
             return (
               <li key={`${entry.url}-${entry.timestamp}-${i}`} className={`border-b border-line-strong py-4 flex flex-wrap items-center gap-x-5 gap-y-3 ${selected ? 'bg-[#EAF9FF]' : ''}`}>
-                <div className="font-display font-bold text-[32px] leading-none tabular-nums" style={{ fontStretch: '115%' }}>{entry.score}<span className="text-[15px] font-medium text-ink-muted"> / 100</span></div>
+                <div className="font-display font-bold text-[32px] leading-none tabular-nums" style={{ fontStretch: '115%' }}>{effectiveScore(entry)}<span className="text-[15px] font-medium text-ink-muted"> / 100</span></div>
                 <div className="flex-[1_1_200px] min-w-0">
                   <a href="#" onClick={(e) => { e.preventDefault(); loadHistoryEntry(entry); }} className="font-semibold [overflow-wrap:anywhere]">{entry.url}</a>
                   <div className="text-[14px] text-ink-muted">{when(entry.timestamp)}</div>

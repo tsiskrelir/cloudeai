@@ -7,6 +7,9 @@
 // does not answer, the counters live in this process's memory: right for one
 // PM2/Node server, and only a loose per-instance limit on Vercel.
 
+import { isIP } from 'node:net';
+import { createHash } from 'node:crypto';
+import { requireProductionSecurity, strictSecurity, SecurityUnavailable } from './production';
 import type { NextRequest } from 'next/server';
 import { NextResponse } from 'next/server';
 import { redisCommand, redisConfig } from '../storage/redis';
@@ -31,11 +34,11 @@ export function getClientIp(request: NextRequest): string {
     const xff = request.headers.get('x-forwarded-for');
     if (xff) {
       const parts = xff.split(',').map((p) => p.trim()).filter(Boolean);
-      const ip = parts[Math.max(0, parts.length - hops)];
-      if (ip) return ip;
+      const ip = parts.length >= hops ? parts[parts.length - hops] : '';
+      if (isIP(ip)) return ip;
     }
     const realIp = request.headers.get('x-real-ip');
-    if (realIp) return realIp.trim();
+    if (hops === 1 && realIp && isIP(realIp.trim())) return realIp.trim();
   }
   return 'unknown';
 }
@@ -79,15 +82,18 @@ let redisFailureLogged = 0;
  * outage of the store never takes the API down with it.
  */
 export async function hitSharedRateLimit(key: string, limit: number, windowMs: number): Promise<boolean> {
+  requireProductionSecurity();
   if (!redisConfig()) return hitRateLimit(key, limit, windowMs);
   try {
     const count = await redisCommand(['EVAL', RATE_LIMIT_SCRIPT, 1, `rl:${key}`, windowMs], 1500);
-    return Number(count) <= limit;
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 1) throw new Error('Invalid rate limit counter');
+    return count <= limit;
   } catch (error) {
+    if (strictSecurity()) throw new SecurityUnavailable();
     const now = Date.now();
     if (now - redisFailureLogged > 60_000) {
       redisFailureLogged = now;
-      console.error('[rateLimit] Redis unavailable, using in-memory limits:', error);
+      console.error('[rateLimit] Redis unavailable, using in-memory limits');
     }
     return hitRateLimit(key, limit, windowMs);
   }
@@ -104,10 +110,20 @@ export async function rateLimit(
   windowMs = 60_000
 ): Promise<NextResponse | null> {
   const ip = getClientIp(request);
-  if (await hitSharedRateLimit(`${name}:${ip}`, limit, windowMs)) {
-    if (!['audit', 'crawl', 'crawlpages', 'sitemap', 'pagespeed', 'render'].includes(name)) return null;
+  const client = createHash('sha256').update(ip).digest('hex').slice(0, 32);
+  try {
+  if (await hitSharedRateLimit(`${name}:${client}`, limit, windowMs)) {
+    if (name === 'share-create') {
+      if (await hitSharedRateLimit('share-global', 60, 60_000)) return null;
+    } else if (!['audit', 'crawl', 'crawlpages', 'crawlprobe', 'sitemap', 'pagespeed', 'render', 'visibility'].includes(name)) return null;
+    else {
     // Site crawls send many small batches; they have their own global ceiling so they do not starve single audits.
     if (name === 'crawlpages' ? await hitSharedRateLimit('crawl-global', 150, 60_000) : await hitSharedRateLimit('outbound-global', 60, 60_000)) return null;
+    }
+  }
+  } catch (error) {
+    if (!(error instanceof SecurityUnavailable)) throw error;
+    return NextResponse.json({ error: 'Service temporarily unavailable: security infrastructure is not ready.' }, { status: 503, headers: { 'Retry-After': '60', 'Cache-Control': 'no-store' } });
   }
   return NextResponse.json(
     { error: 'Too many requests. Please wait a minute and try again.' },

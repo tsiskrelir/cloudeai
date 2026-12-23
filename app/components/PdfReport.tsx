@@ -126,7 +126,7 @@ export const PdfReport = ({ result }: { result: AuditResult }) => {
           </View>
         </View>
         <Text style={[s.small, s.muted, { marginTop: 6 }]}>
-          Checks: {cov.counts.passed} passed, {cov.counts.failed} failed, {cov.counts.warning} warnings, {cov.counts.inconclusive ? `${cov.counts.inconclusive} inconclusive, ` : ''}{cov.counts['not-tested']} not tested, {cov.counts['not-applicable']} not applicable. {m.scoreRules}
+          Checks: {cov.counts.passed} passed, {cov.counts.failed} failed, {cov.counts.warning} warnings, {cov.counts.inconclusive ? `${cov.counts.inconclusive} inconclusive, ` : ''}{cov.counts['not-tested']} not tested, {cov.counts['not-applicable']} not applicable. Verification coverage: {cov.assessment.percent == null ? 'unavailable' : cov.assessment.percent + '%'}{cov.assessment.provisional ? ' (provisional score)' : ''}. {m.scoreRules}
         </Text>
 
         {m.priorities.length > 0 && <Text style={s.h2}>Fix first</Text>}
@@ -177,7 +177,7 @@ export const PdfReport = ({ result }: { result: AuditResult }) => {
               {g.issues.map((i, k) => <Issue key={k} i={i} />)}
             </View>
           ))}
-          {m.recommendations.length > 0 && <Text style={s.h2} minPresenceAhead={60}>Recommendations (not scored)</Text>}
+          {m.recommendations.length > 0 && <Text style={s.h2} minPresenceAhead={60}>Warnings and recommendations</Text>}
           {m.recommendations.map((i, k) => <Issue key={`r${k}`} i={i} />)}
           <Footer url={m.url} />
         </Page>

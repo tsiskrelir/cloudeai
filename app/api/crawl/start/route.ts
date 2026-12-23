@@ -66,12 +66,12 @@ async function handlePost(request: NextRequest) {
   }
   const parsed = robots.content ? parseRobotsTxt(robots.content) : null;
 
-  let sitemap: { urls: string[]; files: string[]; truncated: boolean; errors: string[] } | null = null;
+  let sitemap: CrawlStartInfo['sitemap'] = null;
   if (body.sitemaps === true) {
     const declared = parsed?.sitemaps ?? [];
     const own = typeof body.sitemapUrl === 'string' && body.sitemapUrl.trim() ? [body.sitemapUrl.trim()] : [];
     const info = await loadSitemaps(start.origin, own.length ? own : declared, { fallback: !own.length, maxFiles: 15, maxUrls: 10_000, timeBudgetMs: 35_000, headersFor: (u) => headersFor(u, config) });
-    sitemap = { urls: info.urls.slice(0, 10_000), files: info.files, truncated: info.truncated, errors: info.errors.slice(0, 10) };
+    sitemap = { urls: info.urls.slice(0, 10_000), files: info.files, truncated: info.truncated, errors: info.errors.slice(0, 10), alternates: info.alternates, alternatesTruncated: info.alternatesTruncated };
   }
 
   // The missing-page test (soft 404) runs separately: /api/crawl/probe.

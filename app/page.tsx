@@ -4,7 +4,7 @@ import { APP_VERSION } from '@/lib/audit/version';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { PageSpeedSection } from './components/PageSpeedSection';
 import { RenderedSection } from './components/RenderedSection';
-import { effectiveChecks } from '@/lib/audit/attachments';
+import { effectiveChecks, effectiveScore, effectiveSummary, auditCoverage, auditMetrics } from '@/lib/audit/attachments';
 import { effectiveIssues } from '@/lib/audit/renderIssues';
 import { buildReportModel } from '@/lib/report/model';
 import { reportToHtml } from '@/lib/report/html';
@@ -232,13 +232,13 @@ export default function SEOChecker() {
   const exportData = (format: 'json' | 'csv' | 'html') => {
     if (!results) return;
     if (format === 'json') {
-      const blob = new Blob([JSON.stringify(results, null, 2)], { type: 'application/json' });
+      const blob = new Blob([JSON.stringify({ ...results, reportMetrics: auditMetrics(results) }, null, 2)], { type: 'application/json' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
       a.download = reportFilename(results, 'json'); a.click();
     } else if (format === 'csv') {
-      const rows = [['Category', 'Issue', 'Severity', 'Location', 'Fix', 'Verification status', 'Audit URL', 'Version']];
-      effectiveIssues(results).forEach(i => rows.push([i.category, i.issue, i.severity, i.location, i.fix, i.status || 'failed', results.url, results.version || 'legacy']));
-      effectiveChecks(results).filter(c => !c.id.startsWith('finding-')).forEach(c => rows.push(['Verification', c.label, '', '', c.evidence, c.status, results.url, results.version || 'legacy']));
+      const rows = [['Category', 'Issue', 'Severity', 'Location', 'Fix', 'Verification status', 'Audit URL', 'Version', 'Effective score', 'Verification coverage %']];
+      effectiveIssues(results).forEach(i => rows.push([i.category, i.issue, i.severity, i.location, i.fix, i.status || 'failed', results.url, results.version || 'legacy', String(effectiveScore(results)), String(auditCoverage(results).percent ?? '')]));
+      effectiveChecks(results).filter(c => !c.id.startsWith('finding-')).forEach(c => rows.push(['Verification', c.label, '', '', c.evidence, c.status, results.url, results.version || 'legacy', String(effectiveScore(results)), String(auditCoverage(results).percent ?? '')]));
       const csv = toCsv(rows);
       const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
       const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
@@ -348,14 +348,14 @@ export default function SEOChecker() {
     const header = ['URL', 'Score', 'Date', 'Critical', 'High', 'Medium', 'Low', 'Total Checks', 'Passed'];
     const rows = auditHistory.map(e => [
       e.url,
-      String(e.score),
+      String(effectiveScore(e)),
       new Date(e.timestamp).toLocaleString(),
-      String(e.summary.criticalIssues),
-      String(e.summary.highIssues),
-      String(e.summary.mediumIssues),
-      String(e.summary.lowIssues),
-      String(e.summary.totalChecks),
-      String(e.summary.passedChecks),
+      String(effectiveSummary(e).criticalIssues),
+      String(effectiveSummary(e).highIssues),
+      String(effectiveSummary(e).mediumIssues),
+      String(effectiveSummary(e).lowIssues),
+      String(effectiveSummary(e).totalChecks),
+      String(effectiveSummary(e).passedChecks),
     ]);
     const csv = toCsv([header, ...rows]);
     const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' });
@@ -533,6 +533,8 @@ export default function SEOChecker() {
         dupThreshold={crawl.dupThreshold}
         onDupThreshold={crawl.setDupThreshold}
         complete={!!crawl.engine?.complete}
+        hreflang={crawl.hreflang}
+        runId={crawl.engine?.runId ?? ""}
       />
     );
   }
@@ -626,7 +628,7 @@ export default function SEOChecker() {
                     {multiResults.map((r, i) => (
                       <button key={i} type="button" onClick={() => setResults(r)} aria-pressed={results.url === r.url}
                         className={`min-h-[40px] px-3 rounded-lg border text-[14px] font-medium cursor-pointer ${results.url === r.url ? 'bg-ink text-white border-ink' : 'bg-white text-ink border-line-button'}`}>
-                        {(() => { try { return new URL(r.url).pathname; } catch { return r.url; } })()} <span className="opacity-70">{r.score}</span>
+                        {(() => { try { return new URL(r.url).pathname; } catch { return r.url; } })()} <span className="opacity-70">{effectiveScore(r)}</span>
                       </button>
                     ))}
                   </div>

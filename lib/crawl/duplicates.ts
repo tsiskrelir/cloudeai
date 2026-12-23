@@ -142,14 +142,14 @@ export function analyseDuplicates(input: DupInputPage[], options: DupOptions = {
   // ---- passages shared verbatim across pages ----
   const sectionSize = new Map<string, number>();
   for (const p of input) sectionSize.set(sectionOf(p.url), (sectionSize.get(sectionOf(p.url)) ?? 0) + 1);
-  const occ = new Map<string, { text: string; urls: Set<string>; spec: boolean; words: number }>();
+  const occ = new Map<string, { text: string; urls: Set<string>; tags: Set<string>; words: number }>();
   for (const p of input) {
     for (const ps of p.passages ?? []) {
       if (ps.k === 'teaser') continue;
       const k = passageKey(ps.t);
-      const e = occ.get(k) ?? { text: ps.t, urls: new Set<string>(), spec: false, words: ps.t.split(' ').length };
+      const e = occ.get(k) ?? { text: ps.t, urls: new Set<string>(), tags: new Set<string>(), words: ps.t.split(' ').length };
       e.urls.add(p.url);
-      if (ps.k === 'spec') e.spec = true;
+      e.tags.add(ps.k ?? 'content');
       occ.set(k, e);
     }
   }
@@ -162,8 +162,13 @@ export function analyseDuplicates(input: DupInputPage[], options: DupOptions = {
     const bySection = new Map<string, number>();
     for (const u of e.urls) bySection.set(sectionOf(u), (bySection.get(sectionOf(u)) ?? 0) + 1);
     const sectionShare = Math.max(...[...bySection].map(([s, c]) => ((sectionSize.get(s) ?? 0) >= 4 ? c / sectionSize.get(s)! : 0)));
-    const template = n >= 3 && (sectionShare >= 0.5 || (total >= 6 && n / total >= 0.3) || e.words < 6);
-    const kind: SharedKind = e.spec ? 'spec' : LEGAL.test(e.text) && e.words >= 8 ? 'legal' : template ? 'template' : 'content';
+    const frequent = n >= 3 && (sectionShare >= 0.5 || (total >= 6 && n / total >= 0.3));
+    // Repetition is evidence of duplication, not of boilerplate. Require explicit
+    // markup evidence in every occurrence; never erase substantive shared prose.
+    const tagged = (tag: string) => e.tags.size === 1 && e.tags.has(tag);
+    const kind: SharedKind = tagged('spec') && e.words <= 40 ? 'spec'
+      : tagged('legal') && LEGAL.test(e.text) && e.words <= 200 ? 'legal'
+      : tagged('template') && frequent && e.words <= 100 ? 'template' : 'content';
     if (kind !== 'content') boilerplate.add(key);
     if (e.words >= 8) shared.push({ text: e.text.slice(0, 400), key, kind, urls: [...e.urls] });
   }
@@ -259,6 +264,7 @@ export function analyseDuplicates(input: DupInputPage[], options: DupOptions = {
 
   const compared = Object.values(pages).filter((p) => p.compared).length;
   const skipped = total - compared;
+  notes.push('Boilerplate exclusion requires repeated, structurally marked template, legal or specification text. Repetition alone never excludes main content.');
   if (skipped) notes.push(`${skipped} of ${total} pages were not compared for near duplicates (too little main content of their own); see the coverage list.`);
   if (truncatedPages) notes.push(`${truncatedPages} long page${truncatedPages === 1 ? ' was' : 's were'} compared on their first ${PASSAGE_WORDS} words of main content.`);
   if (estimated) notes.push(`${estimated.toLocaleString('en')} candidate pairs were scored with the MinHash estimate (about ±5 %) because the exact-comparison budget of ${opt.maxVerify.toLocaleString('en')} pairs was used up.`);

@@ -55,7 +55,7 @@ describe('signed attachments', () => {
   it('keeps signed runs for this URL and drops forged or foreign ones', () => {
     const a = audit();
     const forged = { ...run('https://example.org/page/'), result: { ...run('https://example.org/page/').result, score: 100 } };
-    a.pageSpeed = { mobile: run('https://example.org/page'), desktop: forged };
+    a.pageSpeed = { mobile: run('https://example.org/page/'), desktop: forged };
     a.rendered = { url: 'https://example.org/page/', signature: 'f'.repeat(64) };
     verifyAttachments(a);
     expect(Object.keys(a.pageSpeed as object)).toEqual(['mobile']);

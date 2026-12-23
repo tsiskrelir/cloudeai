@@ -5,9 +5,8 @@
 // data and no browser APIs, so it is unit-tested and runs anywhere.
 import type { AuditIssue, AuditResult, CategoryScore, CheckStatus, RenderDifference, Severity, VerificationCheck } from '../audit/types';
 import { categoryOf, computeCategoryScores, profileScore, CATEGORY_LABELS } from '../audit/categories';
-import { effectiveChecks, effectiveSummary } from '../audit/attachments';
+import { effectiveChecks, effectiveSummary, effectiveScore, auditCoverage, EFFECTIVE_SCORE_RULES } from '../audit/attachments';
 import { effectiveIssues } from '../audit/renderIssues';
-import { SCORE_RULES } from '../audit/score';
 
 export const SEVERITY_ORDER: Severity[] = ['critical', 'high', 'medium', 'low'];
 const SEVERITY_POINTS: Record<Severity, number> = { critical: 15, high: 8, medium: 4, low: 1 };
@@ -48,9 +47,9 @@ export interface ReportModel {
   priorities: ReportIssue[];
   /** All scored issues, by area. */
   issuesByArea: { area: string; score: number | null; issues: ReportIssue[] }[];
-  /** Unscored recommendations. */
+  /** Warnings and unscored page-type recommendations. */
   recommendations: ReportIssue[];
-  coverage: { counts: Record<CheckStatus, number>; notTested: VerificationCheck[]; failed: VerificationCheck[]; warnings: VerificationCheck[] };
+  coverage: { assessment: ReturnType<typeof auditCoverage>; counts: Record<CheckStatus, number>; notTested: VerificationCheck[]; failed: VerificationCheck[]; warnings: VerificationCheck[] };
   keyFacts: ReportMetric[];
   canonical: ReportMetric[];
   pageSpeed: { strategy: string; testedAt: string; verdict: string; field: ReportMetric[]; lab: ReportMetric[]; categories: ReportMetric[]; opportunities: string[]; lcpElement?: string | null } | { error: string } | null;
@@ -181,9 +180,9 @@ export function buildReportModel(result: AuditResult): ReportModel {
     date: when(result.timestamp),
     version: result.version || 'legacy',
     source: result.fetchMethod === 'html' ? 'Pasted HTML (network checks not run)' : 'Fetched from the live URL',
-    score: result.score,
-    scoreLabel: scoreLabel(result.score),
-    scoreRules: SCORE_RULES,
+    score: effectiveScore(result),
+    scoreLabel: scoreLabel(effectiveScore(result)),
+    scoreRules: EFFECTIVE_SCORE_RULES,
     profileScore: profileScore(categories),
     pageType: pt ? { label: pt.label, confidence: pt.confidence, focus: pt.focus, evidence: pt.evidence, expectations: pt.expectations.map((e) => ({ label: e.label, met: e.met, ...(e.detail ? { detail: e.detail } : {}) })) } : null,
     siteProfiles: (result.siteProfile?.profiles ?? []).map((p) => ({ label: p.label, reason: p.reason, considerations: p.considerations })),
@@ -193,6 +192,7 @@ export function buildReportModel(result: AuditResult): ReportModel {
     issuesByArea,
     recommendations: issues.filter((i) => i.status === 'warning').map(toReportIssue),
     coverage: {
+      assessment: auditCoverage(result),
       counts,
       notTested: checks.filter((x) => x.status === 'not-tested'),
       failed: checks.filter((x) => x.status === 'failed' && !x.id.startsWith('finding-')),
