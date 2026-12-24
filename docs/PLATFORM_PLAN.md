@@ -90,7 +90,7 @@ external accounts or credentials are configured, not verified live).
 | 0 | Review, baseline, this plan | done |
 | 1a | Site health score engine, dashboard, score in history and exports, issue states | done |
 | 1b | Private cache isolation, URL Inspection verdict enum | done |
-| 1c | PostgreSQL schema, migrations, data layer, object storage | planned |
+| 1c | PostgreSQL schema, migrations, data layer, artifact storage | done (object store not connected; see DATABASE.md) |
 | 1d | Accounts, workspaces, projects, persistent crawl history and comparison, issue states | planned |
 | 2 | Background crawl worker, checkpoints, pause/resume/cancel, larger crawls | planned |
 | 3 | GSC, GA4, Bing per-user OAuth; performance and analytics reports; unified URL model; priority score | planned |

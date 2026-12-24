@@ -10,6 +10,18 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
+    # Database integration tests (tests/db.test.ts) run against this server.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: app
+          POSTGRES_PASSWORD: app
+          POSTGRES_DB: seo_test
+        ports: [ "5432:5432" ]
+        options: >-
+          --health-cmd "pg_isready -U app" --health-interval 5s --health-timeout 5s --health-retries 10
+
     strategy:
       matrix:
         node-version: [22.x, 24.x]
@@ -26,6 +38,8 @@ jobs:
     - run: npm ci
     - run: npm run typecheck
     - run: npm test
+      env:
+        TEST_DATABASE_URL: postgresql://app:app@localhost:5432/seo_test
     - run: npm run build
     # Vercel's function runtime cannot require() ES modules. jsdom is loaded with
     # require(), so its whole dependency tree must be CommonJS.
