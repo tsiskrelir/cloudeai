@@ -90,8 +90,10 @@ Environment Variables). Nothing is scraped; both services are used read-only.
    access key is entered.
 
 The URL Inspection API allows 2,000 inspections a day and 600 a minute per
-property. Verdicts PASS and PARTIAL count as indexed, FAIL and NEUTRAL
-(excluded) as not indexed. The report also shows the coverage state, last
+property. Only the verdict PASS counts as indexed; FAIL (error) and NEUTRAL
+(excluded) count as not indexed. PARTIAL is reserved by Google and no longer
+used, and VERDICT_UNSPECIFIED says nothing: both are shown as unknown, never
+as indexed. The raw verdict is kept with each result. The report also shows the coverage state, last
 crawl, Google-selected and declared canonical, robots.txt, fetch state,
 sitemaps and a link to the inspection in Search Console.
 
@@ -116,7 +118,15 @@ crawl data. It never claims "not indexed" for Bing.
   Google-chosen other canonical, the coverage states, filters, and CSV.
 
 Answers are cached on the server for 12 hours (Redis when configured, else
-memory) and kept in the browser. Credentials never reach the browser,
+memory) and kept in the browser. Cache keys (`lib/integrations/privateCache.ts`)
+are hashes of provider, workspace, connection (the credential identity, never
+the secret), property, URL and every request parameter, so one connection's
+data can never be served to another; the property is resolved and checked
+before the cache is read. Per-user connections (Phase 3) use the same cache
+with their workspace and connection ids, and disconnecting clears all of a
+connection's entries. The shared access key is the private-installation mode
+only: it will be replaced by per-user sign-in and OAuth for public
+multi-user use. Credentials never reach the browser,
 reports, logs or exports; `/api/health` only says whether each service is
 configured. The access key is kept in the browser tab (or on the device when
 the user ticks *Remember*). Verified against the live endpoints with invalid

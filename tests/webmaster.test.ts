@@ -67,6 +67,9 @@ describe('mapping', () => {
     expect(r.verdict).toBe('indexed');
     expect(r.link).toBe('https://search.google.com/x');
     expect(fromGoogle('u', 'p', { inspectionResult: { indexStatusResult: { verdict: 'NEUTRAL', coverageState: 'Crawled - currently not indexed' } } }).verdict).toBe('not-indexed');
+    // PARTIAL is reserved and no longer used by Google: never treated as indexed.
+    expect(fromGoogle('u', 'p', { inspectionResult: { indexStatusResult: { verdict: 'PARTIAL' } } })).toMatchObject({ verdict: 'unknown', rawVerdict: 'PARTIAL' });
+    expect(fromGoogle('u', 'p', { inspectionResult: { indexStatusResult: { verdict: 'FAIL', coverageState: 'Server error (5xx)' } } }).verdict).toBe('not-indexed');
     expect(fromGoogle('u', 'p', { inspectionResult: { indexStatusResult: { verdict: 'VERDICT_UNSPECIFIED', lastCrawlTime: '1970-01-01T00:00:00Z' } } })).toMatchObject({ verdict: 'unknown', lastCrawl: null });
   });
   it('claims Bing indexing only from impressions', () => {
