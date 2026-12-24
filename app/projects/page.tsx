@@ -5,6 +5,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api, useMe, signInHref, type ProjectInfo } from '../components/account/api';
 import { AccountMenu } from '../components/account/AccountMenu';
 import { BackgroundCrawls } from '../components/account/BackgroundCrawls';
+import { Integrations } from '../components/account/Integrations';
 import { BrandMark, BrandWord, btn, H2 } from '../components/shell/Brand';
 import { card, Url, Paged, useTip } from '../components/crawl/ui';
 import { compareCrawls, compareHealth, type HistoricCrawl } from '@/lib/crawl/history';
@@ -206,6 +207,8 @@ function ProjectView({ id, onGone }: { id: string; onGone: () => void }) {
         </div>
       )}
       {loaded && pair && pair[0] !== pair[1] && <Comparison project={project} a={loaded[0]} b={loaded[1]} accepted={accepted} onAccept={(i, on) => void accept(i, on)} />}
+
+      <Integrations projectId={project.id} workspaceId={project.workspaceId} startUrl={project.startUrl} edit={edit} />
     </div>
   );
 }

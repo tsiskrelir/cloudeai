@@ -13,6 +13,7 @@
 import { createSign, timingSafeEqual, createHash } from 'node:crypto';
 import { hitSharedRateLimit } from '../security/rateLimit';
 import { privateCacheGet, privateCacheSet, clearPrivateMemoryCache, hash, type PrivateCacheScope } from './privateCache';
+import { accountsStatus } from '../auth/config';
 
 /** Environment variables (process.env, or a plain object in tests). */
 type Env = Record<string, string | undefined>;
@@ -88,17 +89,22 @@ export function serviceAccount(env: Env = process.env): ServiceAccount | null {
 
 const list = (v: string | undefined) => (v || '').split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
 
-export type AccessMode = 'key' | 'public' | 'locked';
+export type AccessMode = 'key' | 'public' | 'locked' | 'per-user';
 
 export interface WebmasterStatus {
   google: { configured: boolean; account: string | null; pinnedProperties: number; dailyBudget: number };
   bing: { configured: boolean; pinnedSites: number; dailyBudget: number };
-  /** key: callers need WEBMASTER_ACCESS_KEY; public: anyone may inspect; locked: configured but no access key set, so nobody can. */
+  /** key: callers need WEBMASTER_ACCESS_KEY; public: anyone may inspect; locked: configured but no access key set, so nobody can;
+   *  per-user: accounts are enabled, so every user connects their own Search Console / Bing in a project and the shared operator credentials are off. */
   access: AccessMode;
   cacheHours: number;
 }
 
 export function accessMode(env: Env = process.env): AccessMode {
+  // With sign-in enabled the tool is multi-user: a shared password would give
+  // every visitor the operator's private Search Console data. Operators who
+  // really want both must opt in with WEBMASTER_OPERATOR_MODE=1.
+  if (accountsStatus(env).enabled && env.WEBMASTER_OPERATOR_MODE !== '1') return 'per-user';
   if (env.WEBMASTER_PUBLIC === '1') return 'public';
   return (env.WEBMASTER_ACCESS_KEY || '').trim().length >= 16 ? 'key' : 'locked';
 }
@@ -118,7 +124,7 @@ export function webmasterStatus(env: Env = process.env): WebmasterStatus {
 export function accessAllowed(given: string | null | undefined, env: Env = process.env): boolean {
   const mode = accessMode(env);
   if (mode === 'public') return true;
-  if (mode === 'locked' || !given) return false;
+  if (mode === 'locked' || mode === 'per-user' || !given) return false;
   const a = createHash('sha256').update(given).digest();
   const b = createHash('sha256').update((env.WEBMASTER_ACCESS_KEY || '').trim()).digest();
   return timingSafeEqual(a, b);

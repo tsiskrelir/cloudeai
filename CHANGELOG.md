@@ -16,7 +16,18 @@ All notable changes to the SEO Audit Tool. Versions follow the `version` in
 - Start a crawl from a project that runs on the server and continues when the browser is closed: progress, pause, resume, cancel, automatic retries and a manual retry from the last checkpoint. The result is analysed like a browser crawl, saved to the project and can be opened as a full report. Crawls start only when a user starts them; there are no scheduled crawls. Setup: docs/WORKER.md.
 - Crawl comparison: pages the earlier crawl never reached (for example because of its URL limit) no longer make issues "new" or "worse"; they are listed as "not crawled before" (state "first checked").
 
+### Search Console, Analytics 4 and Bing, per user
+- In a project, each user connects their own Google Search Console and Google Analytics 4 (read-only OAuth, one grant per product) and Bing Webmaster Tools (own API key), and links the property for the site. Only the person who made a connection can link or remove it; workspace members see the imported data.
+- Imports on request: Search Console clicks, impressions and position per day, page and query (up to 480 days), sitemaps report and URL Inspection (50 per call); Analytics sessions, engaged sessions, key events and revenue per landing page and channel; Bing daily traffic, weekly page and query statistics, crawl statistics and crawl issues. Search Console Performance CSV exports can be imported instead of the API.
+- Missing or unauthorised data never lowers the score; each result says why data is missing (not connected, no access, quota used up, temporarily unavailable, partial, …), with the required wording when the account has no Search Console property for the site.
+- **Priorities and URL data**: one table per URL joining the crawl, its issues, Search Console, Bing, Analytics and URL Inspection, with filters and CSV. Every issue gets a priority (0–100) from its severity, the share of clicks, sessions and impressions on the affected pages and the priority pages it touches.
+- **Analytics implementation audit** from public HTML (no account needed): GA4 and Tag Manager IDs, left-over Universal Analytics, double tagging, inconsistent IDs, consent default; compared with the linked GA4 stream when there is one.
+- **IndexNow key check**: key format and key file as search engines read them; nothing is submitted.
+- Database migration `0003_integrations` (run `npm run db:migrate`). Setup: docs/INTEGRATIONS.md section 5.
+
 ### Security
+- With accounts enabled, the shared `WEBMASTER_ACCESS_KEY` mode is switched off: users connect their own accounts instead (an operator can keep it with `WEBMASTER_OPERATOR_MODE=1`). The access key is no longer stored on the device (session only).
+- Refresh tokens, access tokens and API keys are stored encrypted (AES-256-GCM, bound to the connection); connecting is refused without `INTEGRATION_ENCRYPTION_KEY`. Disconnecting revokes the Google grant and deletes the secrets and cached data.
 - Search Console and Bing results are cached per provider, workspace and connection, never by URL alone.
 - URL Inspection: only `PASS` counts as indexed; `PARTIAL` (no longer used by Google) and unspecified verdicts are reported as unknown.
 

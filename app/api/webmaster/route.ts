@@ -30,7 +30,9 @@ export async function POST(request: NextRequest) {
   const configured = webmasterStatus();
   if (!configured.google.configured && !configured.bing.configured) return NextResponse.json({ error: 'Neither Search Console nor Bing Webmaster Tools is set up on this server.' }, { status: 501, headers: noStore });
   if (!accessAllowed(request.headers.get('x-webmaster-key'))) {
-    const locked = webmasterStatus().access === 'locked';
+    const mode = webmasterStatus().access;
+    if (mode === 'per-user') return NextResponse.json({ error: 'Sign in and connect your own Search Console or Bing account in a project: shared server credentials are off on this multi-user installation.' }, { status: 403, headers: noStore });
+    const locked = mode === 'locked';
     return NextResponse.json({ error: locked ? 'Index status is not open on this server: the operator has to set WEBMASTER_ACCESS_KEY.' : 'Enter the access key to use Search Console and Bing Webmaster Tools.' }, { status: locked ? 501 : 401, headers: noStore });
   }
   let body: { url?: unknown; sources?: unknown };

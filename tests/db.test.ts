@@ -42,7 +42,7 @@ describe.skipIf(!url)('database', () => {
     admin = postgres(url!, { max: 1, onnotice: () => {} });
     await admin.unsafe(`CREATE SCHEMA ${schema}`);
     sql = postgres(url!, { max: 3, prepare: false, onnotice: () => {}, connection: { search_path: schema } }) as unknown as Sql;
-    expect(await migrate(sql)).toEqual(['0001_platform', '0002_background_crawls']);
+    expect(await migrate(sql)).toEqual(['0001_platform', '0002_background_crawls', '0003_integrations']);
   });
   afterAll(async () => {
     await sql?.end();
@@ -52,7 +52,7 @@ describe.skipIf(!url)('database', () => {
 
   it('applies migrations once and refuses changed files', async () => {
     expect(await migrate(sql)).toEqual([]);
-    expect(await status(sql)).toEqual([{ name: '0001_platform', applied: true }, { name: '0002_background_crawls', applied: true }]);
+    expect(await status(sql)).toEqual([{ name: '0001_platform', applied: true }, { name: '0002_background_crawls', applied: true }, { name: '0003_integrations', applied: true }]);
     await sql`UPDATE schema_migrations SET checksum = 'x'`;
     await expect(migrate(sql)).rejects.toThrow(/changed after it was applied/);
     const { loadMigrations } = await import('../db/migrate.mjs' as string);
