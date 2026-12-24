@@ -469,6 +469,17 @@ export default function SEOChecker() {
       try {
         const params = new URLSearchParams(window.location.search);
         const shareId = params.get('share');
+        // "Open report" of a background crawl saved in a project.
+        const report = params.get('report');
+        if (report && /^[0-9a-f-]{36}$/i.test(report)) {
+          window.history.replaceState(null, '', '/');
+          const res = await fetch(`/api/crawls/${report}/snapshot`, { credentials: 'same-origin' });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data?.snapshot) { setError(data?.error || 'Could not open the saved crawl.'); return; }
+          await crawl.restore(data.snapshot);
+          setShowCrawl(true);
+          return;
+        }
         // "New crawl" from a project: open the crawl form with its start URL.
         const crawlStart = params.get('crawl');
         if (crawlStart && /^https?:\/\//i.test(crawlStart)) {

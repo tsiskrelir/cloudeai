@@ -4,6 +4,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api, useMe, signInHref, type ProjectInfo } from '../components/account/api';
 import { AccountMenu } from '../components/account/AccountMenu';
+import { BackgroundCrawls } from '../components/account/BackgroundCrawls';
 import { BrandMark, BrandWord, btn, H2 } from '../components/shell/Brand';
 import { card, Url, Paged, useTip } from '../components/crawl/ui';
 import { compareCrawls, compareHealth, type HistoricCrawl } from '@/lib/crawl/history';
@@ -13,7 +14,7 @@ import { toCsv } from '../components/utils';
 const PROFILES: [string, string][] = [['general', 'General website'], ['wordpress', 'WordPress website'], ['ecommerce', 'E-commerce'], ['legal', 'Legal website'], ['professional-services', 'Professional services'], ['healthcare', 'Healthcare'], ['travel', 'Travel'], ['publisher', 'Publisher / blog'], ['local-business', 'Local business'], ['b2b', 'B2B / SaaS'], ['multilingual', 'Multilingual website']];
 const SERIES = '#257de0';
 
-interface CrawlRow { id: string; label: string | null; state: string; crawlerVersion: string; scoringVersion: string | null; weightsVersion: string | null; configurationHash: string; overallScore: number | null; provisional: boolean | null; urls: number; completedAt: string | null; createdAt: string }
+interface CrawlRow { id: string; hasReport: boolean; label: string | null; state: string; crawlerVersion: string; scoringVersion: string | null; weightsVersion: string | null; configurationHash: string; overallScore: number | null; provisional: boolean | null; urls: number; completedAt: string | null; createdAt: string }
 interface ProjectFull extends ProjectInfo { role: string; settings: { priorityPages: string[]; brandedTerms: string[] } }
 
 const fmt = (d: string | null) => (d ? new Date(d).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : '—');
@@ -62,13 +63,14 @@ function Comparison({ project, a, b, accepted, onAccept }: { project: ProjectFul
   const urls = useMemo(() => compareCrawls(a, b), [a, b]);
   const issues = (health.issues ?? []).map((c) => (accepted[c.id] !== undefined && c.after > 0 ? { ...c, state: 'accepted_exception' as const } : c));
   const shown = issues.filter((c) => filter === 'all' || c.state !== 'unchanged');
-  const details = (c: IssueChange) => [c.newUrls.length && `${c.newUrls.length} newly affected`, c.fixedUrls.length && `${c.fixedUrls.length} fixed`, c.unverifiedUrls.length && `${c.unverifiedUrls.length} not re-checked (${[...new Set(c.unverifiedUrls.map((u) => UNVERIFIED_LABEL[u.reason].toLowerCase()))].join('; ')})`].filter(Boolean).join(' · ');
+  const details = (c: IssueChange) => [c.newUrls.length && `${c.newUrls.length} newly affected`, c.fixedUrls.length && `${c.fixedUrls.length} fixed`, c.firstCheckedUrls.length && `${c.firstCheckedUrls.length} not crawled before`, c.unverifiedUrls.length && `${c.unverifiedUrls.length} not re-checked (${[...new Set(c.unverifiedUrls.map((u) => UNVERIFIED_LABEL[u.reason].toLowerCase()))].join('; ')})`].filter(Boolean).join(' · ');
   const exportCsv = () => {
     const rows: string[][] = [['Type', 'Issue / URL', 'State / change', 'Before', 'After', 'Details']];
     for (const c of issues) {
       rows.push(['Issue', c.title, ISSUE_STATE_LABEL[c.state], String(c.before), String(c.after), details(c)]);
       for (const u of c.fixedUrls) rows.push(['Fixed URL', u, c.id, 'affected', 'not affected', '']);
       for (const u of c.newUrls) rows.push(['New URL', u, c.id, '', 'affected', '']);
+      for (const u of c.firstCheckedUrls) rows.push(['First checked', u, c.id, 'not crawled', 'affected', '']);
       for (const u of c.unverifiedUrls) rows.push(['Not re-checked', u.url, c.id, 'affected', '', UNVERIFIED_LABEL[u.reason]]);
     }
     for (const c of urls.changes) rows.push(['URL change', c.url, c.change, c.before, c.after, '']);
@@ -135,6 +137,7 @@ function ProjectView({ id, onGone }: { id: string; onGone: () => void }) {
 
   if (error) return <p role="alert" className="text-bad">{error}</p>;
   if (!project) return <p>Loading…</p>;
+  const reloadCb = () => { void reload(); };
   const edit = canEdit(project.role);
   const patch = async (body: Record<string, unknown>) => { try { await api(`/api/projects/${id}`, { method: 'PATCH', json: body }); await reload(); } catch (e) { setError(e instanceof Error ? e.message : 'Saving failed'); } };
   const accept = async (issueId: string, on: boolean) => { await api(`/api/projects/${id}/issues`, { method: 'POST', json: { issueId, accepted: on } }); setAccepted((a) => { const n = { ...a }; if (on) n[issueId] = null; else delete n[issueId]; return n; }); };
@@ -172,6 +175,9 @@ function ProjectView({ id, onGone }: { id: string; onGone: () => void }) {
         </div>}
       </details>
 
+      <h3 className="mt-8 mb-3 text-[20px] font-semibold">Background crawls</h3>
+      <BackgroundCrawls projectId={project.id} startUrl={project.startUrl} canEdit={edit} onFinished={reloadCb} />
+
       <h3 className="mt-8 mb-3 text-[20px] font-semibold">Site health over time</h3>
       <ScoreHistory crawls={crawls} />
 
@@ -184,7 +190,7 @@ function ProjectView({ id, onGone }: { id: string; onGone: () => void }) {
               <tr key={c.id}>
                 <td><input type="checkbox" aria-label={`Compare crawl of ${fmt(c.completedAt)}`} checked={!!pair?.includes(c.id)} onChange={(e) => setPair((p) => { const cur = (p ?? []).filter((x) => x !== c.id); const next = e.target.checked ? [...cur, c.id].slice(-2) : cur; return next.length === 2 ? [next[0], next[1]] : (next.length ? [next[0], next[0]] : null); })} /></td>
                 <td className="whitespace-nowrap">{fmt(c.completedAt ?? c.createdAt)}</td>
-                <td>{c.label ?? '—'}</td>
+                <td>{c.label ?? '—'}{c.hasReport && <a className="block text-[14px] underline text-ink" href={`/?report=${c.id}`}>Open the report</a>}</td>
                 <td>{c.state}</td>
                 <td className="text-right tabular-nums">{c.urls}</td>
                 <td className="text-right tabular-nums">{c.overallScore ?? '—'}{c.provisional ? '*' : ''}</td>

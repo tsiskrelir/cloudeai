@@ -72,9 +72,17 @@ measured site-wide yet (Phase 4): they show as "Not tested" and do not count.
 ## Issue states
 
 Between two saved crawls an issue is `new`, `resolved`, `unchanged`,
-`worsened`, `improved`, `reappeared`, `unverified` or `accepted_exception`.
+`worsened`, `improved`, `reappeared`, `unverified`, `first_checked` or
+`accepted_exception`.
 It is resolved only when every page that had it was crawled again and the
 check ran. A page missing from the later crawl leaves the issue unverified,
 with the reason: not found again, left out by limits, blocked by robots.txt,
 temporarily unavailable, outside the scope, check not run, or crawl
 incomplete.
+
+The same holds the other way round: a page with the issue that the earlier
+crawl never observed (it stopped at its URL limit, for example) is listed as
+"not crawled before" and does not make the issue new or worse. When those are
+the only pages with a new issue, its state is `first_checked`. Only if the
+earlier crawl was complete does such a page count as newly affected (a new
+page).

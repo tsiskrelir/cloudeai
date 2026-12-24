@@ -71,4 +71,20 @@ describe('history health comparison', () => {
     expect(r.score!.delta).toBeNull();
     expect(r.issues).toBeNull();
   });
+
+  it('does not count URLs an incomplete earlier crawl never observed as new or worsened', () => {
+    const iss = (urls: string[]) => ({ x: { severity: 'medium' as const, check: 'titles', title: 'X', urls } });
+    const pres = (urls: string[]) => urls.map((url) => ({ url, observed: true }));
+    const before = { id: 'b', complete: false, checks: { titles: 'failed' as const }, urls: pres(['/a', '/b']), issues: iss(['/a']) };
+    const after = { id: 'c', complete: true, checks: { titles: 'failed' as const }, urls: pres(['/a', '/b', '/c', '/d']), issues: iss(['/a', '/c', '/d']) };
+    const [c] = compareIssues(before, after);
+    expect(c).toMatchObject({ state: 'unchanged', newUrls: [], firstCheckedUrls: ['/c', '/d'] });
+    const [d] = compareIssues(before, { ...after, issues: iss(['/a', '/b', '/c']) });
+    expect(d).toMatchObject({ state: 'worsened', newUrls: ['/b'], firstCheckedUrls: ['/c'] });
+    const [e] = compareIssues({ ...before, issues: {} }, { ...after, issues: iss(['/c']) });
+    expect(e.state).toBe('first_checked');
+    // A complete earlier crawl that did not have the URL: a new page with the issue.
+    const [f] = compareIssues({ ...before, complete: true, issues: {} }, { ...after, issues: iss(['/c']) });
+    expect(f).toMatchObject({ state: 'new', newUrls: ['/c'] });
+  });
 });

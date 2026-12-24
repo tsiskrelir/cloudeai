@@ -12,6 +12,10 @@ All notable changes to the SEO Audit Tool. Versions follow the `version` in
 ### Accounts and projects (optional)
 - Sign in with Google, projects per website with a site profile, priority pages and branded terms, crawls saved to the server, score history chart, comparison of any two saved crawls with CSV export, accepted exceptions. Off unless the operator sets it up (docs/ACCOUNTS.md, docs/DATABASE.md); the tool works without it as before.
 
+### Background crawls
+- Start a crawl from a project that runs on the server and continues when the browser is closed: progress, pause, resume, cancel, automatic retries and a manual retry from the last checkpoint. The result is analysed like a browser crawl, saved to the project and can be opened as a full report. Crawls start only when a user starts them; there are no scheduled crawls. Setup: docs/WORKER.md.
+- Crawl comparison: pages the earlier crawl never reached (for example because of its URL limit) no longer make issues "new" or "worse"; they are listed as "not crawled before" (state "first checked").
+
 ### Security
 - Search Console and Bing results are cached per provider, workspace and connection, never by URL alone.
 - URL Inspection: only `PASS` counts as indexed; `PARTIAL` (no longer used by Google) and unspecified verdicts are reported as unknown.

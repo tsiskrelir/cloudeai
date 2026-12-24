@@ -116,5 +116,6 @@ export async function updateProject(sql: Sql, userId: string, projectId: string,
 /** Deletes a project and everything stored for it (admin or owner). */
 export async function deleteProject(sql: Sql, userId: string, projectId: string): Promise<void> {
   await requireProject(sql, userId, projectId, 'admin');
+  await sql`DELETE FROM artifacts WHERE key IN (SELECT artifact_key FROM crawl_runs WHERE project_id = ${projectId} AND artifact_key IS NOT NULL)`;
   await sql`DELETE FROM projects WHERE id = ${projectId}`;
 }

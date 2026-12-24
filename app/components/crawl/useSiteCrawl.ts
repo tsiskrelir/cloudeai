@@ -1,20 +1,16 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CrawlEngine, DEFAULT_SETTINGS, type CrawlProgress, type CrawlSettings, type CrawlRecord } from '@/lib/crawl/engine';
+import { CrawlEngine, DEFAULT_SETTINGS, type CrawlProgress, type CrawlSettings, type CrawlRecord, type CrawlSnapshot } from '@/lib/crawl/engine';
 import { saveSnapshot, loadSnapshot, clearSnapshot } from './persist';
-import type { Coverage } from './CrawlCoverage';
-import { analyseSite, type SiteAnalysis } from '@/lib/crawl/analyze';
-import { validateHreflang } from '@/lib/crawl/hreflang';
-import { buildFindings, type Finding } from '@/lib/crawl/findings';
-import { computeSiteScore, scoringContext, siteHealthCsv } from '@/lib/crawl/scoring';
+import { summariseCrawl, duplicateInput, type CrawlSummary } from '@/lib/crawl/summary';
+import { siteHealthCsv } from '@/lib/crawl/scoring';
 import { SCORING_METHOD } from '@/lib/crawl/scoringRules';
-import type { SiteScore } from '@/lib/crawl/scoringTypes';
 import { extractFromPage, JsSandbox, type ExtractionRule, type ExtractionValues } from '@/lib/crawl/extraction';
 import { toGraphML } from '@/lib/crawl/graphml';
 import { ENGINE_STATUS_LABEL } from '@/lib/crawl/engineStatus';
 import { loadVisibility, visibilityCsv } from './SearchVisibility';
-import type { ContentDuplicates, DupInputPage } from '@/lib/crawl/duplicates';
+import type { ContentDuplicates } from '@/lib/crawl/duplicates';
 import { runDuplicateAnalysis, type DupJob } from '@/lib/crawl/dupClient';
 import { duplicateJson, duplicateRows } from '@/lib/crawl/dupExport';
 import { toCsv } from '../utils';
@@ -114,8 +110,8 @@ export function useSiteCrawl() {
   }, [persist]);
 
   /** Shows the saved crawl again; it can continue with Resume (credentials must be entered again). */
-  const restore = useCallback(async () => {
-    const s = await loadSnapshot();
+  const restore = useCallback(async (from?: CrawlSnapshot) => {
+    const s = from ?? await loadSnapshot();
     if (!s) { setSaved(null); return; }
     engine.current?.stop();
     const e = CrawlEngine.restore(s, { onProgress });
@@ -158,32 +154,8 @@ export function useSiteCrawl() {
 
   const derived = useMemo(() => {
     const e = engine.current;
-    if (!e) return { records: [], analysis: null as SiteAnalysis | null, findings: [] as Finding[], hreflang: null, resources: [], coverage: null as Coverage | null, score: null as SiteScore | null };
-    const records = [...e.records.values()];
-    const resources = [...e.resources.values()];
-    if (!records.some((r) => r.ms !== 0)) return { records, analysis: null, findings: [], hreflang: null, resources, coverage: null, score: null };
-    const analysis = analyseSite(records, { probes: e.probes, probeState: e.probeState, robotsByHost: e.robotsByHost, rendered: e.settings.fetch.render === 'js', complete: e.complete, startUrl: e.info?.start || e.settings.startUrl, key: (u) => e.key(u), isInternal: e.scope.isInternal, sitemapKeys: e.sitemapKeys });
-    const hreflang = validateHreflang(records, e.info?.sitemap?.alternates, !!(e.info?.sitemap?.truncated || e.info?.sitemap?.alternatesTruncated));
-    const findings = buildFindings(records, analysis, resources, { hreflang, mode: e.settings.mode, dup: dup ? { result: dup, threshold: dupThreshold } : null });
-    const failedSet = new Set(e.failedKeys());
-    const coverage: Coverage = {
-      state: e.state, counts: e.counts, skipped: [...e.skipped.values()], skippedTotal: e.skippedTotal,
-      failed: records.filter((r) => failedSet.has(r.key)).map((r) => ({ url: r.key, why: r.error || (r.status ? `HTTP ${r.status}` : 'No answer') })),
-      robotsHosts: e.robotsHosts, resourcesSkipped: e.resourcesSkipped,
-      sitemap: e.info?.sitemap ? { urls: e.info.sitemap.urls.length, files: e.info.sitemap.files, truncated: e.info.sitemap.truncated, errors: e.info.sitemap.errors } : null,
-      verified: e.verifyOnly.size, restored: restoredFrom.current,
-    };
-    const startUrl = e.info?.start ? e.key(e.info.start) : null;
-    const score = computeSiteScore({
-      rows: analysis.rows, records, findings,
-      context: scoringContext({
-        mode: e.settings.mode, records, indexable: analysis.rows.filter((r) => r.indexable).length, robotsHosts: e.robotsHosts, startUrl,
-        sitemapUrls: e.sitemapKeys.size, probeVerdict: analysis.indexability.missingPages.verdict, duplicatesAnalysed: !!dup, resources: resources.length,
-        hreflangDeclarations: hreflang.declarations,
-      }),
-      crawl: { state: e.state, discovered: e.counts.discovered, startUrl },
-    });
-    return { records, analysis, findings, hreflang, resources, coverage, score };
+    if (!e) return { records: [], analysis: null, findings: [], hreflang: null, resources: [], coverage: null, score: null } as CrawlSummary;
+    return summariseCrawl(e, { dup: dup ? { result: dup, threshold: dupThreshold } : null, restored: restoredFrom.current });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version, dup, dupThreshold]);
 
@@ -194,11 +166,7 @@ export function useSiteCrawl() {
     const finished = !['starting', 'crawling'].includes(e.progress.phase);
     if (dupTimer.current) clearTimeout(dupTimer.current);
     dupTimer.current = setTimeout(() => {
-      const pages: DupInputPage[] = [];
-      for (const r of e.records.values()) {
-        if (!r.isHtml || r.status < 200 || r.status >= 300 || r.error || r.redirects.length) continue;
-        pages.push({ url: r.key, title: r.title, wordCount: r.wordCount, contentHash: r.contentHash, passages: r.passages, passagesTruncated: r.passagesTruncated });
-      }
+      const pages = duplicateInput(e);
       if (pages.length < 2) return;
       dupJob.current?.cancel();
       const job = runDuplicateAnalysis(pages);

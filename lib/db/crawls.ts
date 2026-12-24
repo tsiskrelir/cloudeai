@@ -31,7 +31,7 @@ export function configurationHash(scope: string): string {
 
 export interface CrawlRunSummary {
   id: string; projectId: string; label: string | null; state: string; crawlerVersion: string; scoringVersion: string | null; weightsVersion: string | null;
-  configurationHash: string; overallScore: number | null; provisional: boolean | null; urls: number; startedAt: string | null; completedAt: string | null; createdAt: string;
+  configurationHash: string; overallScore: number | null; provisional: boolean | null; urls: number; hasReport: boolean; startedAt: string | null; completedAt: string | null; createdAt: string;
 }
 
 const iso = (v: unknown) => (v ? new Date(v as string).toISOString() : null);
@@ -95,7 +95,7 @@ export async function listCrawls(sql: Sql, userId: string, projectId: string, op
   return r.map((c) => ({
     id: c.id as string, projectId: c.project_id as string, label: (c.label as string) ?? null, state: c.state as string, crawlerVersion: c.crawler_version as string,
     scoringVersion: (c.scoring_version as string) ?? null, weightsVersion: (c.weights_version as string) ?? null, configurationHash: c.configuration_hash as string,
-    overallScore: (c.overall_score as number) ?? null, provisional: (c.provisional as boolean) ?? null, urls: c.urls as number,
+    overallScore: (c.overall_score as number) ?? null, provisional: (c.provisional as boolean) ?? null, urls: c.urls as number, hasReport: !!c.artifact_key,
     startedAt: iso(c.started_at), completedAt: iso(c.completed_at), createdAt: iso(c.created_at)!,
   }));
 }
@@ -145,6 +145,7 @@ export async function renameCrawl(sql: Sql, userId: string, crawlId: string, lab
 
 export async function deleteCrawl(sql: Sql, userId: string, crawlId: string): Promise<void> {
   await requireCrawl(sql, userId, crawlId, 'editor');
+  await sql`DELETE FROM artifacts WHERE key IN (SELECT artifact_key FROM crawl_runs WHERE id = ${crawlId} AND artifact_key IS NOT NULL)`;
   await sql`DELETE FROM crawl_runs WHERE id = ${crawlId}`;
 }
 

@@ -22,7 +22,7 @@ const BAND: [number, string, string, string][] = [
 ];
 export const band = (n: number) => BAND.find(([min]) => n >= min)!;
 const SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low', 'advice'];
-const STATE_ORDER: IssueState[] = ['new', 'worsened', 'reappeared', 'improved', 'resolved', 'unchanged', 'unverified'];
+const STATE_ORDER: IssueState[] = ['new', 'worsened', 'reappeared', 'improved', 'resolved', 'unchanged', 'unverified', 'first_checked'];
 
 function Evidence({ id, onOpen, children }: { id: string; onOpen: (id: string) => void; children: React.ReactNode }) {
   return <button type="button" onClick={() => onOpen(id)} className="p-0 border-0 bg-transparent text-left text-ink underline decoration-[#9AA6CC] underline-offset-2 cursor-pointer hover:decoration-ink">{children}</button>;
