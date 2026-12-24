@@ -3,23 +3,13 @@
 // blocked, skipped and still pending, robots.txt per host, sitemap problems,
 // and every URL left out with the reason.
 import React from 'react';
-import { CRAWL_STATE_LABEL, type CrawlCounts, type CrawlState, type HostRobots, type SkippedUrl } from '@/lib/crawl/engine';
+import { CRAWL_STATE_LABEL, type CrawlState } from '@/lib/crawl/engine';
 import { btn, H2 } from '../shell/Brand';
 import { card, Paged } from './ui';
 import { FullUrl } from './DuplicateContent';
 
-export interface Coverage {
-  state: CrawlState;
-  counts: CrawlCounts;
-  skipped: SkippedUrl[];
-  skippedTotal: number;
-  failed: { url: string; why: string }[];
-  robotsHosts: HostRobots[];
-  resourcesSkipped: number;
-  sitemap: { urls: number; files: string[]; truncated: boolean; errors: string[] } | null;
-  verified: number;
-  restored: { at: string; hadCredentials: boolean } | null;
-}
+export type { Coverage } from '@/lib/crawl/summary';
+import type { Coverage } from '@/lib/crawl/summary';
 
 const TONE: Record<CrawlState, string> = { running: 'text-ink', complete: 'text-good', interrupted: 'text-[#6B4300]', truncated: 'text-[#6B4300]', 'partially-failed': 'text-bad' };
 

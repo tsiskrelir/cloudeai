@@ -12,7 +12,8 @@
 // (see accessAllowed and docs/INTEGRATIONS.md). Read-only scope only.
 import { createSign, timingSafeEqual, createHash } from 'node:crypto';
 import { hitSharedRateLimit } from '../security/rateLimit';
-import { redisConfig, redisCommand } from '../storage/redis';
+import { privateCacheGet, privateCacheSet, clearPrivateMemoryCache, hash, type PrivateCacheScope } from './privateCache';
+import { accountsStatus } from '../auth/config';
 
 /** Environment variables (process.env, or a plain object in tests). */
 type Env = Record<string, string | undefined>;
@@ -31,6 +32,8 @@ export interface IndexInspection {
   /** The Search Console property or Bing site the URL was inspected in. */
   property: string;
   verdict: IndexVerdict;
+  /** The service's own verdict value, e.g. PASS, NEUTRAL (Search Console only). */
+  rawVerdict?: string | null;
   /** As the service reports it, e.g. "Submitted and indexed", "Crawled - currently not indexed". */
   coverageState: string;
   lastCrawl: string | null;
@@ -86,17 +89,22 @@ export function serviceAccount(env: Env = process.env): ServiceAccount | null {
 
 const list = (v: string | undefined) => (v || '').split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
 
-export type AccessMode = 'key' | 'public' | 'locked';
+export type AccessMode = 'key' | 'public' | 'locked' | 'per-user';
 
 export interface WebmasterStatus {
   google: { configured: boolean; account: string | null; pinnedProperties: number; dailyBudget: number };
   bing: { configured: boolean; pinnedSites: number; dailyBudget: number };
-  /** key: callers need WEBMASTER_ACCESS_KEY; public: anyone may inspect; locked: configured but no access key set, so nobody can. */
+  /** key: callers need WEBMASTER_ACCESS_KEY; public: anyone may inspect; locked: configured but no access key set, so nobody can;
+   *  per-user: accounts are enabled, so every user connects their own Search Console / Bing in a project and the shared operator credentials are off. */
   access: AccessMode;
   cacheHours: number;
 }
 
 export function accessMode(env: Env = process.env): AccessMode {
+  // With sign-in enabled the tool is multi-user: a shared password would give
+  // every visitor the operator's private Search Console data. Operators who
+  // really want both must opt in with WEBMASTER_OPERATOR_MODE=1.
+  if (accountsStatus(env).enabled && env.WEBMASTER_OPERATOR_MODE !== '1') return 'per-user';
   if (env.WEBMASTER_PUBLIC === '1') return 'public';
   return (env.WEBMASTER_ACCESS_KEY || '').trim().length >= 16 ? 'key' : 'locked';
 }
@@ -116,7 +124,7 @@ export function webmasterStatus(env: Env = process.env): WebmasterStatus {
 export function accessAllowed(given: string | null | undefined, env: Env = process.env): boolean {
   const mode = accessMode(env);
   if (mode === 'public') return true;
-  if (mode === 'locked' || !given) return false;
+  if (mode === 'locked' || mode === 'per-user' || !given) return false;
   const a = createHash('sha256').update(given).digest();
   const b = createHash('sha256').update((env.WEBMASTER_ACCESS_KEY || '').trim()).digest();
   return timingSafeEqual(a, b);
@@ -124,23 +132,13 @@ export function accessAllowed(given: string | null | undefined, env: Env = proce
 
 /* ------------------------------------------------------------------ cache */
 
-const memory = new Map<string, { at: number; ttl: number; value: unknown }>();
-async function cacheGet<T>(key: string): Promise<T | null> {
-  if (redisConfig()) {
-    try { const v = await redisCommand(['GET', `wm:${key}`], 1500); if (typeof v === 'string') return JSON.parse(v) as T; } catch { /* memory */ }
-  }
-  const hit = memory.get(key);
-  return hit && Date.now() - hit.at < hit.ttl ? hit.value as T : null;
-}
-async function cacheSet(key: string, value: unknown, ttlSeconds: number) {
-  if (redisConfig()) {
-    try { await redisCommand(['SET', `wm:${key}`, JSON.stringify(value), 'EX', ttlSeconds], 1500); return; } catch { /* memory */ }
-  }
-  if (memory.size > 5000) memory.clear();
-  memory.set(key, { at: Date.now(), ttl: ttlSeconds * 1000, value });
-}
+/** Operator (private-installation) mode: one workspace, one connection per credential identity. */
+const OPERATOR = 'operator';
+const scopeOf = (provider: string, connection: string, property: string, resource: string, params?: PrivateCacheScope['params']): PrivateCacheScope =>
+  ({ provider, workspace: OPERATOR, connection, property, resource, params });
+
 /** Test hook. */
-export function clearWebmasterCache() { memory.clear(); tokens.clear(); }
+export function clearWebmasterCache() { clearPrivateMemoryCache(); tokens.clear(); }
 
 /* ------------------------------------------------------------------ properties */
 
@@ -201,12 +199,12 @@ async function googleJson<T>(fetcher: Fetcher, url: string, token: string, body?
 async function googleProperties(sa: ServiceAccount, token: string, fetcher: Fetcher, env: Env): Promise<string[]> {
   const pinned = list(env.GSC_PROPERTY);
   if (pinned.length) return pinned;
-  const key = `gsc-sites:${sa.client_email}`;
-  const hit = await cacheGet<string[]>(key);
+  const key = scopeOf('gsc', `sa:${hash(sa.client_email)}`, '', '', { call: 'sites.list' });
+  const hit = await privateCacheGet<string[]>(key);
   if (hit) return hit;
   const data = await googleJson<{ siteEntry?: { siteUrl?: string; permissionLevel?: string }[] }>(fetcher, 'https://www.googleapis.com/webmasters/v3/sites', token);
   const sites = (data.siteEntry ?? []).filter((s) => s.siteUrl && s.permissionLevel !== 'siteUnverifiedUser').map((s) => s.siteUrl!);
-  await cacheSet(key, sites, 3600);
+  await privateCacheSet(key, sites, 3600);
   return sites;
 }
 
@@ -220,13 +218,18 @@ interface InspectionResponse {
   };
 }
 
-/** Maps the URL Inspection answer. PASS and PARTIAL are in the index; FAIL and NEUTRAL (excluded) are not. */
+/**
+ * Maps the URL Inspection verdict (official Verdict enum): PASS = valid (in
+ * the index); FAIL = error or invalid and NEUTRAL = excluded (not in the
+ * index); PARTIAL is reserved and no longer used, and VERDICT_UNSPECIFIED
+ * says nothing: both stay "unknown", never "indexed".
+ */
 export function fromGoogle(url: string, property: string, data: InspectionResponse): IndexInspection {
   const r = data.inspectionResult?.indexStatusResult ?? {};
-  const verdict: IndexVerdict = r.verdict === 'PASS' || r.verdict === 'PARTIAL' ? 'indexed' : r.verdict === 'FAIL' || r.verdict === 'NEUTRAL' ? 'not-indexed' : 'unknown';
+  const verdict: IndexVerdict = r.verdict === 'PASS' ? 'indexed' : r.verdict === 'FAIL' || r.verdict === 'NEUTRAL' ? 'not-indexed' : 'unknown';
   return {
-    url, source: 'google-search-console', property, verdict,
-    coverageState: r.coverageState || (verdict === 'indexed' ? 'Indexed' : 'No coverage state given'),
+    url, source: 'google-search-console', property, verdict, rawVerdict: r.verdict ?? null,
+    coverageState: r.coverageState || (verdict === 'indexed' ? 'Indexed' : r.verdict === 'PARTIAL' ? 'Partial verdict (reserved by Google, not a confirmed index state)' : 'No coverage state given'),
     lastCrawl: r.lastCrawlTime && !r.lastCrawlTime.startsWith('1970') ? r.lastCrawlTime : null,
     googleCanonical: r.googleCanonical ?? null, userCanonical: r.userCanonical ?? null,
     robotsTxtState: r.robotsTxtState ?? null, indexingState: r.indexingState ?? null, pageFetchState: r.pageFetchState ?? null, crawledAs: r.crawledAs ?? null,
@@ -239,18 +242,19 @@ export function fromGoogle(url: string, property: string, data: InspectionRespon
 export async function inspectGoogle(url: string, fetcher: Fetcher = fetch, env: Env = process.env): Promise<IndexInspection> {
   const sa = serviceAccount(env);
   if (!sa) throw new WebmasterError('Google Search Console is not set up on this server.', 501, 'not-configured');
-  const cacheKey = `gsc:${url}`;
-  const hit = await cacheGet<IndexInspection>(cacheKey);
-  if (hit) return { ...hit, cached: true };
   const token = await googleToken(sa, fetcher);
   const property = pickProperty(url, await googleProperties(sa, token, fetcher, env));
   if (!property) throw new WebmasterError(`No Search Console property covers this URL. Add ${sa.client_email} as a user of the property in Search Console.`, 404, 'no-property');
+  // Keyed by credential identity, property, URL and request parameters; read only after the property was confirmed accessible.
+  const cacheKey = scopeOf('gsc', `sa:${hash(sa.client_email)}`, property, url, { call: 'urlInspection.index.inspect', languageCode: 'en-US' });
+  const hit = await privateCacheGet<IndexInspection>(cacheKey);
+  if (hit) return { ...hit, cached: true };
   const day = new Date().toISOString().slice(0, 10);
   const budget = webmasterStatus(env).google.dailyBudget;
   if (!(await hitSharedRateLimit(`gsc-budget:${day}:${property}`, budget, 86_400_000))) throw new WebmasterError(`The daily budget of ${budget} inspections for ${property} is used up (Google allows 2,000 a day per property).`, 429, 'budget');
   const data = await googleJson<InspectionResponse>(fetcher, 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', token, { inspectionUrl: url, siteUrl: property, languageCode: 'en-US' });
   const result = fromGoogle(url, property, data);
-  await cacheSet(cacheKey, result, CACHE_HOURS * 3600);
+  await privateCacheSet(cacheKey, result, CACHE_HOURS * 3600);
   return result;
 }
 
@@ -282,11 +286,11 @@ async function bingCall<T>(fetcher: Fetcher, method: string, params: Record<stri
 async function bingSites(fetcher: Fetcher, env: Env): Promise<string[]> {
   const pinned = list(env.BING_WEBMASTER_SITE);
   if (pinned.length) return pinned;
-  const key = `bing-sites:${createHash('sha256').update(env.BING_WEBMASTER_API_KEY || '').digest('hex').slice(0, 16)}`;
-  const hit = await cacheGet<string[]>(key);
+  const key = scopeOf('bing', `key:${hash(env.BING_WEBMASTER_API_KEY || '')}`, '', '', { call: 'GetUserSites' });
+  const hit = await privateCacheGet<string[]>(key);
   if (hit) return hit;
   const sites = (await bingCall<{ Url?: string; IsVerified?: boolean }[]>(fetcher, 'GetUserSites', {}, env) ?? []).filter((s) => s.Url && s.IsVerified).map((s) => s.Url!);
-  await cacheSet(key, sites, 3600);
+  await privateCacheSet(key, sites, 3600);
   return sites;
 }
 
@@ -324,11 +328,11 @@ export function fromBing(url: string, site: string, info: BingUrlInfo | null, tr
 
 export async function inspectBing(url: string, fetcher: Fetcher = fetch, env: Env = process.env): Promise<IndexInspection> {
   if (!(env.BING_WEBMASTER_API_KEY || '').trim()) throw new WebmasterError('Bing Webmaster Tools is not set up on this server.', 501, 'not-configured');
-  const cacheKey = `bing:${url}`;
-  const hit = await cacheGet<IndexInspection>(cacheKey);
-  if (hit) return { ...hit, cached: true };
   const site = pickBingSite(url, await bingSites(fetcher, env));
   if (!site) throw new WebmasterError('No verified Bing Webmaster Tools site covers this URL.', 404, 'no-property');
+  const cacheKey = scopeOf('bing', `key:${hash(env.BING_WEBMASTER_API_KEY || '')}`, site, url, { call: 'GetUrlInfo+GetUrlTrafficInfo' });
+  const hit = await privateCacheGet<IndexInspection>(cacheKey);
+  if (hit) return { ...hit, cached: true };
   const day = new Date().toISOString().slice(0, 10);
   const budget = webmasterStatus(env).bing.dailyBudget;
   if (!(await hitSharedRateLimit(`bing-budget:${day}`, budget, 86_400_000))) throw new WebmasterError(`The daily budget of ${budget} Bing inspections is used up.`, 429, 'budget');
@@ -342,6 +346,6 @@ export async function inspectBing(url: string, fetcher: Fetcher = fetch, env: En
   const info = a.status === 'fulfilled' ? a.value ?? null : null;
   const traffic = b.status === 'fulfilled' ? b.value ?? null : null;
   const result = fromBing(url, site, info, traffic);
-  await cacheSet(cacheKey, result, CACHE_HOURS * 3600);
+  await privateCacheSet(cacheKey, result, CACHE_HOURS * 3600);
   return result;
 }

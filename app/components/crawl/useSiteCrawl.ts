@@ -1,23 +1,24 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CrawlEngine, DEFAULT_SETTINGS, type CrawlProgress, type CrawlSettings, type CrawlRecord } from '@/lib/crawl/engine';
+import { CrawlEngine, DEFAULT_SETTINGS, type CrawlProgress, type CrawlSettings, type CrawlRecord, type CrawlSnapshot } from '@/lib/crawl/engine';
 import { saveSnapshot, loadSnapshot, clearSnapshot } from './persist';
-import type { Coverage } from './CrawlCoverage';
-import { analyseSite, type SiteAnalysis } from '@/lib/crawl/analyze';
-import { validateHreflang } from '@/lib/crawl/hreflang';
-import { buildFindings, type Finding } from '@/lib/crawl/findings';
+import { summariseCrawl, duplicateInput, type CrawlSummary } from '@/lib/crawl/summary';
+import { siteHealthCsv } from '@/lib/crawl/scoring';
+import { SCORING_METHOD } from '@/lib/crawl/scoringRules';
 import { extractFromPage, JsSandbox, type ExtractionRule, type ExtractionValues } from '@/lib/crawl/extraction';
 import { toGraphML } from '@/lib/crawl/graphml';
 import { ENGINE_STATUS_LABEL } from '@/lib/crawl/engineStatus';
 import { loadVisibility, visibilityCsv } from './SearchVisibility';
-import type { ContentDuplicates, DupInputPage } from '@/lib/crawl/duplicates';
+import type { ContentDuplicates } from '@/lib/crawl/duplicates';
 import { runDuplicateAnalysis, type DupJob } from '@/lib/crawl/dupClient';
 import { duplicateJson, duplicateRows } from '@/lib/crawl/dupExport';
 import { toCsv } from '../utils';
 import { loadCrawlSettings, saveCrawlSettings } from './CrawlSetup';
 import { loadRules, saveRules } from './RuleEditor';
 import type { CrawlExport } from './CrawlReport';
+import { sampleUrls, type CwvSample, type RenderSample } from '@/lib/crawl/samples';
+import { buildSitemaps, sitemapCandidates } from '@/lib/crawl/diagnostics';
 
 const IDLE: CrawlProgress = { phase: 'starting', crawled: 0, queued: 0, errors: 0, resourcesChecked: 0, resourcesQueued: 0, current: [] };
 
@@ -111,8 +112,8 @@ export function useSiteCrawl() {
   }, [persist]);
 
   /** Shows the saved crawl again; it can continue with Resume (credentials must be entered again). */
-  const restore = useCallback(async () => {
-    const s = await loadSnapshot();
+  const restore = useCallback(async (from?: CrawlSnapshot) => {
+    const s = from ?? await loadSnapshot();
     if (!s) { setSaved(null); return; }
     engine.current?.stop();
     const e = CrawlEngine.restore(s, { onProgress });
@@ -155,22 +156,8 @@ export function useSiteCrawl() {
 
   const derived = useMemo(() => {
     const e = engine.current;
-    if (!e) return { records: [], analysis: null as SiteAnalysis | null, findings: [] as Finding[], hreflang: null, resources: [], coverage: null as Coverage | null };
-    const records = [...e.records.values()];
-    const resources = [...e.resources.values()];
-    if (!records.some((r) => r.ms !== 0)) return { records, analysis: null, findings: [], hreflang: null, resources, coverage: null };
-    const analysis = analyseSite(records, { probes: e.probes, probeState: e.probeState, robotsByHost: e.robotsByHost, rendered: e.settings.fetch.render === 'js', complete: e.complete, startUrl: e.info?.start || e.settings.startUrl, key: (u) => e.key(u), isInternal: e.scope.isInternal, sitemapKeys: e.sitemapKeys });
-    const hreflang = validateHreflang(records, e.info?.sitemap?.alternates, !!(e.info?.sitemap?.truncated || e.info?.sitemap?.alternatesTruncated));
-    const findings = buildFindings(records, analysis, resources, { hreflang, mode: e.settings.mode, dup: dup ? { result: dup, threshold: dupThreshold } : null });
-    const failedSet = new Set(e.failedKeys());
-    const coverage: Coverage = {
-      state: e.state, counts: e.counts, skipped: [...e.skipped.values()], skippedTotal: e.skippedTotal,
-      failed: records.filter((r) => failedSet.has(r.key)).map((r) => ({ url: r.key, why: r.error || (r.status ? `HTTP ${r.status}` : 'No answer') })),
-      robotsHosts: e.robotsHosts, resourcesSkipped: e.resourcesSkipped,
-      sitemap: e.info?.sitemap ? { urls: e.info.sitemap.urls.length, files: e.info.sitemap.files, truncated: e.info.sitemap.truncated, errors: e.info.sitemap.errors } : null,
-      verified: e.verifyOnly.size, restored: restoredFrom.current,
-    };
-    return { records, analysis, findings, hreflang, resources, coverage };
+    if (!e) return { records: [], analysis: null, findings: [], hreflang: null, resources: [], coverage: null, score: null } as CrawlSummary;
+    return summariseCrawl(e, { dup: dup ? { result: dup, threshold: dupThreshold } : null, restored: restoredFrom.current });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version, dup, dupThreshold]);
 
@@ -181,11 +168,7 @@ export function useSiteCrawl() {
     const finished = !['starting', 'crawling'].includes(e.progress.phase);
     if (dupTimer.current) clearTimeout(dupTimer.current);
     dupTimer.current = setTimeout(() => {
-      const pages: DupInputPage[] = [];
-      for (const r of e.records.values()) {
-        if (!r.isHtml || r.status < 200 || r.status >= 300 || r.error || r.redirects.length) continue;
-        pages.push({ url: r.key, title: r.title, wordCount: r.wordCount, contentHash: r.contentHash, passages: r.passages, passagesTruncated: r.passagesTruncated });
-      }
+      const pages = duplicateInput(e);
       if (pages.length < 2) return;
       dupJob.current?.cancel();
       const job = runDuplicateAnalysis(pages);
@@ -197,8 +180,61 @@ export function useSiteCrawl() {
     return () => { if (dupTimer.current) clearTimeout(dupTimer.current); };
   }, [version]);
 
+  // Sampled checks: Core Web Vitals and rendering for up to 10 pages, one request per page.
+  const [measuring, setMeasuring] = useState<{ kind: 'cwv' | 'render'; done: number; total: number } | null>(null);
+  const [measureError, setMeasureError] = useState<string | null>(null);
+  const cancelMeasure = useRef(false);
+  const measure = useCallback(async (kind: 'cwv' | 'render') => {
+    const e = engine.current;
+    if (!e || !derived.analysis || measuring) return;
+    const urls = sampleUrls(derived.analysis.rows, e.records, e.info?.start ? e.key(e.info.start) : null);
+    if (!urls.length) { setMeasureError('No indexable HTML page to measure.'); return; }
+    cancelMeasure.current = false;
+    setMeasureError(null);
+    setMeasuring({ kind, done: 0, total: urls.length });
+    const fetchedAt = () => new Date().toISOString();
+    for (let i = 0; i < urls.length && !cancelMeasure.current; i++) {
+      const url = urls[i];
+      let entry: CwvSample | RenderSample;
+      try {
+        const res = await fetch('/api/crawl/sample', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, url }) });
+        const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+        if (res.status === 429 || res.status === 503) { setMeasureError(data.error || 'The server is busy; try again later.'); break; }
+        entry = res.ok ? data : kind === 'cwv' ? { url, fetchedAt: fetchedAt(), state: 'error', error: data.error || `HTTP ${res.status}`, field: null, lab: null } : { url, fetchedAt: fetchedAt(), error: data.error || `HTTP ${res.status}`, rawVsRendered: [], parity: null, mobile: null, axe: null, jsErrors: 0 };
+      } catch (err) {
+        entry = kind === 'cwv' ? { url, fetchedAt: fetchedAt(), state: 'error', error: err instanceof Error ? err.message : 'failed', field: null, lab: null } : { url, fetchedAt: fetchedAt(), error: err instanceof Error ? err.message : 'failed', rawVsRendered: [], parity: null, mobile: null, axe: null, jsErrors: 0 };
+      }
+      const list = (e.measurements[kind] as (CwvSample | RenderSample)[]).filter((x) => x.url !== url);
+      (e.measurements as unknown as Record<string, unknown[]>)[kind] = [...list, entry];
+      setMeasuring({ kind, done: i + 1, total: urls.length });
+      setVersion((v) => v + 1);
+    }
+    setMeasuring(null);
+    persist(true);
+  }, [derived, measuring, persist]);
+  const stopMeasure = useCallback(() => { cancelMeasure.current = true; }, []);
+
+  // llms.txt and the answers to AI and search crawler user agents, for the start page.
+  const [aiChecking, setAiChecking] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const checkAiAccess = useCallback(async () => {
+    const e = engine.current;
+    const url = e?.info?.start || e?.settings.startUrl;
+    if (!e || !url || aiChecking) return;
+    setAiChecking(true); setAiError(null);
+    try {
+      const res = await fetch('/api/crawl/ai-access', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+      const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+      if (!res.ok) setAiError(data.error || `HTTP ${res.status}`);
+      else { e.measurements.aiAccess = [...(e.measurements.aiAccess ?? []), data].slice(-5); setVersion((v) => v + 1); persist(true); }
+    } catch (err) { setAiError(err instanceof Error ? err.message : 'Check failed'); }
+    setAiChecking(false);
+  }, [aiChecking, persist]);
+
   // Read the engine at call time; stable identities keep the link list memoised.
   const keyOf = useCallback((u: string) => engine.current?.key(u) ?? null, []);
+  /** The crawl as plain data (no credentials), to keep its report with a project. */
+  const snapshotOf = useCallback((): CrawlSnapshot | null => engine.current?.snapshot() ?? null, []);
   const isInternal = useCallback((u: string) => engine.current?.scope.isInternal(u) ?? false, []);
 
   const exportAs = useCallback((what: CrawlExport) => {
@@ -233,6 +269,14 @@ export function useSiteCrawl() {
     } else if (what === 'hreflang') {
       if (!derived.hreflang) return;
       download(name('hreflang', 'csv'), toCsv([['Type', 'Source URL', 'Language', 'Target URL', 'Status / Evidence'], ...derived.hreflang.annotations.map(a => ['Declaration (' + a.source + ')', a.page, a.lang, a.target, '']), ...derived.hreflang.problems.map(p => [p.code, p.page, p.lang, p.target, p.severity + ': ' + p.detail])]), 'text/csv;charset=utf-8');
+    } else if (what === 'sitemap') {
+      // Verified indexable pages only, no <lastmod>; one file up to 50,000 URLs (an index for more).
+      const { files } = buildSitemaps(sitemapCandidates(rows, [...e.records.values()]), (() => { try { return new URL(e.info?.start || e.settings.startUrl).origin; } catch { return null; } })());
+      for (const f of files) download(files.length > 1 ? f.name : name('sitemap', 'xml'), f.xml, 'application/xml');
+    } else if (what === 'health') {
+      const sc = derived.score;
+      if (!sc) return;
+      download(name('site-health', 'csv'), toCsv(siteHealthCsv(sc)), 'text/csv;charset=utf-8');
     } else if (what === 'findings') {
       // Every row of every finding; the finding's own column names are in "Columns".
       const width = Math.max(1, ...derived.findings.map((f) => f.columns.length));
@@ -249,20 +293,24 @@ export function useSiteCrawl() {
       download(name('crawl', 'json'), JSON.stringify({
         settings: { ...rest, fetch: { ...f, auth: f.auth ? { host: f.auth.host, kind: f.auth.kind } : undefined } },
         robots: e.info?.robots, sitemap: e.info?.sitemap ? { files: e.info.sitemap.files, urls: e.info.sitemap.urls.length } : null,
+        siteHealth: derived.score ? { ...derived.score, method: SCORING_METHOD } : null,
         urls: rows, findings: derived.findings, hreflang: derived.hreflang, duplicates: derived.analysis?.duplicates, internal: derived.analysis?.internal,
         searchVisibility: (() => { try { return loadVisibility(new URL(e.info?.start || e.settings.startUrl).host); } catch { return []; } })(),
         duplicateContent: dup ? duplicateJson(dup, rows, dupThreshold, { complete: e.complete, crawled: e.records.size }) : null,
         indexability: derived.analysis?.indexability, linkGraph: derived.analysis?.graph, anchors: derived.analysis?.anchors, missingPageTest: derived.analysis?.indexability.missingPages ?? null,
         extraction: Object.fromEntries(extraction.current), rules: runningRules.current, resources: [...e.resources.values()],
+        content: derived.content ?? null,
       }, null, 2), 'application/json');
     }
   }, [derived, dup, dupThreshold]);
 
   return {
     settings, setSettings, rules, setRules, progress, active, setActive, start, stop, resume, exportAs,
-    keyOf, isInternal,
+    keyOf, isInternal, snapshotOf,
     dup, dupBusy, dupError, dupThreshold, setDupThreshold,
     saved, restore, discardSaved, retryFailed,
+    measure, stopMeasure, measuring, measureError,
+    checkAiAccess, aiChecking, aiError,
     engine: engine.current, extraction: extraction.current, runningRules: runningRules.current,
     ...derived,
   };

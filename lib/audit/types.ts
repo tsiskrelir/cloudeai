@@ -1007,6 +1007,16 @@ export interface RenderDifference {
   note: string;
 }
 
+/** Automated accessibility findings from axe-core: a subset of WCAG, never a full audit. */
+export interface AxeSummary {
+  version: string;
+  violations: { id: string; impact: 'minor' | 'moderate' | 'serious' | 'critical' | null; help: string; helpUrl: string; nodes: number; targets: string[] }[];
+  /** Rules that need a person to decide (e.g. contrast over images). */
+  incomplete: number;
+  passes: number;
+  error?: string;
+}
+
 /** The page loaded in headless Chromium (mobile viewport), compared with the HTML the server sent. */
 export interface RenderedAudit {
   url: string;
@@ -1036,6 +1046,8 @@ export interface RenderedAudit {
   parity?: ParityResult;
   /** Small JPEG of the mobile viewport, as a data URL. */
   screenshot?: string;
+  /** axe-core run on the rendered mobile page (WCAG 2 A and AA rules), when requested. */
+  axe?: AxeSummary;
   /** Replaces the audit's 'mobile-render' verification check. */
   check?: VerificationCheck;
   signature?: string;

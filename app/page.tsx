@@ -1,5 +1,6 @@
 'use client';
 
+import { AccountMenu } from './components/account/AccountMenu';
 import { APP_VERSION } from '@/lib/audit/version';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { PageSpeedSection } from './components/PageSpeedSection';
@@ -468,6 +469,42 @@ export default function SEOChecker() {
       try {
         const params = new URLSearchParams(window.location.search);
         const shareId = params.get('share');
+        // "Open report" of a background crawl saved in a project.
+        const report = params.get('report');
+        if (report && /^[0-9a-f-]{36}$/i.test(report)) {
+          window.history.replaceState(null, '', '/');
+          const res = await fetch(`/api/crawls/${report}/snapshot`, { credentials: 'same-origin' });
+          const data = await res.json().catch(() => null);
+          if (!res.ok || !data?.snapshot) { setError(data?.error || 'Could not open the saved crawl.'); return; }
+          await crawl.restore(data.snapshot);
+          setShowCrawl(true);
+          // Links from a project's navigation open one section of the report.
+          const section = params.get('section');
+          if (section && /^[a-z0-9-]{1,80}$/.test(section)) {
+            const until = Date.now() + 10_000;
+            // Sections above the target can finish rendering after the first scroll and push it down:
+            // re-align for a few seconds, unless the reader has started scrolling.
+            let userMoved = false;
+            const stop = () => { userMoved = true; };
+            for (const ev of ['wheel', 'touchstart', 'keydown', 'mousedown'] as const) window.addEventListener(ev, stop, { once: true, passive: true });
+            const align = (left: number) => {
+              const el = document.getElementById(section);
+              if (!el || userMoved) return;
+              if (Math.abs(el.getBoundingClientRect().top) > 48) el.scrollIntoView({ block: 'start' });
+              if (left > 0) setTimeout(() => align(left - 1), 400);
+            };
+            const go = () => { const el = document.getElementById(section); if (el) { el.scrollIntoView({ block: 'start' }); setTimeout(() => align(8), 400); } else if (Date.now() < until) setTimeout(go, 200); };
+            setTimeout(go, 300);
+          }
+          return;
+        }
+        // "New crawl" from a project: open the crawl form with its start URL.
+        const crawlStart = params.get('crawl');
+        if (crawlStart && /^https?:\/\//i.test(crawlStart)) {
+          crawl.setSettings((st) => ({ ...st, startUrl: crawlStart.slice(0, 2000) }));
+          setInputMode('crawl');
+          window.history.replaceState(null, '', '/');
+        }
 
         if (shareId) {
           const res = await fetch(`/api/share?id=${encodeURIComponent(shareId)}`);
@@ -535,6 +572,17 @@ export default function SEOChecker() {
         complete={!!crawl.engine?.complete}
         hreflang={crawl.hreflang}
         runId={crawl.engine?.runId ?? ""}
+        score={crawl.score}
+        measurements={crawl.engine?.measurements}
+        measuring={crawl.measuring}
+        measureError={crawl.measureError}
+        onMeasure={(k) => void crawl.measure(k)}
+        onStopMeasure={crawl.stopMeasure}
+        content={crawl.content}
+        onCheckAi={() => void crawl.checkAiAccess()}
+        snapshotOf={crawl.snapshotOf}
+        aiChecking={crawl.aiChecking}
+        aiError={crawl.aiError}
       />
     );
   }
@@ -569,7 +617,10 @@ export default function SEOChecker() {
         <div className="bg-ink text-white px-[clamp(16px,4vw,56px)] pb-[132px]">
           <header className="max-w-[1120px] mx-auto min-h-[88px] flex flex-wrap items-center justify-between gap-x-6 gap-y-3 py-3">
             <a href="https://www.web-seo.pro/" aria-label="Web & SEO homepage" className="flex items-center gap-2 min-h-[44px] no-underline text-white hover:text-white"><BrandMark dark /><BrandWord /></a>
-            <a href="https://www.web-seo.pro/en/contact-us/" target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-[44px] px-[18px] border border-[#6E7DC4] rounded-lg text-white font-medium text-[15px] no-underline hover:text-white hover:bg-white/10">Book a consultation</a>
+            <div className="flex flex-wrap items-center gap-2">
+              <AccountMenu dark />
+              <a href="https://www.web-seo.pro/en/contact-us/" target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-[44px] px-[18px] border border-[#6E7DC4] rounded-lg text-white font-medium text-[15px] no-underline hover:text-white hover:bg-white/10">Book a consultation</a>
+            </div>
           </header>
           <div className="max-w-[1120px] mx-auto pt-[clamp(24px,4vw,48px)]">
             <h1 className="m-0 max-w-[17ch] font-display font-bold text-[clamp(34px,5vw,60px)] leading-[1.04] tracking-[-0.015em] [text-wrap:balance]" style={{ fontStretch: '118%' }}>SEO Audit Tool</h1>

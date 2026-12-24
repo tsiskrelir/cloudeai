@@ -31,15 +31,13 @@ const KEY_NAME = 'seo-webmaster-key';
 let accessKey: string | null = null;
 function readKey(): string {
   if (accessKey !== null) return accessKey;
-  try { accessKey = sessionStorage.getItem(KEY_NAME) || localStorage.getItem(KEY_NAME) || ''; } catch { accessKey = ''; }
+  // Session storage only: a server password is not kept on the device (older versions stored it in localStorage; that copy is removed).
+  try { localStorage.removeItem(KEY_NAME); accessKey = sessionStorage.getItem(KEY_NAME) || ''; } catch { accessKey = ''; }
   return accessKey;
 }
-function writeKey(k: string, remember: boolean) {
+function writeKey(k: string) {
   accessKey = k;
-  try {
-    sessionStorage.setItem(KEY_NAME, k);
-    if (remember) localStorage.setItem(KEY_NAME, k); else localStorage.removeItem(KEY_NAME);
-  } catch { /* storage blocked: the key lasts for this page */ }
+  try { sessionStorage.setItem(KEY_NAME, k); } catch { /* storage blocked: the key lasts for this page */ }
 }
 function forgetKey() {
   accessKey = '';
@@ -67,7 +65,7 @@ export function useWebmasterStatus() {
     update();
     return () => { live = false; statusListeners.delete(update); };
   }, []);
-  const unlock = useCallback(async (k: string, remember: boolean) => { writeKey(k.trim(), remember); const s = await loadStatus(true); if (!s?.allowed) forgetKey(); return !!s?.allowed; }, []);
+  const unlock = useCallback(async (k: string) => { writeKey(k.trim()); const s = await loadStatus(true); if (!s?.allowed) forgetKey(); return !!s?.allowed; }, []);
   const lock = useCallback(() => { forgetKey(); void loadStatus(true); }, []);
   return { status, unlock, lock };
 }
@@ -140,20 +138,19 @@ function Setup({ status }: { status: Status | null | undefined }) {
       </div>
     );
   }
+  if (status.access === 'per-user') return <p className="m-0 text-[14px] text-ink-muted">Index status comes from your own Search Console and Bing accounts: sign in, open <a href="/projects" className="underline">Projects</a>, connect the account and link the property to the project. The URL Inspection runs there.</p>;
   if (status.access === 'locked') return <p className="m-0 text-[14px] text-ink-muted">Search Console or Bing is connected, but closed: the operator still has to set <code>WEBMASTER_ACCESS_KEY</code> (16+ characters) in Vercel.</p>;
   return null;
 }
 
-function KeyForm({ onUnlock }: { onUnlock: (k: string, remember: boolean) => Promise<boolean> }) {
+function KeyForm({ onUnlock }: { onUnlock: (k: string) => Promise<boolean> }) {
   const [k, setK] = useState('');
-  const [remember, setRemember] = useState(false);
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   return (
-    <form className="flex flex-wrap items-center gap-2 text-[14px]" onSubmit={(e) => { e.preventDefault(); setBusy(true); setErr(''); void onUnlock(k, remember).then((ok) => { setBusy(false); if (!ok) setErr('That key was not accepted.'); else setK(''); }); }}>
+    <form className="flex flex-wrap items-center gap-2 text-[14px]" onSubmit={(e) => { e.preventDefault(); setBusy(true); setErr(''); void onUnlock(k).then((ok) => { setBusy(false); if (!ok) setErr('That key was not accepted.'); else setK(''); }); }}>
       <label htmlFor="wm-key" className="font-semibold">Access key</label>
       <input id="wm-key" type="password" autoComplete="current-password" value={k} onChange={(e) => setK(e.target.value)} className="h-10 px-2 w-[240px] border-[1.5px] border-line-field rounded-lg" />
-      <label className="inline-flex items-center gap-1.5"><input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Remember on this device</label>
       <button type="submit" className={btn.secondary} disabled={!k.trim() || busy}>{busy ? 'Checking…' : 'Unlock'}</button>
       {err && <span className="text-bad">{err}</span>}
     </form>
@@ -163,7 +160,7 @@ function KeyForm({ onUnlock }: { onUnlock: (k: string, remember: boolean) => Pro
 /** Renders the children only when inspections can run; otherwise explains what is missing. */
 function Gate({ children }: { children: (s: Status, lock: () => void) => React.ReactNode }) {
   const { status, unlock, lock } = useWebmasterStatus();
-  if (!status || status.access === 'locked' || (!status.google.configured && !status.bing.configured)) return <Setup status={status} />;
+  if (!status || status.access === 'locked' || status.access === 'per-user' || (!status.google.configured && !status.bing.configured)) return <Setup status={status} />;
   if (!status.allowed) return (
     <div className="flex flex-col gap-2">
       <p className="m-0 text-[14px] text-ink-muted">Connected to {[status.google.configured && 'Google Search Console', status.bing.configured && 'Bing Webmaster Tools'].filter(Boolean).join(' and ')}. Enter the access key to see your sites&apos; index status.</p>

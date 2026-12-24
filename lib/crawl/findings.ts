@@ -10,6 +10,7 @@ import { pairStatus } from './dupExport';
 import { PROBE_LABEL } from './soft404';
 import { ENGINE_STATUS_LABEL } from './engineStatus';
 import { metaOverview, META_LIMITS, type MetaProblem } from './overview';
+import { structuredReport, missingAltReport, redirectReport } from './diagnostics';
 
 export type FindingSeverity = 'critical' | 'high' | 'medium' | 'low' | 'advice';
 export type FindingGroup = 'links' | 'duplicates' | 'indexing' | 'content' | 'resources' | 'international';
@@ -43,6 +44,9 @@ export function buildFindings(records: CrawlRecord[], a: SiteAnalysis, resources
   const fetched = records.filter((r) => r.ms !== 0 && !r.blockedByRobots);
   const html = fetched.filter((r) => r.isHtml && r.status >= 200 && r.status < 300);
   const indexable = html.filter((r) => rowOf.get(r.key)?.indexable);
+  // Pages served over plain HTTP (not redirected to HTTPS).
+  const insecure = html.filter((r) => /^http:\/\//i.test(r.finalUrl || r.url));
+  add({ id: 'http-pages', severity: 'high', group: 'indexing', title: `${plural(insecure.length, 'page')} served over HTTP without HTTPS`, fix: 'Serve every page over HTTPS and redirect HTTP to HTTPS with a 301', why: 'Browsers mark HTTP pages as not secure, Google prefers the HTTPS version, and anything sent over HTTP can be read or changed on the way.', columns: ['URL'], rows: insecure.map((r) => [r.url]) });
 
   // Exact URL, language and target evidence, including unverified declarations.
   for (const code of new Set(opts.hreflang?.problems.map(p => p.code) ?? [])) {
@@ -173,5 +177,23 @@ export function buildFindings(records: CrawlRecord[], a: SiteAnalysis, resources
   add({ id: 'redirecting-resources', severity: 'advice', group: 'resources', title: `${plural(resRedirect.length, 'file')} served through a redirect`, fix: 'Reference the final URL', why: 'Each redirect adds a round trip before the file loads.', columns: ['File', 'Final URL'], rows: resRedirect.map((r) => [r.url, r.finalUrl]) });
 
   const order: Record<FindingSeverity, number> = { critical: 0, high: 1, medium: 2, low: 3, advice: 4 };
+  // ---- structured data (records from 2.0 on carry it) ----
+  if (html.some((r) => r.structured)) {
+    const sd = structuredReport(records, new Set(indexable.map((r) => r.key)));
+    add({ id: 'schema-invalid', severity: 'medium', group: 'content', title: `${plural(sd.invalid.length, 'page')} with invalid structured data`, fix: 'Fix the JSON-LD syntax and add the properties Google requires for the type (see the single-page audit for one page in detail)', why: 'Google ignores a JSON-LD block it cannot parse, and items without required properties are not eligible for rich results.', columns: ['URL', 'Invalid JSON blocks', 'Items with errors', 'First problems'], rows: sd.invalid.map((x) => [x.url, String(x.parseErrors), String(x.invalid), x.errors.join('\n')]) });
+    add({ id: 'schema-warnings', severity: 'advice', group: 'content', title: `${plural(sd.warnings.length, 'page')} with structured data warnings`, fix: 'Add the recommended properties where they are true for the page', why: 'Recommended properties are optional, but complete items are more likely to be shown with rich features.', columns: ['URL', 'Items with warnings'], rows: sd.warnings.map((x) => [x.url, String(x.count)]) });
+    add({ id: 'schema-deprecated', severity: 'low', group: 'content', title: `${plural(sd.deprecated.length, 'page')} use deprecated types or retired rich results`, fix: 'Replace deprecated types; markup for retired rich results can stay but brings no search feature', why: 'Google no longer shows these rich results, so effort spent on them has no visible effect.', columns: ['URL', 'Deprecated or retired'], rows: sd.deprecated.map((x) => [x.url, x.items.join('\n')]) });
+    add({ id: 'schema-inconsistent', severity: 'low', group: 'content', title: `${plural(new Set(sd.inconsistent.map((x) => x.url)).size, 'page')} lack structured data that similar pages have`, fix: 'Check whether these pages are the same kind as the rest of their section; if so, give them the same markup', why: 'When most pages of a section carry a type (e.g. Product or Article) and a few do not, it usually means a template or plugin misses them.', columns: ['URL', 'Section', 'Missing type', 'Share of the section with it'], rows: sd.inconsistent.map((x) => [x.url, x.segment, x.missing, `${x.share} %`]), count: new Set(sd.inconsistent.map((x) => x.url)).size, rowUnit: 'missing type' });
+  }
+  // ---- images without alt text ----
+  if (html.some((r) => r.images)) {
+    const alt = missingAltReport(records);
+    add({ id: 'images-missing-alt', severity: 'low', group: 'content', title: `${plural(alt.length, 'page')} with images that have no alt attribute`, fix: 'Describe informative images in alt; give purely decorative images alt="" so screen readers skip them', why: 'Image search and screen readers rely on alt text. A missing attribute is an accessibility failure (WCAG 1.1.1).', columns: ['URL', 'Images without alt', 'Images on the page'], rows: alt.map((x) => [x.url, x.images.join('\n'), String(x.total)]) });
+  }
+  // ---- redirects ----
+  const rd = redirectReport(records);
+  add({ id: 'redirect-loops', severity: 'high', group: 'links', title: `${plural(rd.loops.length, 'URL')} end in a redirect loop or too many redirects`, fix: 'Fix the redirect rules so each URL reaches a final page in one hop', why: 'Search engines and visitors never reach a page behind a loop.', columns: ['URL', 'Error', 'Hops'], rows: rd.loops.map((x) => [x.url, x.error, x.hops]) });
+  add({ id: 'temporary-redirects', severity: 'low', group: 'links', title: `${plural(rd.temporary.length, 'URL')} redirect temporarily (302, 303 or 307)`, fix: 'Use 301 or 308 for moves that are permanent', why: 'With a temporary redirect, search engines may keep the old URL in the index and its signals are consolidated more slowly.', columns: ['URL', 'Status', 'Redirects to'], rows: rd.temporary.map((x) => [x.url, String(x.status), x.to]) });
+  add({ id: 'redirect-downgrade', severity: 'high', group: 'indexing', title: `${plural(rd.downgrade.length, 'URL')} redirect from HTTPS to HTTP`, fix: 'Redirect to the HTTPS version of the target', why: 'A downgrade exposes visitors to an insecure connection and sends mixed signals about the preferred protocol.', columns: ['URL', 'Hops', 'Final URL'], rows: rd.downgrade.map((x) => [x.url, x.hops, x.finalUrl]) });
   return out.sort((x, y) => order[x.severity] - order[y.severity] || y.count - x.count);
 }

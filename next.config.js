@@ -14,7 +14,11 @@ const nextConfig = {
   // runtime, so file tracing has to be told to ship it with the render function.
   outputFileTracingIncludes: {
     '/api/render': ['./node_modules/@sparticuz/chromium/bin/**'],
+    '/api/crawl/sample': ['./node_modules/@sparticuz/chromium/bin/**', './node_modules/axe-core/axe.min.js'],
   },
+  // axe.source is the text of axe-core's own function; bundling would minify it
+  // and break the copy injected into the page.
+  serverExternalPackages: ['axe-core'],
   async headers() {
     return [
       // CSP only applies to documents and workers, so this header leaves

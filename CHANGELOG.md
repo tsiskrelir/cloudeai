@@ -3,6 +3,77 @@
 All notable changes to the SEO Audit Tool. Versions follow the `version` in
 `package.json`, which the interface, `/api/health` and exported reports show.
 
+## 2.0.0 — 2026-12-24
+
+The single-page audit and the browser crawler of 1.x stay unchanged and keep
+working without an account. Everything below that stores data needs the
+optional accounts setup (docs/DEPLOYMENT.md).
+
+### Site health score
+- One score for the whole crawl, from 0 to 100, over ten weighted categories (crawlability, canonicals, on-page, content, internal linking, performance, structured data, international, mobile and accessibility, security). Each deduction is explained: issue, share of affected pages, page importance, confidence and points lost. Incomplete crawls get a provisional score; untested checks are listed and never count against the site. Method: docs/SITE_HEALTH_SCORE.md.
+- Dashboard with change since the last comparable crawl, issue states (new, resolved, unchanged, worsened, improved, reappeared, not re-checked, accepted exception), top recommendations, most affected sections and pages. Category scores and a sortable list of all deductions.
+
+### Site-wide diagnostics
+- **Structured data across the site**: every crawled page's JSON-LD is validated with the single-page rules; types per page, invalid markup, warnings, deprecated types, and pages that lack a type most of their section has. Microdata and RDFa are detected (not validated).
+- **Sampled checks** started from the report, on up to 10 pages (start page and the most-linked page of each section): Core Web Vitals from PageSpeed Insights (CrUX field data, Lighthouse as a hint), server HTML versus rendered page, mobile versus desktop rendering, mobile usability, and automated accessibility with axe-core (WCAG 2.0/2.1 A and AA). Results are kept with the crawl and feed the score; without a PageSpeed key or quota, Core Web Vitals stay "not tested".
+- **Sections of the site** (by first folder) with indexability, errors, issues, median words and response time, schema and alt-text coverage.
+- **Canonical clusters** by target, with the state of each target; **redirects** report (chains, loops, temporary redirects, HTTPS to HTTP, other hosts); images without alt attributes.
+- **XML sitemap generator**: verified indexable, self-canonical pages only, no invented `<lastmod>`, split at 50,000 URLs with an index. Nothing is submitted.
+- **Cross-domain hreflang**: targets on other domains can be checked on request (answer, indexability, canonical, return link).
+- **Custom search** (text contains / count) and **ReDoS-safe regular expressions**: patterns that can backtrack catastrophically ((a+)+, (a|ab)*, back-references) are refused, and patterns run over at most 1 MB of source.
+- Scoring version `site-health-1.1`: structured data, alt text, rendering, mobile, accessibility and Core Web Vitals are scored when measured; nothing that was not measured costs points.
+
+### Accounts and projects (optional)
+- Sign in with Google, projects per website with a site profile, priority pages and branded terms, crawls saved to the server, score history chart, comparison of any two saved crawls with CSV export, accepted exceptions. Off unless the operator sets it up (docs/ACCOUNTS.md, docs/DATABASE.md); the tool works without it as before.
+
+### Background crawls
+- Start a crawl from a project that runs on the server and continues when the browser is closed: progress, pause, resume, cancel, automatic retries and a manual retry from the last checkpoint. The result is analysed like a browser crawl, saved to the project and can be opened as a full report. Crawls start only when a user starts them; there are no scheduled crawls. Setup: docs/WORKER.md.
+- Crawl comparison: pages the earlier crawl never reached (for example because of its URL limit) no longer make issues "new" or "worse"; they are listed as "not crawled before" (state "first checked").
+
+### Search Console, Analytics 4 and Bing, per user
+- In a project, each user connects their own Google Search Console and Google Analytics 4 (read-only OAuth, one grant per product) and Bing Webmaster Tools (own API key), and links the property for the site. Only the person who made a connection can link or remove it; workspace members see the imported data.
+- Imports on request: Search Console clicks, impressions and position per day, page and query (up to 480 days), sitemaps report and URL Inspection (50 per call); Analytics sessions, engaged sessions, key events and revenue per landing page and channel; Bing daily traffic, weekly page and query statistics, crawl statistics and crawl issues. Search Console Performance CSV exports can be imported instead of the API.
+- Missing or unauthorised data never lowers the score; each result says why data is missing (not connected, no access, quota used up, temporarily unavailable, partial, …), with the required wording when the account has no Search Console property for the site.
+- **Priorities and URL data**: one table per URL joining the crawl, its issues, Search Console, Bing, Analytics and URL Inspection, with filters and CSV. Every issue gets a priority (0–100) from its severity, the share of clicks, sessions and impressions on the affected pages and the priority pages it touches.
+- **Analytics implementation audit** from public HTML (no account needed): GA4 and Tag Manager IDs, left-over Universal Analytics, double tagging, inconsistent IDs, consent default; compared with the linked GA4 stream when there is one.
+- **IndexNow key check**: key format and key file as search engines read them; nothing is submitted.
+- Database migration `0003_integrations` (run `npm run db:migrate`). Setup: docs/INTEGRATIONS.md section 5.
+
+### Backlinks, keyword rankings and competitors
+- **Backlinks** per project: fetch from DataForSEO with the user's own login (summary and up to 5,000 links, cost shown), or import exports from Ahrefs, Semrush, Majestic, Moz, Search Console or any CSV with linking URLs. Snapshots are compared with the previous one from the same source (new and lost links and domains); linked pages are checked against the latest crawl (broken and redirected targets); anchors are grouped (brand, URL, keyword, generic). Patterns are shown for manual review; no link is called toxic and no disavow file is made.
+- **Keyword tracking**: up to 500 keywords with country, language, location and device; positions checked on request (never scheduled) with SerpApi or DataForSEO, with change, ranking URL, SERP features, competitor positions and the Search Console average position side by side. CSV export.
+- **Competitors**: visibility from the same result pages (ranked, top 3, top 10, average position, estimated click share), suggestions from frequent top-10 domains, and public backlink totals from DataForSEO.
+- Daily request budgets per connection (`QUOTA_DATAFORSEO_DAILY`, `QUOTA_SERPAPI_DAILY`). Database migration `0004_offpage`. Setup: docs/INTEGRATIONS.md section 6.
+
+### Content, links, logs, trust and AI search
+- **Content and AI** in the crawl report: page kinds and thin content per kind, main content versus template text, freshness and stale articles, topic clusters with hubs, search intent as a hypothesis, internal link suggestions between related pages, link distribution by page kind, navigation-only pages, buried important pages, excessive links, anchor distribution and broken fragment links. Translations and hreflang alternates are never compared.
+- **Trust signals** per site profile (general, legal, healthcare, travel, professional services, shop): trust pages, organisation consistency, authors, reviewers, credentials, sources, dates, experience. Not Google's E-E-A-T and no score.
+- **AI search readiness** in three separate groups: established requirements, quotable content signals, and experimental items that never count. Optional check of the answers to nine crawler user agents and llms.txt.
+- **Joined opportunities** in projects: query cannibalisation by language, content gaps, content decay, weak internal links for pages with impressions, sessions or backlinks, and orphans from Search Console, Analytics and backlinks. Search Console query × page pairs are imported for this.
+- **Server log analysis**: Apache, Nginx, Cloudflare and IIS logs (plain or gzip) read in the browser; Googlebot and bingbot verified by published IP ranges and reverse plus forward DNS; fake crawlers reported separately. Only daily aggregates without IPs, user agents or query values are stored, with retention per upload and deletion. Crawlers, daily activity, status codes, top URLs and folders, errors, parameters, slow responses, crawl waste and important pages never requested.
+- **AI search visibility**: prompts checked for Google AI Overviews through SerpApi or DataForSEO, and observations of ChatGPT Search, Perplexity, Copilot, Gemini and AI Mode entered by hand, each with evidence and limitations; changes between observations and competitor mentions.
+- **Ranking signals and search opportunities**: every input with its evidence kind, source, date, confidence and coverage, and what would provide missing data. No combined ranking score.
+- Saved crawls keep page facts (depth, link score, words, kind, topic terms, dates) and a compact summary of trust, readiness, content and Core Web Vitals results. Database migration `0005_content_logs_ai`. Methods: docs/CONTENT_AND_AI.md; setup: docs/INTEGRATIONS.md section 7.
+
+### Navigation, issues and reports
+- **Project navigation** in six groups (Project, Technical SEO, Search Performance, Off-page SEO, Content and AI Search, Management). Every entry opens real data: project panels scroll into view, Technical SEO entries open the latest saved crawl report at that section. Entries that need a saved report are shown disabled until one exists. There is no scheduling section.
+- **Issues and tasks**: all issues of the latest crawl with severity, state against the last comparable crawl (same configuration, complete), affected count, exact affected, fixed and not re-checked URLs, search, severity and state filters, accepted exceptions with a note, and a CSV with one row per URL.
+- **Project reports**, executive (client) and detailed technical, as a printable HTML page (print to PDF), HTML download and JSON: summary, site health and coverage, category scores, history, priority recommendations, issues with exact URLs, Search Console / Analytics / Bing, backlinks, keywords, competitors, structured data, international, content, AI visibility, server logs, ranking signals, data sources and unavailable checks. Built only from saved data; the same issue ids, severities, counts and score as the interface. File names follow `domain – SEO Report – YYYY-MM-DD`. Private: members only, no public sharing.
+- **Saved browser crawls keep their full report**: saving a crawl to a project now also uploads its compressed snapshot (never for crawls that used credentials), so the project navigation can reopen it.
+
+### Off-page
+- **Lost and broken backlinks**: lost and new referring domains between imports, lost links, and linked pages that answer with an error or a redirect, with the action for each.
+- **Link opportunities**: unlinked pages with backlinks to reclaim, internal links from strong pages, and (DataForSEO, on request) the competitor backlink gap: domains that link to competitors but not to the site, filterable by how many competitors they link to, with CSV export.
+
+### Security
+- Security review against the requirements (docs/SECURITY_REVIEW.md). Provider error messages and stored connection errors are redacted (API keys in URLs, Authorization headers, Google tokens). `/api/health` also reports whether the encryption key and the worker secret are set (presence only).
+- Performance tests at five times the crawl limit (content, duplicates, 300,000 log lines, issue table and report with 10,000 URLs); quadratic lookups in issue lists removed.
+- Deployment guide with every variable, Google Cloud, Bing, providers, worker, migrations and production verification steps (docs/DEPLOYMENT.md).
+- With accounts enabled, the shared `WEBMASTER_ACCESS_KEY` mode is switched off: users connect their own accounts instead (an operator can keep it with `WEBMASTER_OPERATOR_MODE=1`). The access key is no longer stored on the device (session only).
+- Refresh tokens, access tokens and API keys are stored encrypted (AES-256-GCM, bound to the connection); connecting is refused without `INTEGRATION_ENCRYPTION_KEY`. Disconnecting revokes the Google grant and deletes the secrets and cached data.
+- Search Console and Bing results are cached per provider, workspace and connection, never by URL alone.
+- URL Inspection: only `PASS` counts as indexed; `PARTIAL` (no longer used by Google) and unspecified verdicts are reported as unknown.
+
 ## 1.9.0 — 2026-12-23
 
 ### Single-page report

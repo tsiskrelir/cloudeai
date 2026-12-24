@@ -1,6 +1,6 @@
 'use client';
 // Small building blocks shared by the site crawl report sections.
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import type { FindingSeverity } from '@/lib/crawl/findings';
 import { safeHref } from '../constants';
 import { btn } from '../shell/Brand';
@@ -45,5 +45,30 @@ export function Paged<T>({ items, render, size = 100 }: { items: T[]; render: (s
       )}
     </>
   );
+}
+
+
+/* ---------------------------------------------------------------- tooltip */
+
+interface Tip { x: number; y: number; value: string; label: string; detail?: string }
+/** A hover and focus tooltip positioned inside the element given `box`. */
+export function useTip() {
+  const box = useRef<HTMLDivElement>(null);
+  const [tip, setTip] = useState<Tip | null>(null);
+  const show = (e: React.PointerEvent | React.FocusEvent, t: Omit<Tip, 'x' | 'y'>) => {
+    const host = box.current?.getBoundingClientRect();
+    const el = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    if (!host) return;
+    const x = 'clientX' in e ? e.clientX - host.left : el.left - host.left + el.width / 2;
+    setTip({ ...t, x: Math.max(8, Math.min(x, host.width - 220)), y: el.top - host.top });
+  };
+  const layer = tip && (
+    <div role="presentation" className="pointer-events-none absolute z-10 -translate-y-full mt-[-8px] w-max max-w-[260px] px-3 py-2 rounded-lg bg-white border border-line-strong shadow-[0_12px_24px_-10px_rgba(11,20,64,0.35)] text-[13px]" style={{ left: tip.x, top: tip.y }}>
+      <div className="font-display font-bold text-[16px] text-ink tabular-nums">{tip.value}</div>
+      <div className="text-ink">{tip.label}</div>
+      {tip.detail && <div className="text-ink-muted">{tip.detail}</div>}
+    </div>
+  );
+  return { box, show, hide: () => setTip(null), layer };
 }
 

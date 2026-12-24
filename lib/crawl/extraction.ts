@@ -1,6 +1,8 @@
 // lib/crawl/extraction.ts
-// Custom extraction: rules the user defines (CSS selector, XPath, regular
-// expression or JavaScript) run against every crawled page, in the browser.
+// Custom extraction and search: rules the user defines (CSS selector, XPath,
+// regular expression, JavaScript, or plain-text search) run against every
+// crawled page, in the browser. Regular expressions are checked for patterns
+// that backtrack catastrophically (safeRegex.ts) and run over at most 1 MB.
 //
 // CSS, XPath and regex rules run on a DOMParser document, which never runs
 // the page's scripts or loads its resources. JavaScript rules run in a Web
@@ -8,7 +10,7 @@
 // Content-Security-Policy that blocks connections, and a time limit per page
 // after which the worker is terminated.
 
-export type RuleType = 'css' | 'xpath' | 'regex' | 'js';
+export type RuleType = 'css' | 'xpath' | 'regex' | 'js' | 'search';
 /** What to take from a matched element. */
 export type RuleOutput = 'text' | 'html' | 'inner' | 'attr';
 
@@ -25,6 +27,8 @@ export interface ExtractionRule {
 }
 
 export type ExtractionValues = Record<string, string[]>;
+
+import { regexRisk, countText, MAX_INPUT } from './safeRegex';
 
 const MAX_VALUES = 20;
 const MAX_CHARS = 500;
@@ -57,7 +61,8 @@ export function validateRule(rule: ExtractionRule, doc?: Document): string | nul
   if (rule.expr.length > 5000) return 'The rule is too long (5000 characters at most).';
   if (rule.output === 'attr' && rule.type !== 'regex' && rule.type !== 'js' && !rule.attr?.trim()) return 'Name the attribute to extract.';
   try {
-    if (rule.type === 'regex') new RegExp(rule.expr, 'gi');
+    if (rule.type === 'regex') { const risk = regexRisk(rule.expr); if (risk) return risk; }
+    if (rule.type === 'search' && rule.expr.length > 300) return 'The search text is too long (300 characters at most).';
     if (rule.type === 'css' && doc) doc.querySelector(rule.expr);
     if (rule.type === 'xpath' && doc) doc.evaluate(rule.expr, doc, null, 0, null);
     if (rule.type === 'js') new AsyncFunction('document', 'html', 'url', 'jsonLd', 'jsonLdAll', rule.expr);
@@ -95,9 +100,14 @@ export function runStaticRules(rules: ExtractionRule[], html: string, doc: Docum
         else {
           for (let n = res.iterateNext(); n && values.length < (rule.all ? MAX_VALUES : 1); n = res.iterateNext()) values.push(clip(fromNode(n, rule)));
         }
+      } else if (rule.type === 'search') {
+        // The number of occurrences; "0" marks pages that do not contain it.
+        values.push(String(countText(html, rule.expr)));
       } else if (rule.type === 'regex') {
+        const risk = regexRisk(rule.expr);
+        if (risk) throw new Error(risk);
         const re = new RegExp(rule.expr, 'gi');
-        for (const m of html.matchAll(re)) {
+        for (const m of html.slice(0, MAX_INPUT).matchAll(re)) {
           values.push(clip(m[1] ?? m[0]));
           if (!rule.all || values.length >= MAX_VALUES) break;
         }

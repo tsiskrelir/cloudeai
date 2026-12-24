@@ -93,6 +93,59 @@ export interface PageDirectives {
   notFoundText: string | null;
 }
 
+/** Structured data of one page, summarised for site-wide checks. */
+export interface PageStructuredData {
+  /** schema.org types found in JSON-LD (including @graph), in order, de-duplicated. */
+  types: string[];
+  /** JSON-LD blocks, and how many are not valid JSON. */
+  blocks: number;
+  parseErrors: number;
+  /** Entities with errors (required properties missing, wrong values) and with warnings. */
+  invalid: number;
+  warnings: number;
+  /** The first problems, "Type: message". */
+  errors: string[];
+  /** Deprecated types and rich results Google no longer shows. */
+  deprecated: string[];
+  /** Microdata (itemscope) or RDFa (typeof/property) present: listed, not validated. */
+  microdata: boolean;
+  rdfa: boolean;
+}
+
+/**
+ * Observable content and trust signals of a page (since 2.0), for the
+ * site-wide content, E-E-A-T and AI-search readiness diagnostics. All are
+ * read from the HTML; none is a quality judgement on its own.
+ */
+export interface PageSignals {
+  /** Words in the whole <body>, navigation and footer included (main content share = wordCount / textWords). */
+  textWords: number;
+  /** h2 to h4 headings in document order (first 40, shortened). */
+  headings: { l: 2 | 3 | 4; t: string }[];
+  /** Headings phrased as a question, with the words of the first passage after them. */
+  questions: { q: string; answerWords: number }[];
+  /** ISO dates (YYYY-MM-DD) from JSON-LD, meta tags or <time>, and where they came from. */
+  published: string | null;
+  modified: string | null;
+  dateSource: string | null;
+  /** Author name and profile link, and where they were found (schema, meta, byline, rel=author). */
+  author: string | null;
+  authorUrl: string | null;
+  authorSource: string | null;
+  /** "Reviewed by" / schema reviewedBy. */
+  reviewer: string | null;
+  /** Credential terms near the author or in the main content (Dr., MD, Rechtsanwalt, certified …). */
+  credentials: string[];
+  /** First-hand experience wording ("we tested", "I visited" …), a weak hint. */
+  experience: string[];
+  /** Organisation or local business in JSON-LD. */
+  organisation: { type: string; name: string | null; telephone: string | null; address: string | null; sameAs: number } | null;
+  /** Element ids and <a name> anchors (first 200), for checking #fragment links. */
+  ids: string[];
+  /** Links with a #fragment: the target URL without fragment, and the fragment (first 100). */
+  fragments: { url: string; frag: string }[];
+}
+
 export interface CrawledPage {
   url: string;
   finalUrl: string;
@@ -136,6 +189,12 @@ export interface CrawledPage {
   passagesTruncated?: boolean;
   links: PageLink[];
   resources: PageResource[];
+  /** Absent in records from before 2.0. */
+  structured?: PageStructuredData;
+  /** <img> elements and those without an alt attribute (alt="" marks a decorative image and is fine). */
+  images?: { total: number; missingAlt: string[] };
+  /** Absent in records from before 2.0. */
+  signals?: PageSignals;
   /** Only when FetchConfig.includeHtml is set, at most 1.5 MB. */
   html?: string;
 }
