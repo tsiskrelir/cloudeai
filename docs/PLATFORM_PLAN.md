@@ -94,7 +94,7 @@ external accounts or credentials are configured, not verified live).
 | 1d | Accounts (Google sign-in, DB sessions), workspaces, projects, saved crawl history, comparison, accepted exceptions | done |
 | 2 | Background crawl worker (leases, checkpoints, pause/resume/cancel/retry), started by users only | done |
 | 3 | GSC, GA4, Bing per-user OAuth; performance and analytics reports; unified URL model; priority score | done (not run against real accounts) |
-| 4 | Section 15 P1 and P2 diagnostics | planned |
+| 4 | Section 15 P1 and P2 diagnostics: per-page structured data and alt text, sections, canonical clusters, redirects, XML sitemap generator, cross-domain hreflang, sampled Core Web Vitals / rendering / mobile parity / axe-core, ReDoS-safe custom search | done (Core Web Vitals verified only for the no-key path) |
 | 5 | Backlinks, keyword tracking, SERP, competitors | planned |
 | 6 | Content intelligence, internal link recommendations, logs, E-E-A-T, AEO/GEO, AI visibility | planned |
 | 7 | Navigation, executive and technical reports, docs, security review, release | planned |

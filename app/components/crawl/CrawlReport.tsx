@@ -28,8 +28,10 @@ import { CrawlCoverage, type Coverage } from './CrawlCoverage';
 import { ENGINES, ENGINE_LABEL, ENGINE_STATUS_LABEL } from '@/lib/crawl/engineStatus';
 import type { ContentDuplicates } from '@/lib/crawl/duplicates';
 import { pairCountAt } from '@/lib/crawl/duplicates';
+import { SampledChecks, Segments, StructuredData, CanonicalClusters, Redirects, ExternalHreflang } from './Diagnostics';
+import { emptyMeasurements, type Measurements } from '@/lib/crawl/samples';
 
-export type CrawlExport = 'health' | 'urls' | 'links' | 'graphml' | 'duplicates' | 'duplicates-json' | 'visibility' | 'findings' | 'extraction' | 'resources' | 'hreflang' | 'json';
+export type CrawlExport = 'health' | 'sitemap' | 'urls' | 'links' | 'graphml' | 'duplicates' | 'duplicates-json' | 'visibility' | 'findings' | 'extraction' | 'resources' | 'hreflang' | 'json';
 type Res = ResourceCheck & { kind: ResourceKind; from: string[]; usedOn?: number };
 
 /* ---------------------------------------------------------------- findings */
@@ -386,7 +388,7 @@ function SettingsUsed({ s, info }: { s: CrawlSettings; info: CrawlStartInfo | nu
 
 /* ---------------------------------------------------------------- the view */
 
-export function CrawlReport({ settings, info, records, rows, analysis, findings, resources, extraction, rules, progress, onStop, onResume, onHome, onExport, onAudit, keyOf, isInternal, dup, coverage, onRetryFailed, dupBusy, dupError, dupThreshold, onDupThreshold, complete, hreflang, runId, score }: {
+export function CrawlReport({ settings, info, records, rows, analysis, findings, resources, extraction, rules, progress, onStop, onResume, onHome, onExport, onAudit, keyOf, isInternal, dup, coverage, onRetryFailed, dupBusy, dupError, dupThreshold, onDupThreshold, complete, hreflang, runId, score , measurements, measuring, measureError, onMeasure, onStopMeasure}: {
   settings: CrawlSettings;
   info: CrawlStartInfo | null;
   records: Map<string, CrawlRecord>;
@@ -401,6 +403,11 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
   onResume: () => void;
   onHome: () => void;
   onExport: (what: CrawlExport) => void;
+  measurements?: Measurements;
+  measuring?: { kind: 'cwv' | 'render'; done: number; total: number } | null;
+  measureError?: string | null;
+  onMeasure?: (kind: 'cwv' | 'render') => void;
+  onStopMeasure?: () => void;
   onAudit: (url: string) => void;
   keyOf: (u: string) => string | null;
   isInternal: (u: string) => boolean;
@@ -440,6 +447,7 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
     { title: 'Crawl', items: [{ id: 'urls', label: 'All URLs', count: rows.length }, { id: 'file-types', label: 'File types' }, { id: 'resources', label: 'Files', count: resources.length || undefined }, { id: 'hreflang', label: 'Hreflang', count: hreflang?.problems.length || undefined }, { id: 'crawl-history', label: 'Crawl comparison' }, { id: 'settings', label: 'Settings' }] },
     { title: 'Crawl', items: [{ id: 'coverage', label: 'Coverage', count: coverage ? coverage.counts.failed + coverage.counts.skipped || undefined : undefined, alert: !!coverage && coverage.state !== 'complete' && coverage.state !== 'running' }] }, { title: 'Indexing', items: [{ id: 'search-visibility', label: 'Search visibility' }, { id: 'indexability', label: 'Indexability', count: analysis?.indexability.conflicts.length || undefined, alert: !!analysis && (analysis.indexability.soft404.length > 0 || ['soft-404', 'redirect-home', 'redirect'].includes(analysis.indexability.missingPages.verdict)) }] },
     { title: 'Site structure', items: [{ id: 'site-tree', label: 'Folder tree' }, { id: 'linking', label: 'Internal linking' }, ...(analysis?.internal.orphans.length ? [{ id: 'finding-orphans', label: 'Orphan pages', count: analysis.internal.orphans.length, alert: true }] : []), { id: 'linkgraph', label: 'Link graph' }, { id: 'links', label: 'All links' }, { id: 'anchors', label: 'Anchor texts' }] },
+    { title: 'Diagnostics', items: [{ id: 'sampled', label: 'Speed, rendering, accessibility', count: (measurements?.cwv.length || 0) + (measurements?.render.length || 0) ? 'sampled' : undefined }, { id: 'segments', label: 'Sections and sitemap' }, { id: 'structured-data', label: 'Structured data' }, { id: 'canonical-clusters', label: 'Canonical clusters' }, { id: 'redirects', label: 'Redirects' }] },
     { title: 'Content', items: [{ id: 'meta-health', label: 'Titles & descriptions', count: metaProblems || undefined, alert: metaProblems > 0 }, { id: 'duplicate-content', label: 'Duplicate content', count: dup ? pairCountAt(dup, dupThreshold) || undefined : undefined }, { id: 'duplicates', label: 'Duplicate overview', count: findings.filter((f) => f.group === 'duplicates').reduce((n, f) => n + (f.severity === 'advice' ? 0 : 1), 0) || undefined }, { id: 'extraction', label: 'Custom extraction', count: rules.length ? `${rules.length} rule${rules.length > 1 ? 's' : ''}` : undefined }] },
   ];
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -524,6 +532,7 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
             <p>{hreflang.pages} source URLs · {hreflang.declarations} declarations · {hreflang.verified} reciprocal targets observed · {hreflang.unverified} unverified declarations.</p>
             <p className="text-ink-muted">HTML, HTTP Link headers and loaded XML sitemaps. External, blocked and uncrawled targets are not requested beyond the selected crawl scope. See Issues found for exact source and target URLs, language codes and errors.</p>
             <button type="button" className="underline" onClick={() => onExport('hreflang')}>Export all declarations and findings (CSV)</button>
+            {!running && <ExternalHreflang hreflang={hreflang} isInternal={isInternal} />}
           </section>}
           {analysis && <CrawlHistory runId={runId} current={historic} onOpenFinding={openFinding} save={<SaveToProject historic={historic} score={score} startUrl={info?.start || settings.startUrl} coverage={coverage ? { state: coverage.state, counts: coverage.counts, skippedTotal: coverage.skippedTotal } : null} />} />}
           <UrlTable rows={rows} records={records} extraction={extraction} rules={rules} onAudit={onAudit} />
@@ -536,6 +545,11 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
           {analysis && <LinkGraph a={analysis} onDownload={() => onExport('graphml')} />}
           {analysis && <LinkExplorer records={records} rows={rows} keyOf={keyOf} isInternal={isInternal} />}
           {analysis && <Anchors a={analysis} />}
+          {analysis && <SampledChecks m={measurements ?? emptyMeasurements()} measuring={measuring ?? null} error={measureError ?? null} onMeasure={(k) => onMeasure?.(k)} onStop={() => onStopMeasure?.()} onOpenFinding={openFinding} findings={findings} disabled={running || !onMeasure} />}
+          {analysis && <Segments records={records} rows={rows} findings={findings} onExportSitemap={() => onExport('sitemap')} />}
+          {analysis && <StructuredData records={records} rows={rows} onOpenFinding={openFinding} />}
+          {analysis && <CanonicalClusters records={records} rows={rows} keyOf={keyOf} />}
+          {analysis && <Redirects records={records} rows={rows} onOpenFinding={openFinding} />}
           {analysis && <MetaHealth records={records} rows={rows} />}
           {analysis && <DuplicateContent dup={dup} busy={dupBusy} error={dupError} threshold={dupThreshold} onThreshold={onDupThreshold} records={records} rows={rows} complete={complete} onExport={onExport} />}
           {analysis && <Duplicates a={analysis} findings={findings} />}

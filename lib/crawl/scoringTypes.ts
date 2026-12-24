@@ -17,7 +17,7 @@ export type Population =
   /** HTML pages that answered 2xx. */
   | 'html'
   /** Pages the crawl found technically indexable (not noindex, canonicalised, redirected or failing). */
-  | 'indexable';
+  | 'indexable' | 'sampled';
 
 export type Severity = 'critical' | 'high' | 'medium' | 'low' | 'advice';
 

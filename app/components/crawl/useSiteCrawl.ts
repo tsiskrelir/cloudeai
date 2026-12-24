@@ -17,6 +17,8 @@ import { toCsv } from '../utils';
 import { loadCrawlSettings, saveCrawlSettings } from './CrawlSetup';
 import { loadRules, saveRules } from './RuleEditor';
 import type { CrawlExport } from './CrawlReport';
+import { sampleUrls, type CwvSample, type RenderSample } from '@/lib/crawl/samples';
+import { buildSitemaps, sitemapCandidates } from '@/lib/crawl/diagnostics';
 
 const IDLE: CrawlProgress = { phase: 'starting', crawled: 0, queued: 0, errors: 0, resourcesChecked: 0, resourcesQueued: 0, current: [] };
 
@@ -178,6 +180,40 @@ export function useSiteCrawl() {
     return () => { if (dupTimer.current) clearTimeout(dupTimer.current); };
   }, [version]);
 
+  // Sampled checks: Core Web Vitals and rendering for up to 10 pages, one request per page.
+  const [measuring, setMeasuring] = useState<{ kind: 'cwv' | 'render'; done: number; total: number } | null>(null);
+  const [measureError, setMeasureError] = useState<string | null>(null);
+  const cancelMeasure = useRef(false);
+  const measure = useCallback(async (kind: 'cwv' | 'render') => {
+    const e = engine.current;
+    if (!e || !derived.analysis || measuring) return;
+    const urls = sampleUrls(derived.analysis.rows, e.records, e.info?.start ? e.key(e.info.start) : null);
+    if (!urls.length) { setMeasureError('No indexable HTML page to measure.'); return; }
+    cancelMeasure.current = false;
+    setMeasureError(null);
+    setMeasuring({ kind, done: 0, total: urls.length });
+    const fetchedAt = () => new Date().toISOString();
+    for (let i = 0; i < urls.length && !cancelMeasure.current; i++) {
+      const url = urls[i];
+      let entry: CwvSample | RenderSample;
+      try {
+        const res = await fetch('/api/crawl/sample', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, url }) });
+        const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+        if (res.status === 429 || res.status === 503) { setMeasureError(data.error || 'The server is busy; try again later.'); break; }
+        entry = res.ok ? data : kind === 'cwv' ? { url, fetchedAt: fetchedAt(), state: 'error', error: data.error || `HTTP ${res.status}`, field: null, lab: null } : { url, fetchedAt: fetchedAt(), error: data.error || `HTTP ${res.status}`, rawVsRendered: [], parity: null, mobile: null, axe: null, jsErrors: 0 };
+      } catch (err) {
+        entry = kind === 'cwv' ? { url, fetchedAt: fetchedAt(), state: 'error', error: err instanceof Error ? err.message : 'failed', field: null, lab: null } : { url, fetchedAt: fetchedAt(), error: err instanceof Error ? err.message : 'failed', rawVsRendered: [], parity: null, mobile: null, axe: null, jsErrors: 0 };
+      }
+      const list = (e.measurements[kind] as (CwvSample | RenderSample)[]).filter((x) => x.url !== url);
+      (e.measurements as unknown as Record<string, unknown[]>)[kind] = [...list, entry];
+      setMeasuring({ kind, done: i + 1, total: urls.length });
+      setVersion((v) => v + 1);
+    }
+    setMeasuring(null);
+    persist(true);
+  }, [derived, measuring, persist]);
+  const stopMeasure = useCallback(() => { cancelMeasure.current = true; }, []);
+
   // Read the engine at call time; stable identities keep the link list memoised.
   const keyOf = useCallback((u: string) => engine.current?.key(u) ?? null, []);
   const isInternal = useCallback((u: string) => engine.current?.scope.isInternal(u) ?? false, []);
@@ -214,6 +250,10 @@ export function useSiteCrawl() {
     } else if (what === 'hreflang') {
       if (!derived.hreflang) return;
       download(name('hreflang', 'csv'), toCsv([['Type', 'Source URL', 'Language', 'Target URL', 'Status / Evidence'], ...derived.hreflang.annotations.map(a => ['Declaration (' + a.source + ')', a.page, a.lang, a.target, '']), ...derived.hreflang.problems.map(p => [p.code, p.page, p.lang, p.target, p.severity + ': ' + p.detail])]), 'text/csv;charset=utf-8');
+    } else if (what === 'sitemap') {
+      // Verified indexable pages only, no <lastmod>; one file up to 50,000 URLs (an index for more).
+      const { files } = buildSitemaps(sitemapCandidates(rows, [...e.records.values()]), (() => { try { return new URL(e.info?.start || e.settings.startUrl).origin; } catch { return null; } })());
+      for (const f of files) download(files.length > 1 ? f.name : name('sitemap', 'xml'), f.xml, 'application/xml');
     } else if (what === 'health') {
       const sc = derived.score;
       if (!sc) return;
@@ -249,6 +289,7 @@ export function useSiteCrawl() {
     keyOf, isInternal,
     dup, dupBusy, dupError, dupThreshold, setDupThreshold,
     saved, restore, discardSaved, retryFailed,
+    measure, stopMeasure, measuring, measureError,
     engine: engine.current, extraction: extraction.current, runningRules: runningRules.current,
     ...derived,
   };

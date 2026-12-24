@@ -8,7 +8,7 @@
 // Both packages are ESM-only and loaded with import(), which works where
 // require() of ES modules is disabled (Vercel).
 import type { Browser, HTTPRequest } from 'puppeteer-core';
-import type { RenderedAudit, RenderSnapshot, VerificationCheck } from '../audit/types';
+import type { AxeSummary, RenderedAudit, RenderSnapshot, VerificationCheck } from '../audit/types';
 import { SNAPSHOT_SOURCE, snapshotFromHtml, compareSnapshots, compareMobileDesktop } from './snapshot';
 import { startSafeProxy } from './safeProxy';
 import { renderedIssues } from '../audit/renderIssues';
@@ -222,7 +222,27 @@ async function renderDesktop(browser: Browser, url: string): Promise<{ desktop: 
   }
 }
 
-export async function renderPage(url: string): Promise<RenderedAudit> {
+/** Runs axe-core (WCAG 2.0/2.1 A and AA rules) in the loaded page. */
+async function runAxe(page: Page): Promise<AxeSummary> {
+  const axe = (await import('axe-core')).default as unknown as { source: string; version: string };
+  try {
+    await page.evaluate(axe.source);
+    const r = await page.evaluate(`axe.run(document, { runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'] }, resultTypes: ['violations'] })
+      .then(function (r) { return { violations: r.violations.map(function (v) { return { id: v.id, impact: v.impact || null, help: v.help, helpUrl: v.helpUrl, nodes: v.nodes.length, targets: v.nodes.slice(0, 5).map(function (n) { return String(n.target.join(' ')).slice(0, 160); }) }; }), incomplete: r.incomplete.length, passes: r.passes.length }; })`) as Omit<AxeSummary, 'version'>;
+    return { version: axe.version, ...r };
+  } catch (e) {
+    return { version: axe.version, violations: [], incomplete: 0, passes: 0, error: e instanceof Error ? e.message.slice(0, 200) : 'axe-core failed' };
+  }
+}
+
+export interface RenderOptions {
+  /** Run axe-core on the mobile page. */
+  axe?: boolean;
+  /** Take the small screenshot (default true). */
+  screenshot?: boolean;
+}
+
+export async function renderPage(url: string, opts: RenderOptions = {}): Promise<RenderedAudit> {
   const started = Date.now();
   const out: RenderedAudit = { url, fetchedAt: new Date().toISOString() };
   const proxy = await startSafeProxy();
@@ -253,8 +273,11 @@ export async function renderPage(url: string): Promise<RenderedAudit> {
     // Give delayed pop-ups their moment before measuring the screen.
     await new Promise((r) => setTimeout(r, Math.max(0, SETTLE_MS - (Date.now() - loaded))));
     out.mobile = await page.evaluate(`(function () { ${MOBILE_SOURCE} })()`) as RenderedAudit['mobile'];
-    const shot = await page.screenshot({ type: 'jpeg', quality: 45, encoding: 'base64' });
-    out.screenshot = `data:image/jpeg;base64,${shot}`;
+    if (opts.screenshot !== false) {
+      const shot = await page.screenshot({ type: 'jpeg', quality: 45, encoding: 'base64' });
+      out.screenshot = `data:image/jpeg;base64,${shot}`;
+    }
+    if (opts.axe) out.axe = await runAxe(page);
     // Then the same page on a narrower phone.
     if (out.mobile) {
       await page.setViewport(NARROW);

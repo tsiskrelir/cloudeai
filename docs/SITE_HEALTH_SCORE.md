@@ -41,7 +41,9 @@ as an SEO improvement.
    `severity weight × (affected eligible URLs ÷ eligible URLs)^0.5 × page importance × detection confidence`.
    Severity weights: critical 1, high 0.6, medium 0.3, low 0.12, advice 0.
 3. Eligible URLs depend on the finding: all answered URLs, HTML pages
-   (2xx, not redirected), or technically indexable pages. Intentionally
+   (2xx, not redirected), technically indexable pages, or (for Core Web
+   Vitals, rendering, mobile and accessibility) the sampled pages that were
+   actually measured. Intentionally
    noindex, canonicalised or redirected pages are not eligible for content
    and metadata findings, so they are not penalised.
 4. Affected URLs are read from the finding's evidence table and counted once
@@ -66,8 +68,30 @@ as an SEO improvement.
 11. Missing Search Console, Analytics, Bing or backlink access is never a
     deduction; checks that need such data are untested, not failed.
 
-Structured data, Core Web Vitals, mobile rendering and accessibility are not
-measured site-wide yet (Phase 4): they show as "Not tested" and do not count.
+### Measured from 2.0 (scoring version site-health-1.1)
+
+- **Structured data** and **image alt attributes** are recorded for every
+  crawled HTML page. Crawls saved before 2.0 lack them; there the checks stay
+  "Not tested".
+- **Core Web Vitals, rendering, mobile and accessibility** are measured on a
+  sample the user starts from the report ("Sampled checks"): the start page
+  and the most-linked indexable page of each section, at most 10. Core Web
+  Vitals come from PageSpeed Insights (CrUX field data decides; a lab score
+  alone is only advice). Rendering compares the server HTML with the
+  rendered page and the mobile with the desktop rendering; accessibility runs
+  axe-core (WCAG 2.0/2.1 A and AA rules). Until a sample is measured, or when
+  PageSpeed has no key or quota, the checks stay "Not tested" and cost nothing.
+- New checks: `rendering` (crawlability, weight 0.10; the other crawlability
+  checks were scaled to 0.28 / 0.22 / 0.22 / 0.18) and `image-alt` (mobile and
+  accessibility, 0.25; mobile 0.45, accessibility 0.30).
+- New findings: `schema-invalid`, `schema-warnings`, `schema-deprecated`,
+  `schema-inconsistent`, `images-missing-alt`, `redirect-loops`,
+  `temporary-redirects`, `redirect-downgrade`, `cwv-poor`,
+  `cwv-needs-improvement`, `cwv-lab-slow`, `render-dependent`,
+  `mobile-desktop-parity`, `mobile-usability`, `a11y-serious`, `a11y-minor`.
+
+Because the method changed, scores of 1.0 and 1.1 are not compared with each
+other.
 
 ## Issue states
 

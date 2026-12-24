@@ -555,6 +555,11 @@ export default function SEOChecker() {
         hreflang={crawl.hreflang}
         runId={crawl.engine?.runId ?? ""}
         score={crawl.score}
+        measurements={crawl.engine?.measurements}
+        measuring={crawl.measuring}
+        measureError={crawl.measureError}
+        onMeasure={(k) => void crawl.measure(k)}
+        onStopMeasure={crawl.stopMeasure}
       />
     );
   }

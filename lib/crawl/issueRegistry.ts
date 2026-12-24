@@ -26,7 +26,7 @@ export interface ScoringContext {
   /** More than one language was detected in <html lang>. */
   multipleLanguages: boolean;
   /** Optional site-wide measurements added by later analyses (Phase 4). */
-  measured: { coreWebVitals?: boolean; structuredData?: boolean; mobile?: boolean; accessibility?: boolean };
+  measured: { coreWebVitals?: boolean; structuredData?: boolean; mobile?: boolean; accessibility?: boolean; imageAlt?: boolean; rendering?: boolean };
 }
 
 export interface CheckDef {
@@ -60,10 +60,11 @@ const spider = (c: ScoringContext) => c.mode === 'spider' || 'Only a crawl that 
 
 export const CHECKS: CheckDef[] = [
   // Crawlability and indexability
-  { id: 'http-status', category: 'crawlability', label: 'HTTP status of crawled URLs', weight: 0.3, tested: (c) => c.observed > 0 || 'No URL answered' },
-  { id: 'soft-404', category: 'crawlability', label: 'Soft 404s and missing-page handling', weight: 0.25, tested: (c) => c.probeVerdict === 'decided' || c.html > 0 || 'No HTML page and no missing-page test' },
-  { id: 'directives', category: 'crawlability', label: 'Robots directives and engine differences', weight: 0.25, tested: (c) => (c.observed > 0 && c.robotsRead) || 'robots.txt could not be read' },
-  { id: 'sitemap-indexability', category: 'crawlability', label: 'Sitemap URLs are indexable', weight: 0.2, tested: (c) => c.sitemapRead || 'No sitemap was read in this crawl' },
+  { id: 'http-status', category: 'crawlability', label: 'HTTP status of crawled URLs', weight: 0.28, tested: (c) => c.observed > 0 || 'No URL answered' },
+  { id: 'soft-404', category: 'crawlability', label: 'Soft 404s and missing-page handling', weight: 0.22, tested: (c) => c.probeVerdict === 'decided' || c.html > 0 || 'No HTML page and no missing-page test' },
+  { id: 'directives', category: 'crawlability', label: 'Robots directives and engine differences', weight: 0.22, tested: (c) => (c.observed > 0 && c.robotsRead) || 'robots.txt could not be read' },
+  { id: 'sitemap-indexability', category: 'crawlability', label: 'Sitemap URLs are indexable', weight: 0.18, tested: (c) => c.sitemapRead || 'No sitemap was read in this crawl' },
+  { id: 'rendering', category: 'crawlability', label: 'Signals that depend on JavaScript (sampled)', weight: 0.1, tested: (c) => !!c.measured.rendering || 'Raw and rendered HTML were not compared for this crawl' },
   // Canonicalisation and URL integrity
   { id: 'canonical-signals', category: 'canonical', label: 'Canonical tags and headers', weight: 0.35, tested: (c) => c.html > 0 || 'No HTML page' },
   { id: 'redirects', category: 'canonical', label: 'Redirect chains and links to redirects', weight: 0.3, tested: (c) => c.observed > 0 || 'No URL answered' },
@@ -92,8 +93,9 @@ export const CHECKS: CheckDef[] = [
   // International SEO
   { id: 'hreflang', category: 'international', label: 'hreflang annotations', weight: 1, tested: always, applies: (c) => c.hasHreflang || c.multipleLanguages },
   // Mobile usability and accessibility
-  { id: 'mobile', category: 'mobile', label: 'Mobile rendering and parity', weight: 0.6, tested: (c) => !!c.measured.mobile || 'Mobile rendering was not compared site-wide for this crawl' },
-  { id: 'accessibility', category: 'mobile', label: 'Automated accessibility checks', weight: 0.4, tested: (c) => !!c.measured.accessibility || 'Accessibility was not tested for this crawl' },
+  { id: 'image-alt', category: 'mobile', label: 'Image alt attributes', weight: 0.25, tested: (c) => !!c.measured.imageAlt || 'Image alt attributes were not recorded for this crawl' },
+  { id: 'mobile', category: 'mobile', label: 'Mobile rendering and parity', weight: 0.45, tested: (c) => !!c.measured.mobile || 'Mobile rendering was not compared site-wide for this crawl' },
+  { id: 'accessibility', category: 'mobile', label: 'Automated accessibility checks', weight: 0.3, tested: (c) => !!c.measured.accessibility || 'Accessibility was not tested for this crawl' },
   // Security and technical infrastructure
   { id: 'https', category: 'security', label: 'HTTPS', weight: 0.6, tested: (c) => c.observed > 0 || 'No URL answered' },
   { id: 'resources', category: 'security', label: 'Broken and redirecting files', weight: 0.4, tested: (c) => c.resourcesChecked || 'Linked files were not checked' },
@@ -157,6 +159,24 @@ export const ISSUE_RULES: Record<string, IssueRule> = {
   'large-images': { check: 'page-weight', population: 'html', urlColumns: ['Used on'], confidence: 1 },
 
   'http-pages': { check: 'https', population: 'observed', urlColumns: URL, confidence: 1 },
+  'redirect-downgrade': { check: 'https', population: 'observed', urlColumns: URL, confidence: 1 },
+
+  'redirect-loops': { check: 'redirects', population: 'observed', urlColumns: URL, confidence: 1, rootCause: 'error-response' },
+  'temporary-redirects': { check: 'redirects', population: 'observed', urlColumns: URL, confidence: 0.9, rootCause: 'redirect' },
+
+  'schema-invalid': { check: 'schema', population: 'html', urlColumns: URL, confidence: 1, rootCause: 'schema' },
+  'schema-warnings': { check: 'schema', population: 'html', urlColumns: URL, confidence: 0.5, rootCause: 'schema' },
+  'schema-deprecated': { check: 'schema', population: 'html', urlColumns: URL, confidence: 1 },
+  'schema-inconsistent': { check: 'schema', population: 'indexable', urlColumns: URL, confidence: 0.5 },
+  'cwv-poor': { check: 'core-web-vitals', population: 'sampled', urlColumns: URL, confidence: 1, rootCause: 'cwv' },
+  'cwv-needs-improvement': { check: 'core-web-vitals', population: 'sampled', urlColumns: URL, confidence: 1, rootCause: 'cwv' },
+  'cwv-lab-slow': { check: 'core-web-vitals', population: 'sampled', urlColumns: URL, confidence: 0.4, rootCause: 'cwv' },
+  'render-dependent': { check: 'rendering', population: 'sampled', urlColumns: URL, confidence: 0.8 },
+  'mobile-desktop-parity': { check: 'mobile', population: 'sampled', urlColumns: URL, confidence: 0.8 },
+  'mobile-usability': { check: 'mobile', population: 'sampled', urlColumns: URL, confidence: 0.9 },
+  'a11y-serious': { check: 'accessibility', population: 'sampled', urlColumns: URL, confidence: 0.9, rootCause: 'a11y' },
+  'a11y-minor': { check: 'accessibility', population: 'sampled', urlColumns: URL, confidence: 0.6, rootCause: 'a11y' },
+  'images-missing-alt': { check: 'image-alt', population: 'html', urlColumns: URL, confidence: 1 },
   'broken-resources': { check: 'resources', population: 'html', urlColumns: ['Used on'], confidence: 1 },
   'redirecting-resources': { check: 'resources', population: 'html', urlColumns: ['Used on'], confidence: 1 },
 };

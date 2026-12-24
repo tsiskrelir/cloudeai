@@ -4,6 +4,7 @@
 // hreflang, coverage, the site health score and the record kept in history.
 // Shared by the browser crawl and the background worker, so both produce the
 // same results from the same pages.
+import { measurementFindings, measuredFlags, sampledUrls } from './samples';
 import type { CrawlCounts, CrawlEngine, CrawlState, HostRobots, SkippedUrl } from './engine';
 import { analyseSite, type SiteAnalysis } from './analyze';
 import { validateHreflang } from './hreflang';
@@ -52,7 +53,9 @@ export function summariseCrawl(e: CrawlEngine, opts: { dup?: { result: ContentDu
   if (!records.some((r) => r.ms !== 0)) return { records, analysis: null, findings: [], hreflang: null, resources, coverage: null, score: null };
   const analysis = analyseSite(records, { probes: e.probes, probeState: e.probeState, robotsByHost: e.robotsByHost, rendered: e.settings.fetch.render === 'js', complete: e.complete, startUrl: e.info?.start || e.settings.startUrl, key: (u) => e.key(u), isInternal: e.scope.isInternal, sitemapKeys: e.sitemapKeys });
   const hreflang = validateHreflang(records, e.info?.sitemap?.alternates, !!(e.info?.sitemap?.truncated || e.info?.sitemap?.alternatesTruncated));
-  const findings = buildFindings(records, analysis, resources, { hreflang, mode: e.settings.mode, dup: opts.dup ?? null });
+  const order = { critical: 0, high: 1, medium: 2, low: 3, advice: 4 } as const;
+  const findings = [...buildFindings(records, analysis, resources, { hreflang, mode: e.settings.mode, dup: opts.dup ?? null }), ...measurementFindings(e.measurements)]
+    .sort((x, y) => order[x.severity] - order[y.severity] || y.count - x.count);
   const failedSet = new Set(e.failedKeys());
   const coverage: Coverage = {
     state: e.state, counts: e.counts, skipped: [...e.skipped.values()], skippedTotal: e.skippedTotal,
@@ -67,8 +70,9 @@ export function summariseCrawl(e: CrawlEngine, opts: { dup?: { result: ContentDu
     context: scoringContext({
       mode: e.settings.mode, records, indexable: analysis.rows.filter((r) => r.indexable).length, robotsHosts: e.robotsHosts, startUrl,
       sitemapUrls: e.sitemapKeys.size, probeVerdict: analysis.indexability.missingPages.verdict, duplicatesAnalysed: !!opts.dup, resources: resources.length,
-      hreflangDeclarations: hreflang.declarations,
+      hreflangDeclarations: hreflang.declarations, measured: measuredFlags(e.measurements),
     }),
+    sampled: sampledUrls(e.measurements),
     crawl: { state: e.state, discovered: e.counts.discovered, startUrl },
   });
   return { records, analysis, findings, hreflang, resources, coverage, score };

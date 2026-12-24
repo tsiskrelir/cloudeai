@@ -35,6 +35,8 @@ export interface ScoringInput {
   context: ScoringContext;
   crawl: { state: string; discovered: number; startUrl: string | null };
   config?: ScoringConfig;
+  /** URLs measured by the sampled checks (Core Web Vitals, rendering, accessibility). */
+  sampled?: string[];
 }
 
 const SEVERITY_RANK: Record<Severity, number> = { critical: 4, high: 3, medium: 2, low: 1, advice: 0 };
@@ -61,7 +63,8 @@ function populations(input: ScoringInput) {
     if (r.isHtml && r.status >= 200 && r.status < 300 && !r.redirects.length) html.add(r.key);
   }
   const indexable = new Set(input.rows.filter((r) => r.indexable && observed.has(r.url)).map((r) => r.url));
-  return { observed, html, indexable } satisfies Record<Population, Set<string>>;
+  const sampled = new Set(input.sampled ?? []);
+  return { observed, html, indexable, sampled } satisfies Record<Population, Set<string>>;
 }
 
 export function computeSiteScore(input: ScoringInput): SiteScore {
@@ -75,7 +78,7 @@ export function computeSiteScore(input: ScoringInput): SiteScore {
     return (0.5 + Math.max(0, Math.min(100, r.linkScore)) / 100) * (r.depth === 0 || u === startKey ? 2 : 1);
   };
   const meanImportance = new Map<Population, number>();
-  for (const p of ['observed', 'html', 'indexable'] as Population[]) {
+  for (const p of ['observed', 'html', 'indexable', 'sampled'] as Population[]) {
     const s = pop[p];
     meanImportance.set(p, s.size ? [...s].reduce((n, u) => n + importanceOf(u), 0) / s.size : 1);
   }
@@ -225,7 +228,7 @@ export function computeSiteScore(input: ScoringInput): SiteScore {
       applicableCategories: applicable.length,
       untested: applicable.flatMap((c) => c.checks.filter((k) => k.status === 'untested').map((k) => ({ category: c.category, check: k.id, label: k.label, why: k.note ?? 'Not tested' }))),
     },
-    eligiblePageCounts: { observed: pop.observed.size, html: pop.html.size, indexable: pop.indexable.size },
+    eligiblePageCounts: { observed: pop.observed.size, html: pop.html.size, indexable: pop.indexable.size, sampled: pop.sampled.size },
     affectedPageCounts: Object.fromEntries(categories.filter((c) => c.status === 'scored').map((c) => [c.category, c.affectedPages])) as Partial<Record<SiteCategory, number>>,
     scoreDeductions: categories.flatMap((c) => c.deductions).sort((a, b) => b.points - a.points || a.issueId.localeCompare(b.issueId)),
     criticalCaps: caps,
@@ -245,7 +248,7 @@ export function scoreChange(before: Pick<SiteScore, 'overallScore' | 'scoringVer
 /** Builds the scoring context from what a crawl recorded. */
 export function scoringContext(d: {
   mode: ScoringContext['mode'];
-  records: { status: number; isHtml: boolean; redirects: unknown[]; error?: string; lang?: string | null }[];
+  records: { status: number; isHtml: boolean; redirects: unknown[]; error?: string; lang?: string | null; structured?: unknown; images?: unknown }[];
   indexable: number;
   robotsHosts: { host: string; state: string }[];
   startUrl: string | null;
@@ -274,7 +277,7 @@ export function scoringContext(d: {
     resourcesChecked: d.resources > 0,
     hasHreflang: d.hreflangDeclarations > 0,
     multipleLanguages: langs.size > 1,
-    measured: d.measured ?? {},
+    measured: { structuredData: html.some((r) => !!r.structured), imageAlt: html.some((r) => !!r.images), ...(d.measured ?? {}) },
   };
 }
 

@@ -5,6 +5,8 @@ import { JSDOM } from 'jsdom';
 import type { CrawledPage, PageLink, PageResource, LinkPosition, ResourceKind, ContentBlock, PageDirectives, ContentPassage, SearchEngine, EngineDirectives } from './types';
 import { htmlAlternates, headerAlternates, MAX_ALTERNATES } from './hreflang';
 import { normaliseText, minhash, fnv1a, PASSAGE_WORDS } from './hash';
+import { analyzeSchema } from '../audit/analyzers/schema';
+import type { PageStructuredData } from './types';
 
 const MAX_LINKS = 1500;
 const MAX_RESOURCES = 400;
@@ -254,6 +256,9 @@ export function extractPage(input: ExtractInput): Omit<CrawledPage, 'url' | 'fin
   });
 
   const hreflangs = [...htmlAlternates(doc, base), ...headerAlternates(input.headers.link, input.finalUrl)];
+  const imgs = Array.from(doc.querySelectorAll('img'));
+  const missingAlt = imgs.filter((i) => !i.hasAttribute('alt') && i.getAttribute('aria-hidden') !== 'true' && i.getAttribute('role') !== 'presentation')
+    .map((i) => resolveUrl(i.getAttribute('src') && !i.getAttribute('src')!.startsWith('data:') ? i.getAttribute('src') : i.getAttribute('data-src') || i.getAttribute('src'), base) ?? '(inline image)');
   return {
     noindex,
     nofollowPage,
@@ -275,5 +280,25 @@ export function extractPage(input: ExtractInput): Omit<CrawledPage, 'url' | 'fin
     ...(passagesTruncated ? { passagesTruncated } : {}),
     links,
     resources,
+    structured: structuredOf(doc),
+    images: { total: imgs.length, missingAlt: [...new Set(missingAlt)].slice(0, 30) },
+  };
+}
+
+/** Structured data summary from the single-page validator (same rules, compact). */
+export function structuredOf(doc: Document): PageStructuredData {
+  const s = analyzeSchema(doc);
+  const errors: string[] = [];
+  for (const d of s.details) for (const e of d.errors ?? []) if (errors.length < 8) errors.push(`${d.type}: ${e}`);
+  return {
+    types: [...new Set(s.types)].slice(0, 30),
+    blocks: doc.querySelectorAll('script[type="application/ld+json" i]').length,
+    parseErrors: s.parseErrors,
+    invalid: s.invalid,
+    warnings: s.withWarnings,
+    errors,
+    deprecated: [...s.deprecatedTypes.map((d) => `${d.type} (use ${d.replacement})`), ...s.retiredFeatures].slice(0, 10),
+    microdata: !!doc.querySelector('[itemscope]'),
+    rdfa: !!doc.querySelector('[typeof][property], [vocab]'),
   };
 }

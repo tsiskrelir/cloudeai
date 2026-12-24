@@ -9,6 +9,16 @@ All notable changes to the SEO Audit Tool. Versions follow the `version` in
 - One score for the whole crawl, from 0 to 100, over ten weighted categories (crawlability, canonicals, on-page, content, internal linking, performance, structured data, international, mobile and accessibility, security). Each deduction is explained: issue, share of affected pages, page importance, confidence and points lost. Incomplete crawls get a provisional score; untested checks are listed and never count against the site. Method: docs/SITE_HEALTH_SCORE.md.
 - Dashboard with change since the last comparable crawl, issue states (new, resolved, unchanged, worsened, improved, reappeared, not re-checked, accepted exception), top recommendations, most affected sections and pages. Category scores and a sortable list of all deductions.
 
+### Site-wide diagnostics
+- **Structured data across the site**: every crawled page's JSON-LD is validated with the single-page rules; types per page, invalid markup, warnings, deprecated types, and pages that lack a type most of their section has. Microdata and RDFa are detected (not validated).
+- **Sampled checks** started from the report, on up to 10 pages (start page and the most-linked page of each section): Core Web Vitals from PageSpeed Insights (CrUX field data, Lighthouse as a hint), server HTML versus rendered page, mobile versus desktop rendering, mobile usability, and automated accessibility with axe-core (WCAG 2.0/2.1 A and AA). Results are kept with the crawl and feed the score; without a PageSpeed key or quota, Core Web Vitals stay "not tested".
+- **Sections of the site** (by first folder) with indexability, errors, issues, median words and response time, schema and alt-text coverage.
+- **Canonical clusters** by target, with the state of each target; **redirects** report (chains, loops, temporary redirects, HTTPS to HTTP, other hosts); images without alt attributes.
+- **XML sitemap generator**: verified indexable, self-canonical pages only, no invented `<lastmod>`, split at 50,000 URLs with an index. Nothing is submitted.
+- **Cross-domain hreflang**: targets on other domains can be checked on request (answer, indexability, canonical, return link).
+- **Custom search** (text contains / count) and **ReDoS-safe regular expressions**: patterns that can backtrack catastrophically ((a+)+, (a|ab)*, back-references) are refused, and patterns run over at most 1 MB of source.
+- Scoring version `site-health-1.1`: structured data, alt text, rendering, mobile, accessibility and Core Web Vitals are scored when measured; nothing that was not measured costs points.
+
 ### Accounts and projects (optional)
 - Sign in with Google, projects per website with a site profile, priority pages and branded terms, crawls saved to the server, score history chart, comparison of any two saved crawls with CSV export, accepted exceptions. Off unless the operator sets it up (docs/ACCOUNTS.md, docs/DATABASE.md); the tool works without it as before.
 

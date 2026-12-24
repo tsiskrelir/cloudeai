@@ -15,12 +15,13 @@ export function saveRules(rules: ExtractionRule[]) {
   try { localStorage.setItem(RULES_KEY, JSON.stringify(rules)); } catch { /* ignore */ }
 }
 
-const TYPES: [RuleType, string][] = [['css', 'CSS selector'], ['xpath', 'XPath'], ['regex', 'Regular expression'], ['js', 'JavaScript']];
+const TYPES: [RuleType, string][] = [['search', 'Text search (contains)'], ['css', 'CSS selector'], ['xpath', 'XPath'], ['regex', 'Regular expression'], ['js', 'JavaScript']];
 const OUTPUTS: [RuleOutput, string][] = [['text', 'Text'], ['attr', 'Attribute'], ['inner', 'Inner HTML'], ['html', 'Element HTML']];
 const PLACEHOLDER: Record<RuleType, string> = {
   css: '.price, [itemprop="price"]',
   xpath: '//div[@class="price"]/span',
   regex: 'Duration:\\s*(\\d+ days?)',
+  search: 'gtag(\'config\'',
   js: "// document, html, url, jsonLd(path) and jsonLdAll() are available\nreturn document.querySelectorAll('.elementor-widget').length;",
 };
 const small = 'h-11 px-3 border-[1.5px] border-line-field rounded-lg bg-white text-ink text-[15px]';
@@ -60,7 +61,7 @@ export function RuleEditor({ rules, setRules }: { rules: ExtractionRule[]; setRu
       const list = JSON.parse(t);
       if (!Array.isArray(list)) return;
       setRules((rs) => [...rs, ...list.filter((r) => r && typeof r.expr === 'string').slice(0, 30).map((r) => ({
-        id: newRuleId(), name: String(r.name || 'Rule').slice(0, 60), type: (['css', 'xpath', 'regex', 'js'].includes(r.type) ? r.type : 'css') as RuleType,
+        id: newRuleId(), name: String(r.name || 'Rule').slice(0, 60), type: (['css', 'xpath', 'regex', 'js', 'search'].includes(r.type) ? r.type : 'css') as RuleType,
         expr: String(r.expr).slice(0, 5000), output: (['text', 'attr', 'inner', 'html'].includes(r.output) ? r.output : 'text') as RuleOutput, attr: r.attr ? String(r.attr).slice(0, 60) : undefined, all: !!r.all,
       }))]);
     }).catch(() => {});
@@ -86,7 +87,8 @@ export function RuleEditor({ rules, setRules }: { rules: ExtractionRule[]; setRu
             <textarea aria-label="Expression" value={r.expr} onChange={(e) => update(r.id, { expr: e.target.value })} rows={r.type === 'js' ? 4 : 1} placeholder={PLACEHOLDER[r.type]} spellCheck={false}
               className="w-full box-border p-3 border-[1.5px] border-line-field rounded-lg font-mono text-[14px] resize-y" />
             {err && <p role="alert" className="m-0 text-[14px] text-bad">{err}</p>}
-            {r.type === 'regex' && <p className="m-0 text-[14px] text-ink-muted">Runs on the page source, case-insensitive. The first group is extracted if there is one.</p>}
+            {r.type === 'regex' && <p className="m-0 text-[14px] text-ink-muted">Runs on the page source (first 1 MB), case-insensitive. The first group is extracted if there is one. Patterns that can backtrack catastrophically, like (a+)+, are refused.</p>}
+            {r.type === 'search' && <p className="m-0 text-[14px] text-ink-muted">Counts how often this text occurs in the page source (case-insensitive, no regular expression). Pages with 0 do not contain it: sort or filter the column to find them.</p>}
           </div>
         );
       })}

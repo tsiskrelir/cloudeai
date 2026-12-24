@@ -93,6 +93,25 @@ export interface PageDirectives {
   notFoundText: string | null;
 }
 
+/** Structured data of one page, summarised for site-wide checks. */
+export interface PageStructuredData {
+  /** schema.org types found in JSON-LD (including @graph), in order, de-duplicated. */
+  types: string[];
+  /** JSON-LD blocks, and how many are not valid JSON. */
+  blocks: number;
+  parseErrors: number;
+  /** Entities with errors (required properties missing, wrong values) and with warnings. */
+  invalid: number;
+  warnings: number;
+  /** The first problems, "Type: message". */
+  errors: string[];
+  /** Deprecated types and rich results Google no longer shows. */
+  deprecated: string[];
+  /** Microdata (itemscope) or RDFa (typeof/property) present: listed, not validated. */
+  microdata: boolean;
+  rdfa: boolean;
+}
+
 export interface CrawledPage {
   url: string;
   finalUrl: string;
@@ -136,6 +155,10 @@ export interface CrawledPage {
   passagesTruncated?: boolean;
   links: PageLink[];
   resources: PageResource[];
+  /** Absent in records from before 2.0. */
+  structured?: PageStructuredData;
+  /** <img> elements and those without an alt attribute (alt="" marks a decorative image and is fine). */
+  images?: { total: number; missingAlt: string[] };
   /** Only when FetchConfig.includeHtml is set, at most 1.5 MB. */
   html?: string;
 }

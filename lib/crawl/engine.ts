@@ -2,6 +2,7 @@
 // The site crawler. It runs in the browser and keeps the queue there; the
 // server only fetches small batches (/api/crawl/pages), so a crawl can run for
 // many minutes without hitting a serverless time limit.
+import { emptyMeasurements, type Measurements } from './samples';
 import { parseRobotsTxt, isAllowed, type ParsedRobots } from '../checks/robots';
 import { probeBases, type MissingProbe } from './soft404';
 import type { CrawledPage, FetchConfig, ResourceCheck, ResourceKind, SitemapAlternate } from './types';
@@ -115,6 +116,8 @@ export interface CrawlSnapshot {
   queue: string[];
   resourceQueue: string[];
   verifyOnly: string[];
+  /** Sampled measurements (Core Web Vitals, rendering, accessibility); absent before 2.0. */
+  measurements?: Measurements;
 }
 
 /** URLs that cannot exist, asked in up to this many folders. */
@@ -144,6 +147,8 @@ export class CrawlEngine {
 
   /** Answers to URLs that cannot exist (soft 404 test), in up to PROBE_BUDGET folders. */
   probes: MissingProbe[] = [];
+  /** Sampled checks the user ran from the report. */
+  measurements: Measurements = emptyMeasurements();
   /** Folders probed, and those left out because robots.txt disallows them. */
   probeState: { tested: string[]; skippedByRobots: string[]; error?: string } = { tested: [], skippedByRobots: [] };
   private probing: Promise<void> | null = null;
@@ -578,6 +583,7 @@ export class CrawlEngine {
       queue: [...this.progress.current, ...this.queue],
       resourceQueue: [...this.resourcesInFlight, ...this.resourceQueue],
       verifyOnly: [...this.verifyOnly],
+      measurements: this.measurements,
     };
   }
 
@@ -600,6 +606,7 @@ export class CrawlEngine {
     e.queue = snap.queue;
     e.resourceQueue = snap.resourceQueue;
     for (const k of snap.verifyOnly) e.verifyOnly.add(k);
+    if (snap.measurements) e.measurements = snap.measurements;
     const running = ['starting', 'crawling', 'resources'].includes(snap.progress.phase);
     e.progress = { ...snap.progress, phase: running ? 'stopped' : snap.progress.phase, current: [], queued: e.queue.length };
     if (running) e.stopped = true;

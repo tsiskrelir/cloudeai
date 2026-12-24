@@ -5,7 +5,7 @@
 import type { Severity, SiteCategory } from './scoringTypes';
 
 /** Bump when the method or any rule below changes. */
-export const SCORING_VERSION = 'site-health-1.0';
+export const SCORING_VERSION = 'site-health-1.1';
 
 export interface ScoringConfig {
   version: string;
