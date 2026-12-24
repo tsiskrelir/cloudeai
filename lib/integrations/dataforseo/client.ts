@@ -112,6 +112,40 @@ export async function backlinkList(fetcher: Fetcher, creds: DfsCredentials, targ
   return { items, total, cost };
 }
 
+/** One referring domain that links to competitors (and, by the request, not to the site). */
+export interface LinkGapDomain { domain: string; competitors: { target: string; backlinks: number; firstSeen: string | null }[]; rank: number | null }
+
+/**
+ * Referring domains that link to at least one of `targets` and to none of
+ * `exclude` (DataForSEO backlinks/domain_intersection, "partial" mode). Each
+ * item is a linking domain, with one entry per target it links to.
+ */
+export async function domainIntersection(fetcher: Fetcher, creds: DfsCredentials, targets: string[], exclude: string[], limit: number): Promise<{ items: LinkGapDomain[]; total: number; cost: number }> {
+  const t = targets.slice(0, 20);
+  const r = await dfsCall<{ total_count?: number; items?: { domain_intersection?: Record<string, Record<string, unknown> | null> | null }[] | null }>(fetcher, creds, 'backlinks/domain_intersection/live', {
+    targets: Object.fromEntries(t.map((d, i) => [String(i + 1), d])), exclude_targets: exclude.slice(0, 10), intersection_mode: 'partial',
+    include_subdomains: true, exclude_internal_backlinks: true, backlinks_status_type: 'live', rank_scale: 'one_hundred', limit: Math.max(1, Math.min(1000, limit)), order_by: ['1.backlinks,desc'],
+  });
+  const items: LinkGapDomain[] = [];
+  for (const it of r.result[0]?.items ?? []) {
+    const di = it?.domain_intersection;
+    if (!di || typeof di !== 'object') continue;
+    let domain = '', rank: number | null = null;
+    const competitors: LinkGapDomain['competitors'] = [];
+    for (const [k, v] of Object.entries(di)) {
+      const i = Number(k) - 1;
+      if (!v || typeof v !== 'object' || !t[i]) continue;
+      const links = typeof v.backlinks === 'number' ? v.backlinks : 0;
+      if (typeof v.target === 'string' && !domain) domain = v.target;
+      if (typeof v.rank === 'number') rank = Math.max(rank ?? 0, v.rank);
+      if (links > 0) competitors.push({ target: t[i], backlinks: links, firstSeen: typeof v.first_seen === 'string' ? v.first_seen : null });
+    }
+    if (domain && competitors.length) items.push({ domain: domain.toLowerCase(), competitors, rank });
+  }
+  items.sort((a, b) => b.competitors.length - a.competitors.length || (b.rank ?? 0) - (a.rank ?? 0) || a.domain.localeCompare(b.domain));
+  return { items, total: r.result[0]?.total_count ?? items.length, cost: r.cost };
+}
+
 /* ---------------- SERP ---------------- */
 
 export interface SerpQuery { keyword: string; country: string; language: string; location: string; device: 'desktop' | 'mobile' }

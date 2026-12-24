@@ -53,8 +53,16 @@ export const ok = <T>(provider: ProviderId, data: T, extra: Partial<ProviderResu
 export const fail = <T>(provider: ProviderId, state: Exclude<ProviderState, 'success'>, message: string, extra: Partial<ProviderResult<T>> = {}): ProviderResult<T> => ({ provider, state, data: null, message, ...extra });
 
 /** An error that carries the state it maps to. */
+/** Removes credentials that a message might quote (a URL with its query, an Authorization header). */
+export function redactSecrets(message: string): string {
+  return message
+    .replace(/([?&](?:api_?key|apikey|key|access_token|refresh_token|token|password|client_secret)=)[^&\s"'<>]+/gi, '$1[redacted]')
+    .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/g, '$1 [redacted]')
+    .replace(/\bya29\.[A-Za-z0-9._-]+/g, '[redacted]').replace(/\b1\/\/[A-Za-z0-9._-]{20,}/g, '[redacted]');
+}
+
 export class ProviderError extends Error {
-  constructor(readonly state: Exclude<ProviderState, 'success'>, message: string, readonly status = 0) { super(message); }
+  constructor(readonly state: Exclude<ProviderState, 'success'>, message: string, readonly status = 0) { super(redactSecrets(message)); }
 }
 
 /** The user's grant itself is gone (revoked, expired, password changed): the connection must be made again. */
@@ -64,5 +72,5 @@ export class GrantRevokedError extends ProviderError {
 
 export function toResult<T>(provider: ProviderId, e: unknown, property?: string | null): ProviderResult<T> {
   if (e instanceof ProviderError) return fail(provider, e.state, e.message, { property });
-  return fail(provider, 'error', e instanceof Error ? e.message.slice(0, 300) : 'Request failed', { property });
+  return fail(provider, 'error', e instanceof Error ? redactSecrets(e.message).slice(0, 300) : 'Request failed', { property });
 }

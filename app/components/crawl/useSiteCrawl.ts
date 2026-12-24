@@ -233,6 +233,8 @@ export function useSiteCrawl() {
 
   // Read the engine at call time; stable identities keep the link list memoised.
   const keyOf = useCallback((u: string) => engine.current?.key(u) ?? null, []);
+  /** The crawl as plain data (no credentials), to keep its report with a project. */
+  const snapshotOf = useCallback((): CrawlSnapshot | null => engine.current?.snapshot() ?? null, []);
   const isInternal = useCallback((u: string) => engine.current?.scope.isInternal(u) ?? false, []);
 
   const exportAs = useCallback((what: CrawlExport) => {
@@ -304,7 +306,7 @@ export function useSiteCrawl() {
 
   return {
     settings, setSettings, rules, setRules, progress, active, setActive, start, stop, resume, exportAs,
-    keyOf, isInternal,
+    keyOf, isInternal, snapshotOf,
     dup, dupBusy, dupError, dupThreshold, setDupThreshold,
     saved, restore, discardSaved, retryFailed,
     measure, stopMeasure, measuring, measureError,

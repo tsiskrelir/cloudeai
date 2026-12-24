@@ -8,6 +8,8 @@ import { strictSecurity, productionSecurityReady } from '@/lib/security/producti
 import { APP_VERSION } from '@/lib/audit/version';
 import { NextResponse } from 'next/server';
 import { redisCommand, redisConfig } from '@/lib/storage/redis';
+import { encryptionConfigured } from '@/lib/security/crypto';
+import { workerConfig } from '@/lib/jobs/runner';
 import { shareBackend } from '@/lib/storage/shareStore';
 import { signingKeySource } from '@/lib/security/signature';
 import { pagespeedKey } from '@/lib/fetch/pagespeed';
@@ -57,6 +59,9 @@ export async function GET() {
       searchProvider: (({ configured, provider, dailyBudget }) => ({ configured, provider, dailyBudget }))(providerStatus()),
       webmasterIntegrations: (({ google, bing, access }) => ({ google: google.configured, bing: bing.configured, access }))(webmasterStatus()),
       accounts: accountsStatus().enabled,
+      // Presence only, never values.
+      integrationEncryption: encryptionConfigured(),
+      backgroundWorker: Boolean(workerConfig().secret),
       commit: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) ?? null,
       warnings,
     },

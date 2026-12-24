@@ -4,14 +4,21 @@
 import React, { useEffect, useState } from 'react';
 import type { HistoricCrawl } from '@/lib/crawl/history';
 import type { SiteScore } from '@/lib/crawl/scoringTypes';
+import type { CrawlSnapshot } from '@/lib/crawl/engine';
 import { api, useMe, signInHref, type ProjectInfo } from './api';
 import { btn } from '../shell/Brand';
 
-export function SaveToProject({ historic, score, startUrl, coverage }: { historic: HistoricCrawl | null; score: SiteScore | null; startUrl: string; coverage: Record<string, unknown> | null }) {
+/** Gzip in the browser; the server stores it as it is. */
+async function gzipJson(v: unknown): Promise<Blob> {
+  const stream = new Blob([JSON.stringify(v)]).stream().pipeThrough(new CompressionStream('gzip') as unknown as ReadableWritablePair<Uint8Array, Uint8Array>);
+  return new Response(stream).blob();
+}
+
+export function SaveToProject({ historic, snapshotOf, score, startUrl, coverage }: { historic: HistoricCrawl | null; snapshotOf?: () => CrawlSnapshot | null; score: SiteScore | null; startUrl: string; coverage: Record<string, unknown> | null }) {
   const me = useMe();
   const [projects, setProjects] = useState<ProjectInfo[] | null>(null);
   const [pick, setPick] = useState('');
-  const [state, setState] = useState<{ busy?: boolean; saved?: { project: string; id: string }; error?: string }>({});
+  const [state, setState] = useState<{ busy?: boolean; saved?: { project: string; id: string; report: string | null }; error?: string }>({});
   const host = (() => { try { return new URL(startUrl).hostname.toLowerCase(); } catch { return ''; } })();
   useEffect(() => {
     if (!me?.user) return;
@@ -38,7 +45,17 @@ export function SaveToProject({ historic, score, startUrl, coverage }: { histori
       }
       if (!projectId) throw new Error('Choose a project.');
       const r = await api<{ id: string }>(`/api/projects/${projectId}/crawls`, { method: 'POST', json: { historic, score, coverage, idempotencyKey: historic.id } });
-      setState({ saved: { project: projectId, id: r.id } });
+      // The full crawl, so the report can be opened again from the project.
+      let report: string | null = null;
+      const snap = snapshotOf?.();
+      if (snap && !snap.hadCredentials) {
+        try {
+          const body = await gzipJson(snap);
+          const res = await fetch(`/api/crawls/${r.id}/snapshot`, { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/gzip' }, body });
+          if (!res.ok) report = ((await res.json().catch(() => ({}))) as { error?: string }).error ?? `HTTP ${res.status}`;
+        } catch (e) { report = e instanceof Error ? e.message : 'upload failed'; }
+      }
+      setState({ saved: { project: projectId, id: r.id, report } });
     } catch (e) { setState({ error: e instanceof Error ? e.message : 'Saving failed' }); }
   };
   return (
@@ -51,7 +68,7 @@ export function SaveToProject({ historic, score, startUrl, coverage }: { histori
         </select>
       </label>
       <button type="button" className={btn.secondary} disabled={state.busy || !pick} onClick={() => void save()}>{state.busy ? 'Saving…' : 'Save crawl'}</button>
-      {state.saved && <span className="text-[15px]">Saved. <a className="underline text-ink" href={`/projects?project=${state.saved.project}`}>Open project history</a></span>}
+      {state.saved && <span className="text-[15px]">Saved{state.saved.report ? ` (history only: the full report was not kept: ${state.saved.report})` : ' with its full report'}. <a className="underline text-ink" href={`/projects?project=${state.saved.project}`}>Open project history</a></span>}
       {state.error && <span className="text-[15px] text-bad" role="alert">{state.error}</span>}
     </div>
   );

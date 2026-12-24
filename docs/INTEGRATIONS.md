@@ -348,6 +348,11 @@ returned any results") is read as *not found*, not as an error.
   the tracked keywords.
 - **Compare backlink totals** (DataForSEO): the public backlink summary of
   the site and each competitor, cached for a day.
+- **Competitor backlink gap** (DataForSEO `backlinks/domain_intersection`,
+  on request and confirmed): referring domains that link to at least one
+  competitor and not to the site, with the competitors each links to, rank and
+  first seen date; cached for a day per competitor set. Shown under *Link
+  opportunities* with lost and broken backlinks next to it.
 - Only public result pages and public link indexes are used. The tool never
   tries to read a competitor's Search Console, Analytics or Bing data.
 
@@ -359,6 +364,8 @@ checks, quota limits, viewer permissions), and in the browser with CSV
 imports. **No request to a real DataForSEO or SerpApi account has been
 made**, because no authorised credentials were available; the request and
 answer formats follow the providers' public documentation (December 2026).
+This includes the competitor backlink gap (domain intersection), whose
+answer shape is taken from the documentation only.
 
 ## 7. Server logs, AI search visibility and ranking signals (since 2.0)
 

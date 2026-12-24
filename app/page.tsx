@@ -478,6 +478,24 @@ export default function SEOChecker() {
           if (!res.ok || !data?.snapshot) { setError(data?.error || 'Could not open the saved crawl.'); return; }
           await crawl.restore(data.snapshot);
           setShowCrawl(true);
+          // Links from a project's navigation open one section of the report.
+          const section = params.get('section');
+          if (section && /^[a-z0-9-]{1,80}$/.test(section)) {
+            const until = Date.now() + 10_000;
+            // Sections above the target can finish rendering after the first scroll and push it down:
+            // re-align for a few seconds, unless the reader has started scrolling.
+            let userMoved = false;
+            const stop = () => { userMoved = true; };
+            for (const ev of ['wheel', 'touchstart', 'keydown', 'mousedown'] as const) window.addEventListener(ev, stop, { once: true, passive: true });
+            const align = (left: number) => {
+              const el = document.getElementById(section);
+              if (!el || userMoved) return;
+              if (Math.abs(el.getBoundingClientRect().top) > 48) el.scrollIntoView({ block: 'start' });
+              if (left > 0) setTimeout(() => align(left - 1), 400);
+            };
+            const go = () => { const el = document.getElementById(section); if (el) { el.scrollIntoView({ block: 'start' }); setTimeout(() => align(8), 400); } else if (Date.now() < until) setTimeout(go, 200); };
+            setTimeout(go, 300);
+          }
           return;
         }
         // "New crawl" from a project: open the crawl form with its start URL.
@@ -562,6 +580,7 @@ export default function SEOChecker() {
         onStopMeasure={crawl.stopMeasure}
         content={crawl.content}
         onCheckAi={() => void crawl.checkAiAccess()}
+        snapshotOf={crawl.snapshotOf}
         aiChecking={crawl.aiChecking}
         aiError={crawl.aiError}
       />

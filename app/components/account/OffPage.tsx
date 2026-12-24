@@ -43,7 +43,7 @@ const pct = (v: number) => `${Math.round(v * 100)} %`;
 const when = (d: string | null) => (d ? new Date(d).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 const day = (d: string | null) => (d ? new Date(d).toLocaleDateString('en-GB', { dateStyle: 'medium' }) : '—');
 const input = 'min-h-[44px] px-3 border border-line-button rounded-lg';
-const h3 = 'mt-8 mb-3 text-[20px] font-semibold';
+const h3 = 'mt-8 mb-3 text-[20px] font-semibold scroll-mt-4';
 const h4 = 'mt-5 mb-2 text-[16px] font-semibold';
 const tile = 'border border-line rounded-lg p-3';
 const SOURCE: Record<string, string> = { dataforseo: 'DataForSEO API', 'ahrefs-csv': 'Ahrefs export', 'semrush-csv': 'Semrush export', 'majestic-csv': 'Majestic export', 'moz-csv': 'Moz export', 'search-console-csv': 'Search Console links export', 'dataforseo-csv': 'DataForSEO export', 'csv-import': 'CSV import' };
@@ -153,13 +153,8 @@ function Backlinks({ projectId, domain, edit, linked, version }: { projectId: st
         )}
         <p className="mt-2 mb-0 text-[13px] text-ink-muted">These are observations, not verdicts. No link is classified as toxic and no disavow file is created: Google ignores most unnatural links by itself, and a disavow file is only for links you placed or bought and cannot remove, after a manual review.</p>
 
-        {a.changes.compared && (a.changes.newDomains.length > 0 || a.changes.lostDomains.length > 0) && <>
-          <h4 className={h4}>Referring domains since {when(rep!.previous!.fetchedAt)}</h4>
-          <div className="grid gap-3 sm:grid-cols-2 text-[14px]">
-            <div><p className="m-0 font-semibold">New ({a.changes.newDomains.length})</p><p className="m-0 [overflow-wrap:anywhere]">{a.changes.newDomains.slice(0, 100).join(', ') || '—'}</p></div>
-            <div><p className="m-0 font-semibold">Lost ({a.changes.lostDomains.length})</p><p className="m-0 [overflow-wrap:anywhere]">{a.changes.lostDomains.slice(0, 100).join(', ') || '—'}</p></div>
-          </div>
-        </>}
+        <h4 id="lost-backlinks" className={`${h4} scroll-mt-4`}>Lost and broken backlinks</h4>
+        <LostAndBroken a={a} previous={rep?.previous?.fetchedAt ?? null} crawlCompared={!!rep?.crawlCompared} />
 
         <h4 className={h4}>Linked pages</h4>
         {!rep?.crawlCompared && <p className="m-0 mb-2 text-[13px] text-ink-muted">Save a crawl of this project to see which linked pages are broken or redirected.</p>}
@@ -175,7 +170,7 @@ function Backlinks({ projectId, domain, edit, linked, version }: { projectId: st
             <tbody>{slice.map((x) => <tr key={x.anchor}><td className="[overflow-wrap:anywhere]">{x.anchor || <i className="text-ink-muted">(empty)</i>}</td><td>{CAT[x.category]}</td><td className="text-right tabular-nums">{n(x.domains)}</td><td className="text-right tabular-nums">{n(x.links)}</td></tr>)}</tbody></table></div>
         )} />
 
-        <h4 className={h4}>Referring domains</h4>
+        <h4 id="referring-domains" className={`${h4} scroll-mt-4`}>Referring domains</h4>
         <Paged items={a.domains} size={50} render={(slice) => (
           <div className="overflow-x-auto"><table className="data-table w-full"><thead><tr><th scope="col">Domain</th><th scope="col" className="text-right">Links</th><th scope="col" className="text-right">Followed</th><th scope="col" className="text-right">Pages linked</th><th scope="col">First seen</th>{s.metricName && <th scope="col" className="text-right">{s.metricName}</th>}</tr></thead>
             <tbody>{slice.map((d) => <tr key={d.domain}><td className="[overflow-wrap:anywhere]">{d.domain}</td><td className="text-right tabular-nums">{n(d.links)}</td><td className="text-right tabular-nums">{n(d.follow)}</td><td className="text-right tabular-nums">{n(d.targets)}</td><td>{day(d.firstSeen)}</td>{s.metricName && <td className="text-right tabular-nums">{n(d.metric)}</td>}</tr>)}</tbody></table></div>
@@ -332,18 +327,92 @@ function Competitors({ projectId, edit, dfsLinked, version, onChange }: { projec
   );
 }
 
+/** Lost referring domains and links (between snapshots of one source) and linked pages that no longer work. */
+type Analysis = NonNullable<Report['analysis']>;
+
+function LostAndBroken({ a, previous, crawlCompared }: { a: Analysis; previous: string | null; crawlCompared: boolean }) {
+  const broken = a.targets.filter((t) => t.problem === 'error' || t.problem === 'redirect');
+  return (
+    <div className="text-[14px]">
+      {a.changes.compared ? (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div><p className="m-0 font-semibold">Lost referring domains since {when(previous)} ({a.changes.lostDomains.length})</p><p className="m-0 [overflow-wrap:anywhere]">{a.changes.lostDomains.slice(0, 200).join(', ') || '—'}</p></div>
+          <div><p className="m-0 font-semibold">New referring domains ({a.changes.newDomains.length})</p><p className="m-0 [overflow-wrap:anywhere]">{a.changes.newDomains.slice(0, 200).join(', ') || '—'}</p></div>
+        </div>
+      ) : <p className="m-0 text-ink-muted">{a.totals.lost ? `${n(a.totals.lost)} links are marked lost by the source.` : 'No lost links reported.'} New and lost domains need two snapshots from the same source.</p>}
+      {a.changes.compared && a.changes.lostLinks.length > 0 && <>
+        <p className="mt-3 mb-1 font-semibold">Lost links ({n(a.changes.lostLinks.length)})</p>
+        <Paged items={a.changes.lostLinks} size={25} render={(slice) => (
+          <div className="overflow-x-auto"><table className="data-table w-full"><thead><tr><th scope="col">Linking page</th><th scope="col">Target</th><th scope="col">Anchor</th></tr></thead>
+            <tbody>{slice.map((l, i) => <tr key={i}><td><Url u={l.sourceUrl} /></td><td><Url u={l.targetUrl} /></td><td className="[overflow-wrap:anywhere]">{l.anchor || '—'}</td></tr>)}</tbody></table></div>
+        )} />
+      </>}
+      <p className="mt-3 mb-1 font-semibold">Linked pages that are broken or redirected ({broken.length})</p>
+      {!crawlCompared ? <p className="m-0 text-ink-muted">Save a crawl of this project to check the linked pages.</p> : broken.length === 0 ? <p className="m-0 text-ink-muted">Every linked page found in the latest crawl works.</p> : (
+        <Paged items={broken} size={25} render={(slice) => (
+          <div className="overflow-x-auto"><table className="data-table w-full"><thead><tr><th scope="col">Linked page</th><th scope="col" className="text-right">Domains</th><th scope="col">In the latest crawl</th><th scope="col">Action</th></tr></thead>
+            <tbody>{slice.map((t) => <tr key={t.url}><td><Url u={t.url} /></td><td className="text-right tabular-nums">{n(t.domains)}</td><td>{t.crawl}</td><td>{t.problem === 'error' ? 'Restore the page or redirect it to its closest replacement' : 'Ask the linking sites to update the link'}</td></tr>)}</tbody></table></div>
+        )} />
+      )}
+    </div>
+  );
+}
+
+interface LinkGap { domains: { domain: string; rank: number | null; competitors: { target: string; backlinks: number; firstSeen: string | null }[] }[]; total: number; competitors: string[]; site: string; fetchedAt: string; cost: number }
+
+/** Competitor backlink gap (DataForSEO, on request) and where the free opportunities are. */
+function LinkOpportunities({ projectId, edit, dfsLinked, version }: { projectId: string; edit: boolean; dfsLinked: boolean; version: number }) {
+  const [gap, setGap] = useState<Result<LinkGap | null> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [min, setMin] = useState(1);
+  const call = useCallback((cachedOnly: boolean) => api<Result<LinkGap | null>>(`/api/projects/${projectId}/competitors`, { method: 'POST', json: { action: 'link-gap', cachedOnly } })
+    .catch((e: Error) => ({ provider: 'dataforseo', state: 'error' as const, data: null, message: e.message })), [projectId]);
+  useEffect(() => { if (dfsLinked && edit) void call(true).then(setGap); }, [call, dfsLinked, edit, version]);
+  const run = async () => {
+    if (!window.confirm('Fetch the domains that link to your competitors but not to this site from DataForSEO? One paid request (kept for a day).')) return;
+    setBusy(true); setGap(await call(false)); setBusy(false);
+  };
+  const g = gap?.state === 'success' ? gap.data : null;
+  const rows = useMemo(() => (g?.domains ?? []).filter((d) => d.competitors.length >= min), [g, min]);
+  const exportCsv = () => g && download(`${g.site} – Link Opportunities – ${new Date().toISOString().slice(0, 10)}.csv`, toCsv([['Referring domain', 'Links to competitors', 'Competitors', 'Backlinks per competitor', 'Rank (DataForSEO, 0-100)'], ...rows.map((d) => [d.domain, String(d.competitors.length), d.competitors.map((c) => c.target).join(' '), d.competitors.map((c) => `${c.target}: ${c.backlinks}`).join('; '), d.rank == null ? '' : String(d.rank)])]));
+  return (
+    <div className={`${card} p-4 text-[14px]`}>
+      <ul className="m-0 pl-5">
+        <li><a className="underline text-ink" href="#lost-backlinks">Link reclamation</a>: links to pages that are broken or redirected, and lost referring domains (from your backlink snapshots).</li>
+        <li><a className="underline text-ink" href="#opportunities">Internal links</a> for pages with impressions but few internal links, and link suggestions between related pages in the saved crawl reports (Topics and link ideas).</li>
+        <li>Competitor backlink gap: domains that link to competitors but not to this site{dfsLinked ? '.' : ' (needs a DataForSEO login under Connections and competitors added above).'}</li>
+      </ul>
+      {dfsLinked && edit && <div className="mt-3 flex flex-wrap gap-2 items-center">
+        <button type="button" className={btn.secondary} disabled={busy} onClick={() => void run()}>{busy ? 'Working…' : g ? 'Fetch the gap again' : 'Find the competitor backlink gap'}</button>
+        {g && <><label htmlFor="gap-min">Linking to at least</label><select id="gap-min" value={min} onChange={(e) => setMin(Number(e.target.value))} className={`${input} bg-white`}>{[1, 2, 3].map((m) => <option key={m} value={m}>{m} competitor{m > 1 ? 's' : ''}</option>)}</select>
+          <button type="button" className={btn.secondary} onClick={exportCsv} disabled={!rows.length}>Export CSV</button></>}
+      </div>}
+      {gap && gap.state !== 'success' && <div className="mt-3"><Notice r={gap} /></div>}
+      {g && <>
+        <p className="mt-3 mb-2 text-ink-muted">{n(rows.length)} of {n(g.domains.length)} domains shown{g.total > g.domains.length ? ` (DataForSEO counts ${n(g.total)}; the 500 with the most links were fetched)` : ''}, from {new Date(g.fetchedAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}, cost ${g.cost.toFixed(4)}. Competitors: {g.competitors.join(', ')}. Domains linking to several competitors are the likeliest to link to you too; review each by hand: this is a research list, not a list of links to acquire automatically.</p>
+        <Paged items={rows} size={50} render={(slice) => (
+          <div className="overflow-x-auto"><table className="data-table w-full"><thead><tr><th scope="col">Referring domain</th><th scope="col" className="text-right">Competitors linked</th><th scope="col">Backlinks per competitor</th><th scope="col" className="text-right">Rank</th></tr></thead>
+            <tbody>{slice.map((d) => <tr key={d.domain}><td className="[overflow-wrap:anywhere]">{d.domain}</td><td className="text-right tabular-nums">{d.competitors.length}</td><td className="[overflow-wrap:anywhere]">{d.competitors.map((c) => `${c.target}: ${n(c.backlinks)}`).join(' · ')}</td><td className="text-right tabular-nums">{d.rank ?? '—'}</td></tr>)}</tbody></table></div>
+        )} />
+      </>}
+    </div>
+  );
+}
+
 export function OffPage({ projectId, startUrl, edit, dfsLinked, serpLinked, version }: { projectId: string; startUrl: string; edit: boolean; dfsLinked: boolean; serpLinked: boolean; version: number }) {
   const [v, setV] = useState(0);
   const bump = () => setV((x) => x + 1);
   const domain = (() => { try { return new URL(startUrl).hostname.replace(/^www\./, ''); } catch { return 'website'; } })();
   return (
     <>
-      <h3 className={h3}>Backlinks</h3>
+      <h3 id="backlinks" className={h3}>Backlinks</h3>
       <Backlinks projectId={projectId} domain={domain} edit={edit} linked={dfsLinked} version={version} />
-      <h3 className={h3}>Keywords and rankings</h3>
+      <h3 id="keywords" className={h3}>Keywords and rankings</h3>
       <Keywords projectId={projectId} edit={edit} dfsLinked={dfsLinked} serpLinked={serpLinked} version={version + v} onChecked={bump} />
-      <h3 className={h3}>Competitors</h3>
+      <h3 id="competitors" className={h3}>Competitors</h3>
       <Competitors projectId={projectId} edit={edit} dfsLinked={dfsLinked} version={version + v} onChange={bump} />
+      <h3 id="link-opportunities" className={h3}>Link opportunities</h3>
+      <LinkOpportunities projectId={projectId} edit={edit} dfsLinked={dfsLinked} version={version + v} />
     </>
   );
 }

@@ -11,7 +11,7 @@ import { requireWorkspace, requireProject, AccessError } from '../db/authz';
 import { InputError } from '../db/projects';
 import { encryptSecret, decryptSecret } from '../security/crypto';
 import { clearConnectionCache } from './privateCache';
-import { ProviderError, GrantRevokedError, type ProviderId } from './providerTypes';
+import { ProviderError, GrantRevokedError, redactSecrets, type ProviderId } from './providerTypes';
 
 export type ConnectionProvider = 'google-search-console' | 'google-analytics' | 'bing-webmaster' | 'dataforseo' | 'serpapi';
 
@@ -78,11 +78,11 @@ export async function storeAccessToken(sql: Sql, connectionId: string, token: st
 
 /** Remembers the last failure without changing whether the connection works. */
 export async function noteConnectionError(sql: Sql, connectionId: string, error: string | null): Promise<void> {
-  await sql`UPDATE integration_connections SET last_error = ${error?.slice(0, 300) ?? null} WHERE id = ${connectionId}`;
+  await sql`UPDATE integration_connections SET last_error = ${error ? redactSecrets(error).slice(0, 300) : null} WHERE id = ${connectionId}`;
 }
 
 export async function markConnection(sql: Sql, connectionId: string, status: 'active' | 'needs-reauth', error: string | null): Promise<void> {
-  await sql`UPDATE integration_connections SET status = ${status}, last_error = ${error?.slice(0, 300) ?? null}, access_ciphertext = CASE WHEN ${status} = 'needs-reauth' THEN NULL ELSE access_ciphertext END WHERE id = ${connectionId}`;
+  await sql`UPDATE integration_connections SET status = ${status}, last_error = ${error ? redactSecrets(error).slice(0, 300) : null}, access_ciphertext = CASE WHEN ${status} = 'needs-reauth' THEN NULL ELSE access_ciphertext END WHERE id = ${connectionId}`;
 }
 
 /** Removes the connection: secrets deleted, cached data cleared, linked properties removed. */

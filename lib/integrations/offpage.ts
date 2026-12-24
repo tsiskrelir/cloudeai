@@ -15,7 +15,7 @@ import { spend } from './quotas';
 import { urlKey } from './normalization';
 import { ok, fail, toResult, ProviderError, type ProviderResult } from './providerTypes';
 import type { Fetcher } from './google/http';
-import { parseCredentials, backlinkSummary, backlinkList, dfsSerp, type DfsSummary, type SerpPage, type SerpQuery } from './dataforseo/client';
+import { parseCredentials, backlinkSummary, backlinkList, dfsSerp, domainIntersection, type LinkGapDomain, type DfsSummary, type SerpPage, type SerpQuery } from './dataforseo/client';
 import { serpapiSearch } from './serp/serpapi';
 import { rankOf, compactResults, bareHost, hostMatches, type StoredResult } from './serp/rank';
 import { parseBacklinkCsv, type BacklinkRow } from './backlinks/csv';
@@ -364,5 +364,32 @@ export async function competitorBacklinks(sql: Sql, userId: string, projectId: s
       out.push({ ...t, summary });
     }
     return ok('dataforseo', out, { property: l.property });
+  } catch (e) { return toResult('dataforseo', e, l.property); }
+}
+
+export interface LinkGap { domains: LinkGapDomain[]; total: number; competitors: string[]; site: string; fetchedAt: string; cost: number }
+
+/**
+ * Competitor backlink gap: domains that link to competitors but not to this
+ * site, from DataForSEO (one paid request on demand, kept for a day). With
+ * `cachedOnly` nothing is requested: the last result, if still kept, or null.
+ */
+export async function linkGap(sql: Sql, userId: string, projectId: string, opts: { cachedOnly?: boolean } = {}, fetcher: Fetcher = fetch): Promise<ProviderResult<LinkGap | null>> {
+  const project = await getProject(sql, userId, projectId);
+  const l = await linked(sql, userId, projectId, 'dataforseo');
+  if (isResult(l)) return l;
+  const competitors = (await listCompetitors(sql, userId, projectId)).map((c) => c.domain);
+  const site = siteDomain(project.startUrl);
+  const scope = { provider: 'dataforseo', workspace: l.workspaceId, connection: l.connectionId, property: site, resource: 'link-gap', params: { competitors: [...competitors].sort().join(',') } };
+  const cached = await privateCacheGet<LinkGap>(scope);
+  if (cached || opts.cachedOnly) return ok('dataforseo', cached ?? null, { property: l.property });
+  if (!competitors.length) return fail('dataforseo', 'unsupported', 'Add competitors first: the gap lists domains that link to them but not to this site.');
+  try {
+    const creds = parseCredentials((await connectionSecret(sql, l.connectionId)).secret);
+    await spend('dataforseo', l.connectionId);
+    const r = await domainIntersection(fetcher, creds, competitors, [site], 500);
+    const gap: LinkGap = { domains: r.items.filter((d) => !hostMatches(d.domain, site)), total: r.total, competitors, site, fetchedAt: new Date().toISOString(), cost: r.cost };
+    await privateCacheSet(scope, gap, 86_400);
+    return ok('dataforseo', gap, { property: l.property });
   } catch (e) { return toResult('dataforseo', e, l.property); }
 }

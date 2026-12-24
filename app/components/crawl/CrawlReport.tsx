@@ -3,7 +3,7 @@
 import { ContentQuality, Topics, LinkDistribution, TrustSignals, AiReadiness } from './ContentAI';
 import type { CrawlSummary } from '@/lib/crawl/summary';
 import React, { useEffect, useMemo, useState } from 'react';
-import type { CrawlProgress, CrawlRecord, CrawlSettings, CrawlStartInfo } from '@/lib/crawl/engine';
+import type { CrawlProgress, CrawlRecord, CrawlSettings, CrawlStartInfo, CrawlSnapshot } from '@/lib/crawl/engine';
 import { CRAWL_STATE_LABEL } from '@/lib/crawl/engine';
 import type { SiteAnalysis, UrlRow } from '@/lib/crawl/analyze';
 import type { HreflangReport } from '@/lib/crawl/hreflang';
@@ -391,7 +391,7 @@ function SettingsUsed({ s, info }: { s: CrawlSettings; info: CrawlStartInfo | nu
 
 /* ---------------------------------------------------------------- the view */
 
-export function CrawlReport({ settings, info, records, rows, analysis, findings, resources, extraction, rules, progress, onStop, onResume, onHome, onExport, onAudit, keyOf, isInternal, dup, coverage, onRetryFailed, dupBusy, dupError, dupThreshold, onDupThreshold, complete, hreflang, runId, score , measurements, measuring, measureError, onMeasure, onStopMeasure, content, onCheckAi, aiChecking, aiError }: {
+export function CrawlReport({ settings, info, records, rows, analysis, findings, resources, extraction, rules, progress, onStop, onResume, onHome, onExport, onAudit, keyOf, isInternal, dup, coverage, onRetryFailed, dupBusy, dupError, dupThreshold, onDupThreshold, complete, hreflang, runId, score , measurements, measuring, measureError, onMeasure, onStopMeasure, content, onCheckAi, aiChecking, aiError, snapshotOf }: {
   settings: CrawlSettings;
   info: CrawlStartInfo | null;
   records: Map<string, CrawlRecord>;
@@ -427,6 +427,7 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
   score: SiteScore | null;
   content?: CrawlSummary['content'];
   onCheckAi?: () => void;
+  snapshotOf?: () => CrawlSnapshot | null;
   aiChecking?: boolean;
   aiError?: string | null;
 }) {
@@ -542,7 +543,7 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
             <button type="button" className="underline" onClick={() => onExport('hreflang')}>Export all declarations and findings (CSV)</button>
             {!running && <ExternalHreflang hreflang={hreflang} isInternal={isInternal} />}
           </section>}
-          {analysis && <CrawlHistory runId={runId} current={historic} onOpenFinding={openFinding} save={<SaveToProject historic={historic} score={score} startUrl={info?.start || settings.startUrl} coverage={coverage ? { state: coverage.state, counts: coverage.counts, skippedTotal: coverage.skippedTotal } : null} />} />}
+          {analysis && <CrawlHistory runId={runId} current={historic} onOpenFinding={openFinding} save={<SaveToProject historic={historic} snapshotOf={snapshotOf} score={score} startUrl={info?.start || settings.startUrl} coverage={coverage ? { state: coverage.state, counts: coverage.counts, skippedTotal: coverage.skippedTotal } : null} />} />}
           <UrlTable rows={rows} records={records} extraction={extraction} rules={rules} onAudit={onAudit} />
           {rows.length > 0 && <FileTypes records={records} rows={rows} resources={resources} />}
           {coverage && <CrawlCoverage c={coverage} onRetry={onRetryFailed} busy={running} />}

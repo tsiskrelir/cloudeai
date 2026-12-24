@@ -17,7 +17,7 @@ export const KIND_LABEL: Record<SourceKind, [string, string]> = {
   directly_measured: ['Measured', '#DDF5C8'], search_engine_reported: ['Search engine reported', '#DCE7FF'], third_party_reported: ['Third party', '#E6EAF4'],
   heuristic: ['Heuristic', '#FFEDBD'], estimated: ['Estimated', '#FFEDBD'], unavailable: ['Unavailable', '#F1F1F1'],
 };
-export const h3 = 'mt-8 mb-3 text-[20px] font-semibold';
+export const h3 = 'mt-8 mb-3 text-[20px] font-semibold scroll-mt-4';
 export const h4 = 'mt-5 mb-2 text-[16px] font-semibold';
 export const n = (v: number | null | undefined) => (v === null || v === undefined ? '—' : v.toLocaleString('en-GB'));
 export const day = (d: string | null) => (d ? new Date(d).toLocaleDateString('en-GB', { dateStyle: 'medium' }) : '—');

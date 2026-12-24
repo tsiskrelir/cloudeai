@@ -29,7 +29,7 @@ const SERIES = '#257de0';
 const n = (v: number | null | undefined) => (v === null || v === undefined ? '—' : v.toLocaleString('en-GB'));
 const day = (d: string | null) => (d ? new Date(d).toLocaleDateString('en-GB', { dateStyle: 'medium' }) : '—');
 const input = 'min-h-[44px] px-3 border border-line-button rounded-lg';
-const h3 = 'mt-8 mb-3 text-[20px] font-semibold';
+const h3 = 'mt-8 mb-3 text-[20px] font-semibold scroll-mt-4';
 
 export function download(name: string, csv: string) {
   const a = document.createElement('a');
@@ -437,18 +437,18 @@ export function Integrations({ projectId, workspaceId, startUrl, edit }: { proje
     <>
       <h3 id="ranking-signals" className={h3}>Ranking signals and search opportunities</h3>
       <RankingSignals projectId={projectId} version={version} />
-      <h3 className={h3}>Connections</h3>
+      <h3 id="connections" className={h3}>Connections</h3>
       <Connections projectId={projectId} workspaceId={workspaceId} edit={edit} linked={linked} onChange={() => { void loadLinked(); bump(); }} />
-      <h3 className={h3}>Priorities and URL data</h3>
+      <h3 id="url-data" className={h3}>Priorities and URL data</h3>
       <UrlModel projectId={projectId} edit={edit} gscLinked={has('google-search-console')} version={version} />
-      <h3 className={h3}>Google Search Console</h3>
+      <h3 id="gsc" className={h3}>Google Search Console</h3>
       <SearchPerformance projectId={projectId} source="google-search-console" title="Search Console" edit={edit} linked={has('google-search-console')} onImported={bump} />
       {has('google-search-console') && <div className="mt-3"><GscSitemaps projectId={projectId} /></div>}
-      <h3 className={h3}>Google Analytics 4</h3>
+      <h3 id="ga4" className={h3}>Google Analytics 4</h3>
       <AnalyticsView projectId={projectId} edit={edit} linked={has('google-analytics')} onImported={bump} />
-      <h3 className={h3}>Analytics implementation</h3>
+      <h3 id="analytics-implementation" className={h3}>Analytics implementation</h3>
       <TagAuditView projectId={projectId} edit={edit} />
-      <h3 className={h3}>Bing Webmaster Tools</h3>
+      <h3 id="bing" className={h3}>Bing Webmaster Tools</h3>
       <SearchPerformance projectId={projectId} source="bing-webmaster-tools" title="Bing" edit={edit} linked={has('bing-webmaster')} onImported={bump} />
       <div className="mt-3"><BingTools projectId={projectId} startUrl={startUrl} linked={has('bing-webmaster')} /></div>
       <OffPage projectId={projectId} startUrl={startUrl} edit={edit} dfsLinked={has('dataforseo')} serpLinked={has('serpapi')} version={version} />

@@ -3,7 +3,11 @@
 All notable changes to the SEO Audit Tool. Versions follow the `version` in
 `package.json`, which the interface, `/api/health` and exported reports show.
 
-## 2.0.0 (in progress)
+## 2.0.0 — 2026-12-24
+
+The single-page audit and the browser crawler of 1.x stay unchanged and keep
+working without an account. Everything below that stores data needs the
+optional accounts setup (docs/DEPLOYMENT.md).
 
 ### Site health score
 - One score for the whole crawl, from 0 to 100, over ten weighted categories (crawlability, canonicals, on-page, content, internal linking, performance, structured data, international, mobile and accessibility, security). Each deduction is explained: issue, share of affected pages, page importance, confidence and points lost. Incomplete crawls get a provisional score; untested checks are listed and never count against the site. Method: docs/SITE_HEALTH_SCORE.md.
@@ -51,7 +55,20 @@ All notable changes to the SEO Audit Tool. Versions follow the `version` in
 - **Ranking signals and search opportunities**: every input with its evidence kind, source, date, confidence and coverage, and what would provide missing data. No combined ranking score.
 - Saved crawls keep page facts (depth, link score, words, kind, topic terms, dates) and a compact summary of trust, readiness, content and Core Web Vitals results. Database migration `0005_content_logs_ai`. Methods: docs/CONTENT_AND_AI.md; setup: docs/INTEGRATIONS.md section 7.
 
+### Navigation, issues and reports
+- **Project navigation** in six groups (Project, Technical SEO, Search Performance, Off-page SEO, Content and AI Search, Management). Every entry opens real data: project panels scroll into view, Technical SEO entries open the latest saved crawl report at that section. Entries that need a saved report are shown disabled until one exists. There is no scheduling section.
+- **Issues and tasks**: all issues of the latest crawl with severity, state against the last comparable crawl (same configuration, complete), affected count, exact affected, fixed and not re-checked URLs, search, severity and state filters, accepted exceptions with a note, and a CSV with one row per URL.
+- **Project reports**, executive (client) and detailed technical, as a printable HTML page (print to PDF), HTML download and JSON: summary, site health and coverage, category scores, history, priority recommendations, issues with exact URLs, Search Console / Analytics / Bing, backlinks, keywords, competitors, structured data, international, content, AI visibility, server logs, ranking signals, data sources and unavailable checks. Built only from saved data; the same issue ids, severities, counts and score as the interface. File names follow `domain – SEO Report – YYYY-MM-DD`. Private: members only, no public sharing.
+- **Saved browser crawls keep their full report**: saving a crawl to a project now also uploads its compressed snapshot (never for crawls that used credentials), so the project navigation can reopen it.
+
+### Off-page
+- **Lost and broken backlinks**: lost and new referring domains between imports, lost links, and linked pages that answer with an error or a redirect, with the action for each.
+- **Link opportunities**: unlinked pages with backlinks to reclaim, internal links from strong pages, and (DataForSEO, on request) the competitor backlink gap: domains that link to competitors but not to the site, filterable by how many competitors they link to, with CSV export.
+
 ### Security
+- Security review against the requirements (docs/SECURITY_REVIEW.md). Provider error messages and stored connection errors are redacted (API keys in URLs, Authorization headers, Google tokens). `/api/health` also reports whether the encryption key and the worker secret are set (presence only).
+- Performance tests at five times the crawl limit (content, duplicates, 300,000 log lines, issue table and report with 10,000 URLs); quadratic lookups in issue lists removed.
+- Deployment guide with every variable, Google Cloud, Bing, providers, worker, migrations and production verification steps (docs/DEPLOYMENT.md).
 - With accounts enabled, the shared `WEBMASTER_ACCESS_KEY` mode is switched off: users connect their own accounts instead (an operator can keep it with `WEBMASTER_OPERATOR_MODE=1`). The access key is no longer stored on the device (session only).
 - Refresh tokens, access tokens and API keys are stored encrypted (AES-256-GCM, bound to the connection); connecting is refused without `INTEGRATION_ENCRYPTION_KEY`. Disconnecting revokes the Google grant and deletes the secrets and cached data.
 - Search Console and Bing results are cached per provider, workspace and connection, never by URL alone.

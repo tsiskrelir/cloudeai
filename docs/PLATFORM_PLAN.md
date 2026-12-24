@@ -97,7 +97,7 @@ external accounts or credentials are configured, not verified live).
 | 4 | Section 15 P1 and P2 diagnostics: per-page structured data and alt text, sections, canonical clusters, redirects, XML sitemap generator, cross-domain hreflang, sampled Core Web Vitals / rendering / mobile parity / axe-core, ReDoS-safe custom search | done (Core Web Vitals verified only for the no-key path) |
 | 5 | Backlinks (DataForSEO adapter, CSV import from Ahrefs / Semrush / Majestic / Moz / Search Console), keyword tracking (SerpApi or DataForSEO, on request), competitors | done (not run against real provider accounts) |
 | 6 | Content intelligence (page kinds, thin and template content, freshness, topic clusters, intent), internal link suggestions and distribution, broken fragments, joined opportunities (cannibalisation, gaps, decay, orphans), server log analysis with verified Googlebot and bingbot, trust signals per site profile, AI search readiness, AI Overview and manual AI visibility tracking, ranking signals overview | done (AI Overviews not run against real provider accounts) |
-| 7 | Navigation, executive and technical reports, docs, security review, release | planned |
+| 7 | Navigation, issues and tasks, executive and technical reports, saved browser crawl reports, lost/broken backlinks and link opportunities, security review, performance tests, deployment guide, release 2.0.0 | done (competitor backlink gap not run against a real DataForSEO account) |
 
 Each phase ends with type checking, the full test suite, the production
 build, documentation, and a commit.

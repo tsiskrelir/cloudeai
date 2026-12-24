@@ -6,6 +6,9 @@ import { api, useMe, signInHref, type ProjectInfo } from '../components/account/
 import { AccountMenu } from '../components/account/AccountMenu';
 import { BackgroundCrawls } from '../components/account/BackgroundCrawls';
 import { Integrations } from '../components/account/Integrations';
+import { ProjectNav } from '../components/account/ProjectNav';
+import { ProjectIssues } from '../components/account/ProjectIssues';
+import { ProjectReports } from '../components/account/ProjectReports';
 import { BrandMark, BrandWord, btn, H2 } from '../components/shell/Brand';
 import { card, Url, Paged, useTip } from '../components/crawl/ui';
 import { compareCrawls, compareHealth, type HistoricCrawl } from '@/lib/crawl/history';
@@ -78,7 +81,7 @@ function Comparison({ project, a, b, accepted, onAccept }: { project: ProjectFul
     download(`${project.domain} – Crawl Comparison – ${new Date().toISOString().slice(0, 10)}.csv`, toCsv(rows));
   };
   return (
-    <section className="mt-6">
+    <section id="comparison" className="mt-6 scroll-mt-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <h3 className="m-0 text-[20px] font-semibold">Comparison</h3>
         <button type="button" className={btn.secondary} onClick={exportCsv}>Export comparison (CSV)</button>
@@ -141,11 +144,14 @@ function ProjectView({ id, onGone }: { id: string; onGone: () => void }) {
   const reloadCb = () => { void reload(); };
   const edit = canEdit(project.role);
   const patch = async (body: Record<string, unknown>) => { try { await api(`/api/projects/${id}`, { method: 'PATCH', json: body }); await reload(); } catch (e) { setError(e instanceof Error ? e.message : 'Saving failed'); } };
-  const accept = async (issueId: string, on: boolean) => { await api(`/api/projects/${id}/issues`, { method: 'POST', json: { issueId, accepted: on } }); setAccepted((a) => { const n = { ...a }; if (on) n[issueId] = null; else delete n[issueId]; return n; }); };
+  const accept = async (issueId: string, on: boolean, note: string | null = null) => {
+    try { await api(`/api/projects/${id}/issues`, { method: 'POST', json: { issueId, accepted: on, note } }); setAccepted((a) => { const n = { ...a }; if (on) n[issueId] = note; else delete n[issueId]; return n; }); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Saving failed'); }
+  };
 
   return (
     <div>
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div id="project-overview" className="flex flex-wrap items-end justify-between gap-3 scroll-mt-4">
         <div>
           <H2>{project.name}</H2>
           <p className="mt-1 mb-0 text-ink-muted"><Url u={project.startUrl} full /> · your role: {project.role}</p>
@@ -153,7 +159,9 @@ function ProjectView({ id, onGone }: { id: string; onGone: () => void }) {
         <a className={btn.primary} href={`/?crawl=${encodeURIComponent(project.startUrl)}`}>New crawl</a>
       </div>
 
-      <details className={`mt-5 ${card} p-4`}>
+      <ProjectNav crawls={crawls} />
+
+      <details id="project-settings" className={`mt-5 ${card} p-4 scroll-mt-4`}>
         <summary className="cursor-pointer font-semibold">Project settings</summary>
         <div className="mt-3 grid gap-4 sm:grid-cols-2">
           <label className="flex flex-col gap-1 text-[15px]">Website profile
@@ -179,10 +187,10 @@ function ProjectView({ id, onGone }: { id: string; onGone: () => void }) {
       <h3 className="mt-8 mb-3 text-[20px] font-semibold">Background crawls</h3>
       <BackgroundCrawls projectId={project.id} startUrl={project.startUrl} canEdit={edit} onFinished={reloadCb} />
 
-      <h3 className="mt-8 mb-3 text-[20px] font-semibold">Site health over time</h3>
+      <h3 id="site-health-history" className="mt-8 mb-3 text-[20px] font-semibold scroll-mt-4">Site health over time</h3>
       <ScoreHistory crawls={crawls} />
 
-      <h3 className="mt-8 mb-3 text-[20px] font-semibold">Saved crawls ({crawls.length})</h3>
+      <h3 id="saved-crawls" className="mt-8 mb-3 text-[20px] font-semibold scroll-mt-4">Saved crawls ({crawls.length})</h3>
       {crawls.length === 0 ? <p className="text-ink-muted">No crawl saved yet. Run a crawl and use “Save crawl” in its Crawl comparison section.</p> : (
         <div className={`${card} overflow-x-auto`}>
           <table className="data-table w-full">
@@ -207,6 +215,12 @@ function ProjectView({ id, onGone }: { id: string; onGone: () => void }) {
         </div>
       )}
       {loaded && pair && pair[0] !== pair[1] && <Comparison project={project} a={loaded[0]} b={loaded[1]} accepted={accepted} onAccept={(i, on) => void accept(i, on)} />}
+
+      <h3 id="issues" className="mt-8 mb-3 text-[20px] font-semibold scroll-mt-4">Issues and tasks</h3>
+      <ProjectIssues domain={project.domain} crawls={crawls} accepted={accepted} edit={edit} onDecide={accept} />
+
+      <h3 id="reports" className="mt-8 mb-3 text-[20px] font-semibold scroll-mt-4">Reports</h3>
+      <ProjectReports projectId={project.id} domain={project.domain} hasCrawl={crawls.length > 0} />
 
       <Integrations projectId={project.id} workspaceId={project.workspaceId} startUrl={project.startUrl} edit={edit} />
     </div>

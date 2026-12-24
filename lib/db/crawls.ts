@@ -2,6 +2,7 @@
 // with their affected URLs, scores, and issue decisions. Every call checks
 // the user's role in the project's workspace (see ./authz).
 import { createHash } from 'node:crypto';
+import { gunzipSync } from 'node:zlib';
 import type { Sql } from './client';
 import { requireCrawl, requireProject, AccessError } from './authz';
 import type { HistoricCrawl, HistoricUrl } from '../crawl/history';
@@ -165,4 +166,36 @@ export async function setIssueDecision(sql: Sql, userId: string, projectId: stri
   if (accepted) await sql`INSERT INTO issue_states (project_id, issue_id, state, note, decided_by) VALUES (${projectId}, ${issueId}, 'accepted_exception', ${note?.slice(0, 1000) ?? null}, ${userId})
     ON CONFLICT (project_id, issue_id, url_hash) DO UPDATE SET state = 'accepted_exception', note = EXCLUDED.note, decided_by = EXCLUDED.decided_by, decided_at = now()`;
   else await sql`DELETE FROM issue_states WHERE project_id = ${projectId} AND issue_id = ${issueId} AND url_hash = '\\x'::bytea`;
+}
+
+/* ------------------------------------------------------------ snapshots of browser crawls */
+
+/** Compressed upload limit: under the 4.5 MB request limit of serverless hosts. */
+export const MAX_SNAPSHOT_UPLOAD = 4 * 1024 * 1024;
+const MAX_SNAPSHOT_JSON = 64 * 1024 * 1024;
+
+/**
+ * Keeps the full data of a crawl saved from the browser, so its report can be
+ * opened again from the project. The snapshot must belong to the saved crawl
+ * (same run id), come from a crawl without credentials and stay within the
+ * size limits; it is stored compressed like background crawl results.
+ */
+export async function storeCrawlSnapshot(sql: Sql, userId: string, crawlId: string, gz: Buffer): Promise<{ bytes: number }> {
+  const { workspaceId } = await requireCrawl(sql, userId, crawlId, 'editor');
+  if (gz.length > MAX_SNAPSHOT_UPLOAD) throw new InputError('The crawl data is too large to keep on this server. Background crawls keep their full data.');
+  let snap: Record<string, unknown>;
+  try { snap = JSON.parse(gunzipSync(gz, { maxOutputLength: MAX_SNAPSHOT_JSON }).toString('utf8')) as Record<string, unknown>; }
+  catch { throw new InputError('Invalid crawl data'); }
+  const [run] = await sql`SELECT idempotency_key FROM crawl_runs WHERE id = ${crawlId}`;
+  const settings = snap.settings as { fetch?: { auth?: unknown; authorised?: unknown } } | undefined;
+  if (snap.version !== 1 || typeof snap.runId !== 'string' || snap.runId !== run?.idempotency_key) throw new InputError('This crawl data does not belong to the saved crawl');
+  if (snap.hadCredentials !== false || !settings?.fetch || settings.fetch.auth || settings.fetch.authorised) throw new InputError('Crawls made with credentials are never kept');
+  if (!Array.isArray(snap.records) || snap.records.length > 10_000 || !Array.isArray(snap.resources) || !Array.isArray(snap.queue)) throw new InputError('Invalid crawl data');
+  const key = `crawl:${crawlId}`;
+  await sql.begin(async (tx) => {
+    await tx`INSERT INTO artifacts (key, workspace_id, content_type, body, size) VALUES (${key}, ${workspaceId}, 'application/json+gzip', ${gz}, ${gz.length})
+      ON CONFLICT (key) DO UPDATE SET body = EXCLUDED.body, size = EXCLUDED.size, created_at = now()`;
+    await tx`UPDATE crawl_runs SET artifact_key = ${key} WHERE id = ${crawlId}`;
+  });
+  return { bytes: gz.length };
 }
