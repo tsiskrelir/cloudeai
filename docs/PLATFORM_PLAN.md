@@ -109,7 +109,7 @@ build, documentation, and a commit.
 | PostgreSQL (`DATABASE_URL`) | Accounts, projects, history, jobs, integrations | Anonymous mode only |
 | Google OAuth client (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) | Sign-in, GSC, GA4 | No sign-in |
 | `SESSION_SECRET`, `INTEGRATION_ENCRYPTION_KEY` | Sessions, token encryption | Accounts disabled |
-| Vercel Blob (`BLOB_READ_WRITE_TOKEN`) | Large crawl artifacts in production | DB fallback, size-limited |
+| Object store (Vercel Blob, S3) | Very large crawl artifacts | Not connected yet: artifacts are stored in PostgreSQL, 32 MB compressed each (docs/DATABASE.md) |
 | Redis (existing) | Rate limits, caches, job wake-ups | Per-instance limits |
 | Worker host or Vercel runner | Background crawls | Browser crawls only |
 | Bing Webmaster API key per user | Bing data | Bing not available |
@@ -117,4 +117,4 @@ build, documentation, and a commit.
 | Outbound access to `developers.google.com`, `www.bing.com` and DNS | Verifying Googlebot and bingbot in server logs | Requests stay "not verified" |
 
 Exact variables, Google Cloud and Bing setup: `docs/INTEGRATIONS.md` and
-`docs/DEPLOYMENT.md` (written as the phases land).
+`docs/DEPLOYMENT.md`.
