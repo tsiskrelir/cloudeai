@@ -96,7 +96,7 @@ external accounts or credentials are configured, not verified live).
 | 3 | GSC, GA4, Bing per-user OAuth; performance and analytics reports; unified URL model; priority score | done (not run against real accounts) |
 | 4 | Section 15 P1 and P2 diagnostics: per-page structured data and alt text, sections, canonical clusters, redirects, XML sitemap generator, cross-domain hreflang, sampled Core Web Vitals / rendering / mobile parity / axe-core, ReDoS-safe custom search | done (Core Web Vitals verified only for the no-key path) |
 | 5 | Backlinks (DataForSEO adapter, CSV import from Ahrefs / Semrush / Majestic / Moz / Search Console), keyword tracking (SerpApi or DataForSEO, on request), competitors | done (not run against real provider accounts) |
-| 6 | Content intelligence, internal link recommendations, logs, E-E-A-T, AEO/GEO, AI visibility | planned |
+| 6 | Content intelligence (page kinds, thin and template content, freshness, topic clusters, intent), internal link suggestions and distribution, broken fragments, joined opportunities (cannibalisation, gaps, decay, orphans), server log analysis with verified Googlebot and bingbot, trust signals per site profile, AI search readiness, AI Overview and manual AI visibility tracking, ranking signals overview | done (AI Overviews not run against real provider accounts) |
 | 7 | Navigation, executive and technical reports, docs, security review, release | planned |
 
 Each phase ends with type checking, the full test suite, the production
@@ -113,7 +113,8 @@ build, documentation, and a commit.
 | Redis (existing) | Rate limits, caches, job wake-ups | Per-instance limits |
 | Worker host or Vercel runner | Background crawls | Browser crawls only |
 | Bing Webmaster API key per user | Bing data | Bing not available |
-| DataForSEO / SerpApi credentials per user | Backlinks, rankings, competitor totals | CSV import and lists work; live data shows "not connected" |
+| DataForSEO / SerpApi credentials per user | Backlinks, rankings, competitor totals, AI Overviews | CSV import and lists work; live data shows "not connected" |
+| Outbound access to `developers.google.com`, `www.bing.com` and DNS | Verifying Googlebot and bingbot in server logs | Requests stay "not verified" |
 
 Exact variables, Google Cloud and Bing setup: `docs/INTEGRATIONS.md` and
 `docs/DEPLOYMENT.md` (written as the phases land).

@@ -214,6 +214,23 @@ export function useSiteCrawl() {
   }, [derived, measuring, persist]);
   const stopMeasure = useCallback(() => { cancelMeasure.current = true; }, []);
 
+  // llms.txt and the answers to AI and search crawler user agents, for the start page.
+  const [aiChecking, setAiChecking] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const checkAiAccess = useCallback(async () => {
+    const e = engine.current;
+    const url = e?.info?.start || e?.settings.startUrl;
+    if (!e || !url || aiChecking) return;
+    setAiChecking(true); setAiError(null);
+    try {
+      const res = await fetch('/api/crawl/ai-access', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+      const data = await res.json().catch(() => ({ error: `HTTP ${res.status}` }));
+      if (!res.ok) setAiError(data.error || `HTTP ${res.status}`);
+      else { e.measurements.aiAccess = [...(e.measurements.aiAccess ?? []), data].slice(-5); setVersion((v) => v + 1); persist(true); }
+    } catch (err) { setAiError(err instanceof Error ? err.message : 'Check failed'); }
+    setAiChecking(false);
+  }, [aiChecking, persist]);
+
   // Read the engine at call time; stable identities keep the link list memoised.
   const keyOf = useCallback((u: string) => engine.current?.key(u) ?? null, []);
   const isInternal = useCallback((u: string) => engine.current?.scope.isInternal(u) ?? false, []);
@@ -280,6 +297,7 @@ export function useSiteCrawl() {
         duplicateContent: dup ? duplicateJson(dup, rows, dupThreshold, { complete: e.complete, crawled: e.records.size }) : null,
         indexability: derived.analysis?.indexability, linkGraph: derived.analysis?.graph, anchors: derived.analysis?.anchors, missingPageTest: derived.analysis?.indexability.missingPages ?? null,
         extraction: Object.fromEntries(extraction.current), rules: runningRules.current, resources: [...e.resources.values()],
+        content: derived.content ?? null,
       }, null, 2), 'application/json');
     }
   }, [derived, dup, dupThreshold]);
@@ -290,6 +308,7 @@ export function useSiteCrawl() {
     dup, dupBusy, dupError, dupThreshold, setDupThreshold,
     saved, restore, discardSaved, retryFailed,
     measure, stopMeasure, measuring, measureError,
+    checkAiAccess, aiChecking, aiError,
     engine: engine.current, extraction: extraction.current, runningRules: runningRules.current,
     ...derived,
   };

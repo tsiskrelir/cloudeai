@@ -10,6 +10,7 @@
 import { ProviderError } from '../providerTypes';
 import type { Fetcher } from '../google/http';
 import type { SerpPage, SerpQuery } from '../dataforseo/client';
+import { aiFromSerpapi, type AiOverview } from './aiOverview';
 
 const BASE = 'https://serpapi.com/';
 
@@ -66,4 +67,20 @@ export async function serpapiSearch(fetcher: Fetcher, apiKey: string, q: SerpQue
   // Organic order across the pages is the position.
   items.forEach((it, i) => { it.position = i + 1; });
   return { items, features: [...features], cost: 0, checkedAt: new Date().toISOString() };
+}
+
+/** The AI Overview of a Google search; follows the page token SerpApi returns for overviews Google loads later (one more search). */
+export async function serpapiAiOverview(fetcher: Fetcher, apiKey: string, q: SerpQuery, beforeEach: () => Promise<void>): Promise<{ ai: AiOverview; searches: number }> {
+  await beforeEach();
+  const params: Record<string, string> = { engine: 'google', q: q.keyword, device: q.device, api_key: apiKey };
+  if (q.country) params.gl = q.country.toLowerCase();
+  if (q.language) params.hl = q.language.toLowerCase();
+  if (q.location) params.location = q.location;
+  const d = await get(fetcher, 'search.json', params);
+  const first = aiFromSerpapi(d.ai_overview as Parameters<typeof aiFromSerpapi>[0]);
+  if (!first.pageToken) return { ai: first, searches: 1 };
+  await beforeEach();
+  const f = await get(fetcher, 'search.json', { engine: 'google_ai_overview', page_token: first.pageToken, api_key: apiKey });
+  const second = aiFromSerpapi(f.ai_overview as Parameters<typeof aiFromSerpapi>[0]);
+  return { ai: { present: second.present, text: second.text, references: second.references }, searches: 2 };
 }

@@ -359,3 +359,49 @@ checks, quota limits, viewer permissions), and in the browser with CSV
 imports. **No request to a real DataForSEO or SerpApi account has been
 made**, because no authorised credentials were available; the request and
 answer formats follow the providers' public documentation (December 2026).
+
+## 7. Server logs, AI search visibility and ranking signals (since 2.0)
+
+Methods and limits: `docs/CONTENT_AND_AI.md`.
+
+### Server logs
+
+No account is needed. Logs are read in the browser; the server only
+verifies crawler IP addresses and stores daily aggregates without IP
+addresses, user agents or query values. Verification needs outbound access
+from the server to:
+
+| Host | Used for |
+|---|---|
+| `developers.google.com` | Google crawler IP ranges (`/static/crawling/ipranges/*.json`) |
+| `www.bing.com` | bingbot IP ranges (`/toolbox/bingbot.json`) |
+| DNS resolver | Reverse and forward lookups for addresses outside the ranges |
+
+When a range list cannot be loaded, the DNS check still runs; when DNS does
+not answer, addresses stay "not verified" (never "verified"). Database
+migration `0005_content_logs_ai`.
+
+### AI search visibility
+
+Google AI Overviews are read through the **SerpApi** or **DataForSEO**
+connection already linked for rankings (section 6): SerpApi uses the Google
+Search API (`ai_overview`) and, when Google loads the overview later, one
+more search with `engine=google_ai_overview` and the page token; DataForSEO
+uses the SERP API (`ai_overview` items with references). Each prompt costs
+one or two SerpApi searches or one DataForSEO SERP request and counts
+against the same daily budgets. Up to 10 prompts per press; nothing runs on
+a schedule.
+
+Other answer engines (ChatGPT Search, Perplexity, Microsoft Copilot,
+Gemini, Google AI Mode) have no authorised API for what their users see;
+observations are entered by hand. No general language-model API is called
+or presented as a search product.
+
+### Verification status
+
+Log parsing, IP-range matching and DNS verification are tested with fixed
+data; in the browser a 1,120-line gzip log was verified against the live
+Google and Bing range lists (Google and Bing addresses verified, a fake
+"Googlebot" address failed). AI Overview checks are tested with fake
+SerpApi answers only: **no request to a real SerpApi or DataForSEO account
+has been made**, because no authorised credentials were available.

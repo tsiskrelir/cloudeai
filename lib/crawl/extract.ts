@@ -7,6 +7,7 @@ import { htmlAlternates, headerAlternates, MAX_ALTERNATES } from './hreflang';
 import { normaliseText, minhash, fnv1a, PASSAGE_WORDS } from './hash';
 import { analyzeSchema } from '../audit/analyzers/schema';
 import type { PageStructuredData } from './types';
+import { pageSignals } from './signals';
 
 const MAX_LINKS = 1500;
 const MAX_RESOURCES = 400;
@@ -282,6 +283,7 @@ export function extractPage(input: ExtractInput): Omit<CrawledPage, 'url' | 'fin
     resources,
     structured: structuredOf(doc),
     images: { total: imgs.length, missingAlt: [...new Set(missingAlt)].slice(0, 30) },
+    signals: pageSignals(doc, main, base),
   };
 }
 

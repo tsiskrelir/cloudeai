@@ -6,7 +6,8 @@ import { randomBytes } from 'node:crypto';
 import { migrate } from '../db/migrate.mjs';
 import type { Sql } from '../lib/db/client';
 import { createWorkspace, createProject, addMember, updateProject } from '../lib/db/projects';
-import { saveCrawl, configurationHash } from '../lib/db/crawls';
+import { saveCrawl, configurationHash, getHistoricCrawl } from '../lib/db/crawls';
+import { contentOpportunities } from '../lib/integrations/opportunities';
 import { AccessError } from '../lib/db/authz';
 import { saveConnection, listConnections, ownConnection, linkProperty, projectProperties, removeConnection, connectionSecret } from '../lib/integrations/connections';
 import { importSearchConsole, importAnalytics, importBing, performanceSummary, analyticsSummary, inspectUrls, importSearchConsoleCsv } from '../lib/integrations/service';
@@ -36,6 +37,7 @@ function google(opts: { denySearch?: boolean; invalidGrant?: boolean } = {}) {
       if (opts.denySearch) return json({ error: { message: 'User does not have sufficient permission' } }, 403);
       const dims: string[] = body.dimensions;
       if (dims.length === 1) return json({ rows: [{ keys: ['2026-12-01'], clicks: 30, impressions: 900, ctr: 0, position: 5 }] });
+      if (dims[0] === 'query' && dims[1] === 'page') return json({ rows: [{ keys: ['site example', `${H}/a`], clicks: 10, impressions: 400, ctr: 0, position: 8 }, { keys: ['site example', `${H}/`], clicks: 15, impressions: 300, ctr: 0, position: 2 }] });
       if (dims[1] === 'page') return json({ rows: [{ keys: ['2026-12-01', `${H}/`], clicks: 20, impressions: 500, ctr: 0, position: 3 }, { keys: ['2026-12-01', `${H}/a?utm_source=x`], clicks: 10, impressions: 400, ctr: 0, position: 8 }] });
       return json({ rows: [{ keys: ['2026-12-01', 'site example'], clicks: 25, impressions: 700, ctr: 0, position: 4 }] });
     }
@@ -109,6 +111,7 @@ describe.skipIf(!url)('integrations with a database', () => {
     const r = await importSearchConsole(sql, alice, project, 90, f);
     expect(r.state).toBe('success');
     expect(r.data!.rows).toBe(4);
+    expect((await sql`SELECT query, page, impressions FROM search_query_pages WHERE project_id = ${project} ORDER BY page`).map((x) => [x.query, x.page, x.impressions])).toEqual([['site example', `${H}/`, 300], ['site example', `${H}/a`, 400]]);
     // The access token is cached (encrypted) after one refresh.
     await importSearchConsole(sql, alice, project, 90, f);
     expect(f.calls.filter((u) => u.includes('oauth2')).length).toBe(1);
@@ -186,6 +189,25 @@ describe.skipIf(!url)('integrations with a database', () => {
     expect(r.rows).toBe(1);
     const csv = await performanceSummary(sql, alice, project, 'google-search-console-csv', 480);
     expect(csv.pages).toEqual([{ page: `${H}/b`, clicks: 7, impressions: 70, position: 2.5 }]);
+  });
+
+  it('keeps page facts with a saved crawl and joins them with query and page data', async () => {
+    const pg = (lang: string, contentInlinks: number) => ({ kind: 'service', lang, intent: null, topic: 0, terms: ['site'], contentInlinks, published: null, modified: '2026-01-01' });
+    const historic = {
+      version: 1, appVersion: '2.0.0', id: 'c2', date: '2026-12-12T00:00:00.000Z', scope: 's', host: 'site.example', state: 'complete', findings: {}, issues: {}, checks: {},
+      urls: [
+        { url: `${H}/`, status: 200, observed: true, indexable: true, canonical: null, title: 'Home', description: null, h1: 'Site', hash: 'a', inlinks: 5, hreflang: null, soft404: null, depth: 0, linkScore: 100, words: 400, inSitemap: true, page: pg('en', 4) },
+        { url: `${H}/a`, status: 200, observed: true, indexable: true, canonical: null, title: 'A', description: null, h1: 'A', hash: 'b', inlinks: 1, hreflang: null, soft404: null, depth: 3, linkScore: 5, words: 300, inSitemap: true, page: pg('en', 0) },
+      ],
+    } as unknown as HistoricCrawl;
+    const id = await saveCrawl(sql, alice, project, { historic, score: null, crawlerVersion: '2.0.0', configurationHash: configurationHash('s'), idempotencyKey: 'k2' });
+    const back = await getHistoricCrawl(sql, bob, id);
+    expect(back.urls.find((u) => u.url === `${H}/a`)).toMatchObject({ depth: 3, linkScore: 5, words: 300, page: { lang: 'en', contentInlinks: 0, modified: '2026-01-01' } });
+    const o = await contentOpportunities(sql, bob, project);
+    expect(o.cannibalisation[0]).toMatchObject({ query: 'site example', lang: 'en', impressions: 700 });
+    expect(o.weakLinks.map((w) => [w.url, w.why])).toEqual([[`${H}/a`, 'impressions']]);
+    expect(o.sources.find((x) => x.name === 'Search Console queries by page')!.kind).toBe('search_engine_reported');
+    await expect(contentOpportunities(sql, await user('mallory@example.com'), project)).rejects.toBeInstanceOf(AccessError);
   });
 
   it('removes a connection with its secrets and links', async () => {

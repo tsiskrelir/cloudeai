@@ -560,6 +560,10 @@ export default function SEOChecker() {
         measureError={crawl.measureError}
         onMeasure={(k) => void crawl.measure(k)}
         onStopMeasure={crawl.stopMeasure}
+        content={crawl.content}
+        onCheckAi={() => void crawl.checkAiAccess()}
+        aiChecking={crawl.aiChecking}
+        aiError={crawl.aiError}
       />
     );
   }

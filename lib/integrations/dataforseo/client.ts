@@ -8,6 +8,7 @@
 // 40205/40206/40209 rate limits, 404xx no data, 405xx invalid parameters,
 // 5xxxx provider errors. Every call costs money on the user's account, so the
 // callers count each request against a daily budget first (quotas.ts).
+import { aiFromDfs, type AiOverview } from '../serp/aiOverview';
 import { ProviderError } from '../providerTypes';
 import type { Fetcher } from '../google/http';
 
@@ -126,6 +127,14 @@ export async function dfsSerp(fetcher: Fetcher, creds: DfsCredentials, q: SerpQu
   const res = r.result[0] ?? {};
   const items = (res.items ?? []).filter((i) => i.type === 'organic' && i.url).map((i) => ({ position: i.rank_group ?? 0, url: i.url!, domain: (i.domain ?? '').toLowerCase(), title: i.title ?? '' }));
   return { items, features: (res.item_types ?? []).filter((t) => t !== 'organic'), cost: r.cost, checkedAt: new Date().toISOString() };
+}
+
+/** The AI Overview of one Google result page (first page only, to keep the cost down). */
+export async function dfsAiOverview(fetcher: Fetcher, creds: DfsCredentials, q: SerpQuery): Promise<{ ai: AiOverview; cost: number }> {
+  const task: Record<string, unknown> = { keyword: q.keyword, language_code: q.language || 'en', device: q.device, depth: 10 };
+  task.location_name = q.location || (COUNTRY_NAME[q.country.toUpperCase()] ?? 'United States');
+  const r = await dfsCall<{ items?: Parameters<typeof aiFromDfs>[0] }>(fetcher, creds, 'serp/google/organic/live/advanced', task);
+  return { ai: aiFromDfs(r.result[0]?.items), cost: r.cost };
 }
 
 /** DataForSEO location names for countries (location_name accepts the country name). */

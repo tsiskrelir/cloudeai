@@ -1,7 +1,8 @@
 'use client';
+import type { ContentReport } from '@/lib/crawl/content';
 import type React from 'react';
 import { useEffect, useState, useRef } from 'react';
-import { makeHistoricCrawl, compareCrawls, compareHealth, type HistoricCrawl } from '@/lib/crawl/history';
+import { makeHistoricCrawl, compareCrawls, compareHealth, type HistoricCrawl, type HistoricInsights } from '@/lib/crawl/history';
 import { ISSUE_STATE_LABEL, UNVERIFIED_LABEL, type IssueChange } from '@/lib/crawl/issueStates';
 import type { CrawlRecord, CrawlSettings, CrawlStartInfo } from '@/lib/crawl/engine';
 import type { UrlRow } from '@/lib/crawl/analyze';
@@ -13,9 +14,9 @@ import { H2 } from '../shell/Brand';
 import { toCsv } from '../utils';
 
 /** This crawl as history stores it; null while running, for authenticated crawls, or before any result. */
-export function historicCrawlOf(runId: string, settings: CrawlSettings, info: CrawlStartInfo | null, rows: UrlRow[], records: Map<string, CrawlRecord>, findings: Finding[], coverage: Coverage | null, running: boolean, score: SiteScore | null): HistoricCrawl | null {
+export function historicCrawlOf(runId: string, settings: CrawlSettings, info: CrawlStartInfo | null, rows: UrlRow[], records: Map<string, CrawlRecord>, findings: Finding[], coverage: Coverage | null, running: boolean, score: SiteScore | null, content?: ContentReport | null, insights?: HistoricInsights): HistoricCrawl | null {
   if (!runId || !info || !coverage || running || !rows.length || settings.fetch.auth || settings.fetch.authorised || coverage.restored?.hadCredentials) return null;
-  return makeHistoricCrawl(runId, settings, info.start, (coverage.state === 'complete' && (info.sitemap?.truncated || info.sitemap?.alternatesTruncated || coverage.counts.blocked > 0)) ? 'partially-failed' : coverage.state, rows, records, findings, score);
+  return makeHistoricCrawl(runId, settings, info.start, (coverage.state === 'complete' && (info.sitemap?.truncated || info.sitemap?.alternatesTruncated || coverage.counts.blocked > 0)) ? 'partially-failed' : coverage.state, rows, records, findings, score, content, insights);
 }
 
 export function CrawlHistory({ runId, current, onOpenFinding, save }: { runId: string; current: HistoricCrawl | null; onOpenFinding: (id: string) => void; save?: React.ReactNode }) {

@@ -12,7 +12,9 @@ import { buildFindings, type Finding } from './findings';
 import { computeSiteScore, scoringContext } from './scoring';
 import type { SiteScore } from './scoringTypes';
 import type { ContentDuplicates, DupInputPage } from './duplicates';
-import { makeHistoricCrawl, type HistoricCrawl } from './history';
+import { makeHistoricCrawl, insightsOf, cwvOf, type HistoricCrawl, type HistoricInsights } from './history';
+import { analyseContent, type ContentReport, type LinkingReport } from './content';
+import { analyseTrust, analyseReadiness, type TrustReport, type ReadinessReport } from './trust';
 
 export interface Coverage {
   state: CrawlState;
@@ -35,6 +37,8 @@ export interface CrawlSummary {
   resources: ReturnType<CrawlEngine['resources']['values']> extends Iterable<infer R> ? R[] : never;
   coverage: Coverage | null;
   score: SiteScore | null;
+  /** Content, linking, trust and AI-search diagnostics (since 2.0). Not part of the site health score. */
+  content?: { content: ContentReport; linking: LinkingReport; trust: TrustReport; readiness: ReadinessReport; cwv?: HistoricInsights['cwv'] } | null;
 }
 
 /** Pages the duplicate-content analysis compares. */
@@ -47,7 +51,7 @@ export function duplicateInput(e: CrawlEngine): DupInputPage[] {
   return pages;
 }
 
-export function summariseCrawl(e: CrawlEngine, opts: { dup?: { result: ContentDuplicates; threshold: number } | null; restored?: Coverage['restored'] } = {}): CrawlSummary {
+export function summariseCrawl(e: CrawlEngine, opts: { dup?: { result: ContentDuplicates; threshold: number } | null; restored?: Coverage['restored']; content?: boolean } = {}): CrawlSummary {
   const records = [...e.records.values()];
   const resources = [...e.resources.values()];
   if (!records.some((r) => r.ms !== 0)) return { records, analysis: null, findings: [], hreflang: null, resources, coverage: null, score: null };
@@ -75,7 +79,11 @@ export function summariseCrawl(e: CrawlEngine, opts: { dup?: { result: ContentDu
     sampled: sampledUrls(e.measurements),
     crawl: { state: e.state, discovered: e.counts.discovered, startUrl },
   });
-  return { records, analysis, findings, hreflang, resources, coverage, score };
+  const start = e.info?.start || e.settings.startUrl;
+  const input = { records, rows: analysis.rows, startUrl: start, robotsByHost: e.robotsByHost, measurements: e.measurements, rendered: e.settings.fetch.render === 'js' };
+  // Topic and link analyses compare pages with each other: computed once pages stop arriving.
+  const content = !(opts.content ?? e.state !== 'running') ? null : { ...analyseContent({ records, rows: analysis.rows, key: (u) => e.key(u) }), trust: analyseTrust(input), readiness: analyseReadiness(input), cwv: cwvOf(e.measurements) };
+  return { records, analysis, findings, hreflang, resources, coverage, score, content };
 }
 
 /** The crawl as history keeps it; null while running, for crawls with credentials, or before any result. */
@@ -84,5 +92,5 @@ export function historicOf(e: CrawlEngine, s: CrawlSummary, running: boolean): H
   const info = e.info;
   if (!info || !coverage || !analysis || running || !analysis.rows.length || e.settings.fetch.auth || e.settings.fetch.authorised || coverage.restored?.hadCredentials) return null;
   const state = coverage.state === 'complete' && (info.sitemap?.truncated || info.sitemap?.alternatesTruncated || coverage.counts.blocked > 0) ? 'partially-failed' : coverage.state;
-  return makeHistoricCrawl(e.runId, e.settings, info.start, state, analysis.rows, e.records, findings, score);
+  return makeHistoricCrawl(e.runId, e.settings, info.start, state, analysis.rows, e.records, findings, score, s.content?.content ?? null, insightsOf(s.content));
 }

@@ -45,7 +45,7 @@ export async function saveCrawl(sql: Sql, userId: string, projectId: string, inp
   return sql.begin(async (tx) => {
     const [run] = await tx`INSERT INTO crawl_runs (project_id, created_by, label, state, crawler_version, scoring_version, weights_version, configuration_hash, crawl_scope, coverage, summary, idempotency_key, started_at, completed_at)
       VALUES (${projectId}, ${userId}, ${input.label ?? null}, ${h.state}, ${input.crawlerVersion}, ${input.score?.scoringVersion ?? null}, ${input.score?.weightsVersion ?? null},
-        ${input.configurationHash}, ${h.scope}, ${tx.json((input.coverage ?? {}) as never)}, ${tx.json({ host: h.host, findings: h.findings, checks: h.checks ?? null, score: h.score ?? null } as never)},
+        ${input.configurationHash}, ${h.scope}, ${tx.json((input.coverage ?? {}) as never)}, ${tx.json({ host: h.host, findings: h.findings, checks: h.checks ?? null, score: h.score ?? null, insights: h.insights ?? null } as never)},
         ${input.idempotencyKey}, ${input.startedAt ?? null}, ${h.date})
       ON CONFLICT (project_id, idempotency_key) DO UPDATE SET state = EXCLUDED.state, scoring_version = EXCLUDED.scoring_version, weights_version = EXCLUDED.weights_version,
         coverage = EXCLUDED.coverage, summary = EXCLUDED.summary, completed_at = EXCLUDED.completed_at
@@ -59,10 +59,11 @@ export async function saveCrawl(sql: Sql, userId: string, projectId: string, inp
       crawl_id: id, url_hash: urlHash(u.url), url: u.url, status: u.status || 0, observed: u.observed, not_observed_reason: u.observed ? null : (u.why ?? null),
       indexable: u.indexable, canonical: u.canonical, title: u.title, description: u.description, h1: u.h1 || null, content_hash: u.hash,
       hreflang: u.hreflang, inlinks: u.inlinks, soft404: u.soft404,
+      depth: u.depth ?? null, link_score: u.linkScore ?? null, word_count: u.words ?? null, in_sitemap: u.inSitemap ?? null, data: tx.json((u.page ? { page: u.page } : {}) as never),
     }));
     for (let i = 0; i < urlRows.length; i += CHUNK) {
       const part = urlRows.slice(i, i + CHUNK);
-      await tx`INSERT INTO crawl_urls ${tx(part, 'crawl_id', 'url_hash', 'url', 'status', 'observed', 'not_observed_reason', 'indexable', 'canonical', 'title', 'description', 'h1', 'content_hash', 'inlinks', 'soft404')} ON CONFLICT DO NOTHING`;
+      await tx`INSERT INTO crawl_urls ${tx(part, 'crawl_id', 'url_hash', 'url', 'status', 'observed', 'not_observed_reason', 'indexable', 'canonical', 'title', 'description', 'h1', 'content_hash', 'inlinks', 'soft404', 'depth', 'link_score', 'word_count', 'in_sitemap', 'data')} ON CONFLICT DO NOTHING`;
       // hreflang is JSON text in the snapshot; store it as jsonb separately.
       const withHreflang = part.filter((r) => r.hreflang);
       for (const r of withHreflang) await tx`UPDATE crawl_urls SET hreflang = ${tx.json(JSON.parse(r.hreflang!) as never)} WHERE crawl_id = ${id} AND url_hash = ${r.url_hash}`;
@@ -108,7 +109,7 @@ export async function getHistoricCrawl(sql: Sql, userId: string, crawlId: string
   const urls = await sql`SELECT * FROM crawl_urls WHERE crawl_id = ${crawlId} ORDER BY url`;
   const findings = await sql`SELECT f.*, coalesce(array_agg(o.url ORDER BY o.url) FILTER (WHERE o.url IS NOT NULL), '{}') AS urls
     FROM crawl_findings f LEFT JOIN finding_occurrences o ON o.crawl_id = f.crawl_id AND o.issue_id = f.issue_id WHERE f.crawl_id = ${crawlId} GROUP BY f.crawl_id, f.issue_id`;
-  const summary = (c.summary ?? {}) as { host?: string; findings?: Record<string, number>; checks?: HistoricCrawl['checks']; score?: HistoricCrawl['score'] };
+  const summary = (c.summary ?? {}) as { host?: string; findings?: Record<string, number>; checks?: HistoricCrawl['checks']; score?: HistoricCrawl['score']; insights?: HistoricCrawl['insights'] | null };
   const issues: Record<string, IssueSnapshot> = {};
   for (const f of findings) issues[f.issue_id as string] = { severity: f.severity as IssueSnapshot['severity'], check: (f.check_id as string) ?? '', title: f.title as string, urls: f.urls as string[], ...(f.site_wide ? { siteWide: true } : {}) };
   return {
@@ -118,9 +119,11 @@ export async function getHistoricCrawl(sql: Sql, userId: string, crawlId: string
       url: u.url as string, status: u.status as number, observed: u.observed as boolean, indexable: (u.indexable as boolean | null) ?? null, canonical: (u.canonical as string) ?? null,
       title: (u.title as string) ?? null, description: (u.description as string) ?? null, h1: (u.h1 as string) ?? '', hash: (u.content_hash as string) ?? null, inlinks: (u.inlinks as number) ?? 0,
       hreflang: u.hreflang ? JSON.stringify(u.hreflang) : null, soft404: (u.soft404 as string) ?? null,
+      ...(u.depth != null || u.link_score != null ? { depth: (u.depth as number) ?? null, linkScore: (u.link_score as number) ?? 0, words: (u.word_count as number) ?? 0, inSitemap: (u.in_sitemap as boolean) ?? false } : {}),
+      ...((u.data as { page?: HistoricUrl['page'] } | null)?.page ? { page: (u.data as { page: HistoricUrl['page'] }).page } : {}),
       ...(u.not_observed_reason && ['blocked', 'failed', 'not-fetched'].includes(u.not_observed_reason as string) ? { why: u.not_observed_reason as HistoricUrl['why'] } : {}),
     })),
-    findings: summary.findings ?? {}, ...(summary.score ? { score: summary.score } : {}), issues, ...(summary.checks ? { checks: summary.checks } : {}),
+    findings: summary.findings ?? {}, ...(summary.score ? { score: summary.score } : {}), issues, ...(summary.checks ? { checks: summary.checks } : {}), ...(summary.insights ? { insights: summary.insights } : {}),
   };
 }
 

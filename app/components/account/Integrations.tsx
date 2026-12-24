@@ -9,6 +9,8 @@ import { btn } from '../shell/Brand';
 import { card, Url, Paged, useTip } from '../crawl/ui';
 import { toCsv } from '../utils';
 import { OffPage } from './OffPage';
+import { Opportunities, ServerLogs } from './Insights';
+import { RankingSignals, AiVisibility } from './Signals';
 
 type Provider = 'google-search-console' | 'google-analytics' | 'bing-webmaster' | 'dataforseo' | 'serpapi';
 export type State = 'success' | 'not_connected' | 'not_authorised' | 'unsupported' | 'quota_exhausted' | 'temporarily_unavailable' | 'partial' | 'stale' | 'error';
@@ -42,7 +44,7 @@ export function Notice({ r }: { r: Result<unknown> | null }) {
 }
 
 /** One measure per chart (never two scales): daily bars with a hover tip and a table view. */
-function DailyBars({ label, rows, value }: { label: string; rows: { day: string }[]; value: (r: never) => number }) {
+export function DailyBars({ label, rows, value }: { label: string; rows: { day: string }[]; value: (r: never) => number }) {
   const { box, show, hide, layer } = useTip();
   const [table, setTable] = useState(false);
   const v = value as (r: { day: string }) => number;
@@ -433,6 +435,8 @@ export function Integrations({ projectId, workspaceId, startUrl, edit }: { proje
   const bump = () => setVersion((v) => v + 1);
   return (
     <>
+      <h3 id="ranking-signals" className={h3}>Ranking signals and search opportunities</h3>
+      <RankingSignals projectId={projectId} version={version} />
       <h3 className={h3}>Connections</h3>
       <Connections projectId={projectId} workspaceId={workspaceId} edit={edit} linked={linked} onChange={() => { void loadLinked(); bump(); }} />
       <h3 className={h3}>Priorities and URL data</h3>
@@ -448,6 +452,12 @@ export function Integrations({ projectId, workspaceId, startUrl, edit }: { proje
       <SearchPerformance projectId={projectId} source="bing-webmaster-tools" title="Bing" edit={edit} linked={has('bing-webmaster')} onImported={bump} />
       <div className="mt-3"><BingTools projectId={projectId} startUrl={startUrl} linked={has('bing-webmaster')} /></div>
       <OffPage projectId={projectId} startUrl={startUrl} edit={edit} dfsLinked={has('dataforseo')} serpLinked={has('serpapi')} version={version} />
+      <h3 id="ai-visibility" className={h3}>AI search visibility</h3>
+      <AiVisibility projectId={projectId} edit={edit} serpLinked={has('serpapi') || has('dataforseo')} version={version} />
+      <h3 id="server-logs" className={h3}>Server log analysis</h3>
+      <ServerLogs projectId={projectId} edit={edit} version={version} />
+      <h3 id="opportunities" className={h3}>Content and linking opportunities (joined data)</h3>
+      <Opportunities projectId={projectId} domain={(() => { try { return new URL(startUrl).hostname.replace(/^www\./, ''); } catch { return 'website'; } })()} version={version} />
     </>
   );
 }

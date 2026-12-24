@@ -7,6 +7,7 @@
 // starts from the report: the start page and the most-linked indexable page
 // of each section. A check without a measurement stays "untested" in the
 // score; it is never counted against the site.
+import type { AiAccessResult } from './aiAccess';
 import type { CrawlRecord } from './engine';
 import type { UrlRow } from './analyze';
 import type { Finding } from './findings';
@@ -45,6 +46,8 @@ export interface RenderSample {
 export interface Measurements {
   cwv: CwvSample[];
   render: RenderSample[];
+  /** llms.txt and the answers to AI and search crawler user agents (since 2.0). */
+  aiAccess?: AiAccessResult[];
 }
 
 export const emptyMeasurements = (): Measurements => ({ cwv: [], render: [] });

@@ -105,8 +105,21 @@ export async function importSearchConsole(sql: Sql, userId: string, projectId: s
       ...queries.rows.map((r) => [r.keys[0], r.keys[1].slice(0, 500), '', r.clicks, r.impressions, r.position] as [string, string, string, number, number, number]),
     ];
     await storePerformance(sql, projectId, 'google-search-console', l.property, range, rows);
-    return { from: range.startDate, to: range.endDate, rows: rows.length, truncated: pages.truncated || queries.truncated,
-      note: 'Query rows leave out anonymised queries, so their sum is lower than the daily totals. The last 3 days are not final yet and are not imported.' };
+    // Query x page over the whole range: which pages appear for the same query (cannibalisation, content gaps).
+    const pairs = await searchAnalytics(fetcher, token, l.property, { ...range, dimensions: ['query', 'page'], maxRows: 50_000 }, cost);
+    await storeQueryPages(sql, projectId, 'google-search-console', l.property, range, pairs.rows.map((r) => ({ query: r.keys[0].slice(0, 500), page: urlKey(r.keys[1]) ?? r.keys[1], clicks: r.clicks, impressions: r.impressions, position: r.position })));
+    return { from: range.startDate, to: range.endDate, rows: rows.length, truncated: pages.truncated || queries.truncated || pairs.truncated,
+      note: `${pairs.rows.length} query and page pairs for the whole range are kept for cannibalisation and gap analysis. Query rows leave out anonymised queries, so their sum is lower than the daily totals. The last 3 days are not final yet and are not imported.` };
+  });
+}
+
+async function storeQueryPages(sql: Sql, projectId: string, source: string, property: string, range: { startDate: string; endDate: string }, rows: { query: string; page: string; clicks: number; impressions: number; position: number | null }[]): Promise<void> {
+  await sql.begin(async (tx) => {
+    await tx`DELETE FROM search_query_pages WHERE project_id = ${projectId} AND source = ${source}`;
+    for (let i = 0; i < rows.length; i += 2000) {
+      const chunk = rows.slice(i, i + 2000).map((r) => ({ project_id: projectId, source, property, start_date: range.startDate, end_date: range.endDate, query: r.query, page: r.page, clicks: Math.round(r.clicks), impressions: Math.round(r.impressions), position: r.position }));
+      await tx`INSERT INTO search_query_pages ${tx(chunk, 'project_id', 'source', 'property', 'start_date', 'end_date', 'query', 'page', 'clicks', 'impressions', 'position')} ON CONFLICT (project_id, source, query, page) DO NOTHING`;
+    }
   });
 }
 

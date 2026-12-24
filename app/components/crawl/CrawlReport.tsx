@@ -1,11 +1,14 @@
 'use client';
 
+import { ContentQuality, Topics, LinkDistribution, TrustSignals, AiReadiness } from './ContentAI';
+import type { CrawlSummary } from '@/lib/crawl/summary';
 import React, { useEffect, useMemo, useState } from 'react';
 import type { CrawlProgress, CrawlRecord, CrawlSettings, CrawlStartInfo } from '@/lib/crawl/engine';
 import { CRAWL_STATE_LABEL } from '@/lib/crawl/engine';
 import type { SiteAnalysis, UrlRow } from '@/lib/crawl/analyze';
 import type { HreflangReport } from '@/lib/crawl/hreflang';
 import { CrawlHistory, historicCrawlOf } from './CrawlHistory';
+import { insightsOf } from '@/lib/crawl/history';
 import { SiteHealthScore } from './SiteHealthScore';
 import { SaveToProject } from '../account/SaveToProject';
 import { AccountMenu } from '../account/AccountMenu';
@@ -388,7 +391,7 @@ function SettingsUsed({ s, info }: { s: CrawlSettings; info: CrawlStartInfo | nu
 
 /* ---------------------------------------------------------------- the view */
 
-export function CrawlReport({ settings, info, records, rows, analysis, findings, resources, extraction, rules, progress, onStop, onResume, onHome, onExport, onAudit, keyOf, isInternal, dup, coverage, onRetryFailed, dupBusy, dupError, dupThreshold, onDupThreshold, complete, hreflang, runId, score , measurements, measuring, measureError, onMeasure, onStopMeasure}: {
+export function CrawlReport({ settings, info, records, rows, analysis, findings, resources, extraction, rules, progress, onStop, onResume, onHome, onExport, onAudit, keyOf, isInternal, dup, coverage, onRetryFailed, dupBusy, dupError, dupThreshold, onDupThreshold, complete, hreflang, runId, score , measurements, measuring, measureError, onMeasure, onStopMeasure, content, onCheckAi, aiChecking, aiError }: {
   settings: CrawlSettings;
   info: CrawlStartInfo | null;
   records: Map<string, CrawlRecord>;
@@ -422,6 +425,10 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
   hreflang: HreflangReport | null;
   runId: string;
   score: SiteScore | null;
+  content?: CrawlSummary['content'];
+  onCheckAi?: () => void;
+  aiChecking?: boolean;
+  aiError?: string | null;
 }) {
   const [active, setActive] = useState('overview');
   const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
@@ -448,10 +455,11 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
     { title: 'Crawl', items: [{ id: 'coverage', label: 'Coverage', count: coverage ? coverage.counts.failed + coverage.counts.skipped || undefined : undefined, alert: !!coverage && coverage.state !== 'complete' && coverage.state !== 'running' }] }, { title: 'Indexing', items: [{ id: 'search-visibility', label: 'Search visibility' }, { id: 'indexability', label: 'Indexability', count: analysis?.indexability.conflicts.length || undefined, alert: !!analysis && (analysis.indexability.soft404.length > 0 || ['soft-404', 'redirect-home', 'redirect'].includes(analysis.indexability.missingPages.verdict)) }] },
     { title: 'Site structure', items: [{ id: 'site-tree', label: 'Folder tree' }, { id: 'linking', label: 'Internal linking' }, ...(analysis?.internal.orphans.length ? [{ id: 'finding-orphans', label: 'Orphan pages', count: analysis.internal.orphans.length, alert: true }] : []), { id: 'linkgraph', label: 'Link graph' }, { id: 'links', label: 'All links' }, { id: 'anchors', label: 'Anchor texts' }] },
     { title: 'Diagnostics', items: [{ id: 'sampled', label: 'Speed, rendering, accessibility', count: (measurements?.cwv.length || 0) + (measurements?.render.length || 0) ? 'sampled' : undefined }, { id: 'segments', label: 'Sections and sitemap' }, { id: 'structured-data', label: 'Structured data' }, { id: 'canonical-clusters', label: 'Canonical clusters' }, { id: 'redirects', label: 'Redirects' }] },
+    { title: 'Content and AI', items: content ? [{ id: 'content-quality', label: 'Content by page kind', count: content.content.thin.length || undefined }, { id: 'topics', label: 'Topics and link ideas', count: content.linking.opportunities.length || undefined }, { id: 'link-distribution', label: 'Link distribution' }, { id: 'trust-signals', label: 'Trust signals (E-E-A-T)' }, { id: 'ai-readiness', label: 'AI search readiness' }] : [{ id: 'content-quality', label: 'Available when the crawl ends' }] },
     { title: 'Content', items: [{ id: 'meta-health', label: 'Titles & descriptions', count: metaProblems || undefined, alert: metaProblems > 0 }, { id: 'duplicate-content', label: 'Duplicate content', count: dup ? pairCountAt(dup, dupThreshold) || undefined : undefined }, { id: 'duplicates', label: 'Duplicate overview', count: findings.filter((f) => f.group === 'duplicates').reduce((n, f) => n + (f.severity === 'advice' ? 0 : 1), 0) || undefined }, { id: 'extraction', label: 'Custom extraction', count: rules.length ? `${rules.length} rule${rules.length > 1 ? 's' : ''}` : undefined }] },
   ];
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const historic = useMemo(() => historicCrawlOf(runId, settings, info, rows, records, findings, coverage, running, score), [runId, settings, info, rows, findings, coverage, running, score]);
+  const historic = useMemo(() => historicCrawlOf(runId, settings, info, rows, records, findings, coverage, running, score, content?.content, insightsOf(content)), [runId, settings, info, rows, findings, coverage, running, score, content]);
   const pick = (id: string) => {
     setActive(id);
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -553,6 +561,13 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
           {analysis && <MetaHealth records={records} rows={rows} />}
           {analysis && <DuplicateContent dup={dup} busy={dupBusy} error={dupError} threshold={dupThreshold} onThreshold={onDupThreshold} records={records} rows={rows} complete={complete} onExport={onExport} />}
           {analysis && <Duplicates a={analysis} findings={findings} />}
+          {content ? <>
+            <ContentQuality c={content.content} />
+            <Topics c={content.content} l={content.linking} />
+            <LinkDistribution l={content.linking} />
+            <TrustSignals trust={content.trust} records={records} rows={rows} startUrl={info?.start || settings.startUrl} />
+            <AiReadiness r={content.readiness} access={measurements?.aiAccess?.at(-1) ?? null} onCheck={() => onCheckAi?.()} checking={!!aiChecking} error={aiError ?? null} disabled={running || !onCheckAi} />
+          </> : analysis && <section id="content-quality" className="scroll-mt-4"><H2>Content and AI</H2><p className="text-ink-muted">Topics, link opportunities, trust signals and AI search readiness are analysed when the crawl ends or is stopped.</p></section>}
           <Extraction rules={rules} extraction={extraction} rows={rows} />
           {resources.length > 0 && <Resources resources={resources} />}
           <SettingsUsed s={settings} info={info} />

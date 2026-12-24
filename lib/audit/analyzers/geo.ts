@@ -10,7 +10,7 @@ import { PATTERNS } from '../../checks/patterns';
 import type { GeoData, AiCrawlerAccess } from '../types';
 import { headerValue, normalizeUrlForComparison, type AuditOptions } from '../shared';
 
-const AI_CRAWLERS: Omit<AiCrawlerAccess, 'allowed'>[] = [
+export const AI_CRAWLERS: Omit<AiCrawlerAccess, 'allowed'>[] = [
   { agent: 'OAI-SearchBot', owner: 'OpenAI', purpose: 'search' },
   { agent: 'ChatGPT-User', owner: 'OpenAI', purpose: 'user' },
   { agent: 'GPTBot', owner: 'OpenAI', purpose: 'training' },
