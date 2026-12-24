@@ -1,5 +1,6 @@
 'use client';
 
+import { AccountMenu } from './components/account/AccountMenu';
 import { APP_VERSION } from '@/lib/audit/version';
 import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { PageSpeedSection } from './components/PageSpeedSection';
@@ -468,6 +469,13 @@ export default function SEOChecker() {
       try {
         const params = new URLSearchParams(window.location.search);
         const shareId = params.get('share');
+        // "New crawl" from a project: open the crawl form with its start URL.
+        const crawlStart = params.get('crawl');
+        if (crawlStart && /^https?:\/\//i.test(crawlStart)) {
+          crawl.setSettings((st) => ({ ...st, startUrl: crawlStart.slice(0, 2000) }));
+          setInputMode('crawl');
+          window.history.replaceState(null, '', '/');
+        }
 
         if (shareId) {
           const res = await fetch(`/api/share?id=${encodeURIComponent(shareId)}`);
@@ -570,7 +578,10 @@ export default function SEOChecker() {
         <div className="bg-ink text-white px-[clamp(16px,4vw,56px)] pb-[132px]">
           <header className="max-w-[1120px] mx-auto min-h-[88px] flex flex-wrap items-center justify-between gap-x-6 gap-y-3 py-3">
             <a href="https://www.web-seo.pro/" aria-label="Web & SEO homepage" className="flex items-center gap-2 min-h-[44px] no-underline text-white hover:text-white"><BrandMark dark /><BrandWord /></a>
-            <a href="https://www.web-seo.pro/en/contact-us/" target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-[44px] px-[18px] border border-[#6E7DC4] rounded-lg text-white font-medium text-[15px] no-underline hover:text-white hover:bg-white/10">Book a consultation</a>
+            <div className="flex flex-wrap items-center gap-2">
+              <AccountMenu dark />
+              <a href="https://www.web-seo.pro/en/contact-us/" target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-[44px] px-[18px] border border-[#6E7DC4] rounded-lg text-white font-medium text-[15px] no-underline hover:text-white hover:bg-white/10">Book a consultation</a>
+            </div>
           </header>
           <div className="max-w-[1120px] mx-auto pt-[clamp(24px,4vw,48px)]">
             <h1 className="m-0 max-w-[17ch] font-display font-bold text-[clamp(34px,5vw,60px)] leading-[1.04] tracking-[-0.015em] [text-wrap:balance]" style={{ fontStretch: '118%' }}>SEO Audit Tool</h1>

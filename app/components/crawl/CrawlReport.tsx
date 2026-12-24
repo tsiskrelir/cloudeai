@@ -7,6 +7,8 @@ import type { SiteAnalysis, UrlRow } from '@/lib/crawl/analyze';
 import type { HreflangReport } from '@/lib/crawl/hreflang';
 import { CrawlHistory, historicCrawlOf } from './CrawlHistory';
 import { SiteHealthScore } from './SiteHealthScore';
+import { SaveToProject } from '../account/SaveToProject';
+import { AccountMenu } from '../account/AccountMenu';
 import { CategoryScores } from './CategoryScores';
 import { PriorityIssues } from './PriorityIssues';
 import type { SiteScore } from '@/lib/crawl/scoringTypes';
@@ -468,6 +470,7 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
             </div>
           </div>
           <div className="ml-auto flex flex-wrap gap-2 relative">
+            <AccountMenu />
             {running && <button type="button" onClick={onStop} className={btn.secondary}>Stop</button>}
             {progress.phase === 'stopped' && progress.queued > 0 && <button type="button" onClick={onResume} className={btn.primary}>Continue</button>}
             <button type="button" onClick={() => setMenu((m) => !m)} aria-expanded={menu} aria-haspopup="menu" className={btn.secondary} disabled={!rows.length}>Export
@@ -522,7 +525,7 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
             <p className="text-ink-muted">HTML, HTTP Link headers and loaded XML sitemaps. External, blocked and uncrawled targets are not requested beyond the selected crawl scope. See Issues found for exact source and target URLs, language codes and errors.</p>
             <button type="button" className="underline" onClick={() => onExport('hreflang')}>Export all declarations and findings (CSV)</button>
           </section>}
-          {analysis && <CrawlHistory runId={runId} current={historic} onOpenFinding={openFinding} />}
+          {analysis && <CrawlHistory runId={runId} current={historic} onOpenFinding={openFinding} save={<SaveToProject historic={historic} score={score} startUrl={info?.start || settings.startUrl} coverage={coverage ? { state: coverage.state, counts: coverage.counts, skippedTotal: coverage.skippedTotal } : null} />} />}
           <UrlTable rows={rows} records={records} extraction={extraction} rules={rules} onAudit={onAudit} />
           {rows.length > 0 && <FileTypes records={records} rows={rows} resources={resources} />}
           {coverage && <CrawlCoverage c={coverage} onRetry={onRetryFailed} busy={running} />}

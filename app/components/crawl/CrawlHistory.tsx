@@ -1,4 +1,5 @@
 'use client';
+import type React from 'react';
 import { useEffect, useState, useRef } from 'react';
 import { makeHistoricCrawl, compareCrawls, compareHealth, type HistoricCrawl } from '@/lib/crawl/history';
 import { ISSUE_STATE_LABEL, UNVERIFIED_LABEL, type IssueChange } from '@/lib/crawl/issueStates';
@@ -17,7 +18,7 @@ export function historicCrawlOf(runId: string, settings: CrawlSettings, info: Cr
   return makeHistoricCrawl(runId, settings, info.start, (coverage.state === 'complete' && (info.sitemap?.truncated || info.sitemap?.alternatesTruncated || coverage.counts.blocked > 0)) ? 'partially-failed' : coverage.state, rows, records, findings, score);
 }
 
-export function CrawlHistory({ runId, current, onOpenFinding }: { runId: string; current: HistoricCrawl | null; onOpenFinding: (id: string) => void }) {
+export function CrawlHistory({ runId, current, onOpenFinding, save }: { runId: string; current: HistoricCrawl | null; onOpenFinding: (id: string) => void; save?: React.ReactNode }) {
   const [history, setHistory] = useState<HistoricCrawl[]>([]);
   const [selected, select] = useState('');
   const [message, setMessage] = useState('');
@@ -58,6 +59,7 @@ export function CrawlHistory({ runId, current, onOpenFinding }: { runId: string;
     <H2>Historical crawl comparison</H2>
     <p className="text-ink-muted">The last 20 terminal public crawls are kept on this device, without raw HTML, page bodies, or credentials. Compare the current crawl with an earlier snapshot of the same host. Authenticated crawls are excluded.</p>
     <p>{message}</p>
+    {save && <div className="my-3">{save}</div>}
     {!current ? <p>Finish a public crawl to compare results.</p> : !comparison ? <p>No earlier crawl of this host is saved yet.</p> : <>
       <label className="block">Compare with <select className="border rounded p-2 max-w-full" value={previous.id} onChange={e => { select(e.target.value); setLimit(100); }}>{candidates.map(s => <option key={s.id} value={s.id}>{new Date(s.date).toLocaleString()} · {s.state} · {s.urls.length} URLs · v{s.appVersion}</option>)}</select></label>
       <p>{comparison.comparable ? 'Matching crawl scope, version and complete coverage.' : 'Different settings, version or incomplete coverage: absence is not evidence of removal and issue changes are observations only.'}</p>

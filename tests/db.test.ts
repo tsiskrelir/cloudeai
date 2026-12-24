@@ -9,6 +9,7 @@ import { saveCrawl, listCrawls, getHistoricCrawl, renameCrawl, deleteCrawl, setI
 import { AccessError } from '../lib/db/authz';
 import { compareHealth, type HistoricCrawl } from '../lib/crawl/history';
 import { compareIssues } from '../lib/crawl/issueStates';
+import { createSession, sessionUser, revokeSession, upsertGoogleUser } from '../lib/auth/session';
 
 const url = process.env.TEST_DATABASE_URL;
 if (!url) console.warn('[db.test] TEST_DATABASE_URL is not set: database integration tests are skipped.');
@@ -127,5 +128,19 @@ describe.skipIf(!url)('database', () => {
     expect((await listCrawls(sql, u, p.id))[1].label).toBe('Before relaunch');
     await deleteCrawl(sql, u, id1);
     expect((await sql`SELECT count(*)::int AS n FROM finding_occurrences`)[0].n).toBe(0);
+  });
+
+  it('signs up Google users with a personal workspace and runs sessions by token hash', async () => {
+    const { userId, created } = await upsertGoogleUser(sql, { sub: 'g-1', email: 'New@Example.com', name: 'New' });
+    expect(created).toBe(true);
+    expect((await upsertGoogleUser(sql, { sub: 'g-1', email: 'new@example.com', name: 'New N' })).userId).toBe(userId);
+    await expect(upsertGoogleUser(sql, { sub: 'g-2', email: 'NEW@example.com', name: 'X' })).rejects.toThrow(/another Google account/);
+    expect((await listWorkspaces(sql, userId)).map((w) => [w.name, w.role])).toEqual([["New's workspace", 'owner']]);
+    const s = await createSession(sql, userId);
+    expect((await sql`SELECT count(*)::int AS n FROM sessions WHERE token_hash::text LIKE ${'%' + s.token + '%'}`)[0].n).toBe(0);
+    expect((await sessionUser(sql, s.token))?.id).toBe(userId);
+    expect(await sessionUser(sql, s.token + 'x')).toBeNull();
+    await revokeSession(sql, s.token);
+    expect(await sessionUser(sql, s.token)).toBeNull();
   });
 });

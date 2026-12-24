@@ -3,6 +3,7 @@
 // Liveness check for monitors and the post-deploy smoke test. Reports which
 // backends are in use, never any secret or its value.
 
+import { accountsStatus } from '@/lib/auth/config';
 import { strictSecurity, productionSecurityReady } from '@/lib/security/production';
 import { APP_VERSION } from '@/lib/audit/version';
 import { NextResponse } from 'next/server';
@@ -55,6 +56,7 @@ export async function GET() {
       pagespeedKeyVariable: psi.name,
       searchProvider: (({ configured, provider, dailyBudget }) => ({ configured, provider, dailyBudget }))(providerStatus()),
       webmasterIntegrations: (({ google, bing, access }) => ({ google: google.configured, bing: bing.configured, access }))(webmasterStatus()),
+      accounts: accountsStatus().enabled,
       commit: process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) ?? null,
       warnings,
     },

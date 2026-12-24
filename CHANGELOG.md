@@ -3,6 +3,19 @@
 All notable changes to the SEO Audit Tool. Versions follow the `version` in
 `package.json`, which the interface, `/api/health` and exported reports show.
 
+## 2.0.0 (in progress)
+
+### Site health score
+- One score for the whole crawl, from 0 to 100, over ten weighted categories (crawlability, canonicals, on-page, content, internal linking, performance, structured data, international, mobile and accessibility, security). Each deduction is explained: issue, share of affected pages, page importance, confidence and points lost. Incomplete crawls get a provisional score; untested checks are listed and never count against the site. Method: docs/SITE_HEALTH_SCORE.md.
+- Dashboard with change since the last comparable crawl, issue states (new, resolved, unchanged, worsened, improved, reappeared, not re-checked, accepted exception), top recommendations, most affected sections and pages. Category scores and a sortable list of all deductions.
+
+### Accounts and projects (optional)
+- Sign in with Google, projects per website with a site profile, priority pages and branded terms, crawls saved to the server, score history chart, comparison of any two saved crawls with CSV export, accepted exceptions. Off unless the operator sets it up (docs/ACCOUNTS.md, docs/DATABASE.md); the tool works without it as before.
+
+### Security
+- Search Console and Bing results are cached per provider, workspace and connection, never by URL alone.
+- URL Inspection: only `PASS` counts as indexed; `PARTIAL` (no longer used by Google) and unspecified verdicts are reported as unknown.
+
 ## 1.9.0 — 2026-12-23
 
 ### Single-page report

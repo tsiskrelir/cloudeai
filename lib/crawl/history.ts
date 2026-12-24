@@ -111,3 +111,27 @@ export function compareHealth(before: HistoricCrawl, after: HistoricCrawl, histo
   const earlier = history.filter((h) => h.host === after.host && h.date < before.date).map(crawlIssues).filter((x): x is CrawlIssues => !!x);
   return { score: s, issues: a && b ? compareIssues(b, a, { history: earlier }) : null };
 }
+
+/** Checks the shape and size of a crawl sent for saving; returns a problem or null. */
+export function validateHistoricCrawl(v: unknown): string | null {
+  if (!v || typeof v !== 'object') return 'Crawl data is missing';
+  const h = v as Partial<HistoricCrawl>;
+  if (h.version !== 1) return 'Unknown crawl format';
+  if (typeof h.scope !== 'string' || h.scope.length > 20_000) return 'Invalid crawl scope';
+  if (typeof h.host !== 'string' || !/^[a-z0-9.-]{1,253}(:\d+)?$/i.test(h.host)) return 'Invalid host';
+  if (!['complete', 'interrupted', 'truncated', 'partially-failed'].includes(String(h.state))) return 'Only finished crawls can be saved';
+  if (typeof h.date !== 'string' || Number.isNaN(Date.parse(h.date))) return 'Invalid date';
+  if (!Array.isArray(h.urls) || h.urls.length > 50_000) return 'Invalid URL list';
+  for (const u of h.urls) {
+    if (!u || typeof u.url !== 'string' || u.url.length > 4096 || !/^https?:\/\//i.test(u.url) || typeof u.observed !== 'boolean' || typeof u.status !== 'number') return 'Invalid URL entry';
+    for (const k of ['title', 'description', 'canonical', 'hash', 'soft404', 'hreflang'] as const) if (u[k] !== null && u[k] !== undefined && (typeof u[k] !== 'string' || (u[k] as string).length > 20_000)) return `Invalid ${k}`;
+    if (u.hreflang) { try { JSON.parse(u.hreflang); } catch { return 'Invalid hreflang'; } }
+  }
+  if (h.issues !== undefined) {
+    if (typeof h.issues !== 'object' || h.issues === null) return 'Invalid issues';
+    for (const [id, s] of Object.entries(h.issues)) {
+      if (!/^[a-z0-9][a-z0-9-]{0,80}$/.test(id) || !s || !['critical', 'high', 'medium', 'low', 'advice'].includes(s.severity) || !Array.isArray(s.urls) || s.urls.length > 50_000 || s.urls.some((u) => typeof u !== 'string' || u.length > 4096)) return `Invalid issue ${id.slice(0, 40)}`;
+    }
+  }
+  return null;
+}
