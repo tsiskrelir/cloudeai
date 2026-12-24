@@ -43,6 +43,9 @@ export function buildFindings(records: CrawlRecord[], a: SiteAnalysis, resources
   const fetched = records.filter((r) => r.ms !== 0 && !r.blockedByRobots);
   const html = fetched.filter((r) => r.isHtml && r.status >= 200 && r.status < 300);
   const indexable = html.filter((r) => rowOf.get(r.key)?.indexable);
+  // Pages served over plain HTTP (not redirected to HTTPS).
+  const insecure = html.filter((r) => /^http:\/\//i.test(r.finalUrl || r.url));
+  add({ id: 'http-pages', severity: 'high', group: 'indexing', title: `${plural(insecure.length, 'page')} served over HTTP without HTTPS`, fix: 'Serve every page over HTTPS and redirect HTTP to HTTPS with a 301', why: 'Browsers mark HTTP pages as not secure, Google prefers the HTTPS version, and anything sent over HTTP can be read or changed on the way.', columns: ['URL'], rows: insecure.map((r) => [r.url]) });
 
   // Exact URL, language and target evidence, including unverified declarations.
   for (const code of new Set(opts.hreflang?.problems.map(p => p.code) ?? [])) {

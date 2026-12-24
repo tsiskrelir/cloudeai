@@ -535,6 +535,7 @@ export default function SEOChecker() {
         complete={!!crawl.engine?.complete}
         hreflang={crawl.hreflang}
         runId={crawl.engine?.runId ?? ""}
+        score={crawl.score}
       />
     );
   }

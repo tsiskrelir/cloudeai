@@ -1,11 +1,15 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { CrawlProgress, CrawlRecord, CrawlSettings, CrawlStartInfo } from '@/lib/crawl/engine';
 import { CRAWL_STATE_LABEL } from '@/lib/crawl/engine';
 import type { SiteAnalysis, UrlRow } from '@/lib/crawl/analyze';
 import type { HreflangReport } from '@/lib/crawl/hreflang';
-import { CrawlHistory } from './CrawlHistory';
+import { CrawlHistory, historicCrawlOf } from './CrawlHistory';
+import { SiteHealthScore } from './SiteHealthScore';
+import { CategoryScores } from './CategoryScores';
+import { PriorityIssues } from './PriorityIssues';
+import type { SiteScore } from '@/lib/crawl/scoringTypes';
 import type { Finding, FindingSeverity } from '@/lib/crawl/findings';
 import type { ExtractionRule, ExtractionValues } from '@/lib/crawl/extraction';
 import type { ResourceCheck, ResourceKind } from '@/lib/crawl/types';
@@ -23,14 +27,24 @@ import { ENGINES, ENGINE_LABEL, ENGINE_STATUS_LABEL } from '@/lib/crawl/engineSt
 import type { ContentDuplicates } from '@/lib/crawl/duplicates';
 import { pairCountAt } from '@/lib/crawl/duplicates';
 
-export type CrawlExport = 'urls' | 'links' | 'graphml' | 'duplicates' | 'duplicates-json' | 'visibility' | 'findings' | 'extraction' | 'resources' | 'hreflang' | 'json';
+export type CrawlExport = 'health' | 'urls' | 'links' | 'graphml' | 'duplicates' | 'duplicates-json' | 'visibility' | 'findings' | 'extraction' | 'resources' | 'hreflang' | 'json';
 type Res = ResourceCheck & { kind: ResourceKind; from: string[]; usedOn?: number };
 
 /* ---------------------------------------------------------------- findings */
 
-function Findings({ findings }: { findings: Finding[] }) {
+function Findings({ findings, focus }: { findings: Finding[]; focus: { id: string; n: number } | null }) {
   const [filter, setFilter] = useState<'fix' | FindingSeverity>('fix');
   const [open, setOpen] = useState<string | null>(null);
+  // Opening a finding from the site health dashboard: show its group, open it, scroll to it.
+  useEffect(() => {
+    if (!focus) return;
+    const f = findings.find((x) => x.id === focus.id);
+    if (!f) return;
+    setFilter(f.severity === 'advice' ? 'advice' : 'fix');
+    setOpen(f.id);
+    requestAnimationFrame(() => document.getElementById(`finding-${f.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus?.n]);
   const fix = findings.filter((f) => f.severity !== 'advice');
   const rows = findings.filter((f) => (filter === 'fix' ? f.severity !== 'advice' : f.severity === filter));
   const filters: ['fix' | FindingSeverity, string, number][] = [['fix', 'To fix', fix.length], ...(['critical', 'high', 'medium', 'low', 'advice'] as FindingSeverity[]).filter((s) => s !== 'critical' || findings.some((f) => f.severity === 'critical')).map((s): [FindingSeverity, string, number] => [s, CHIP[s][2], findings.filter((f) => f.severity === s).length])];
@@ -370,7 +384,7 @@ function SettingsUsed({ s, info }: { s: CrawlSettings; info: CrawlStartInfo | nu
 
 /* ---------------------------------------------------------------- the view */
 
-export function CrawlReport({ settings, info, records, rows, analysis, findings, resources, extraction, rules, progress, onStop, onResume, onHome, onExport, onAudit, keyOf, isInternal, dup, coverage, onRetryFailed, dupBusy, dupError, dupThreshold, onDupThreshold, complete, hreflang, runId }: {
+export function CrawlReport({ settings, info, records, rows, analysis, findings, resources, extraction, rules, progress, onStop, onResume, onHome, onExport, onAudit, keyOf, isInternal, dup, coverage, onRetryFailed, dupBusy, dupError, dupThreshold, onDupThreshold, complete, hreflang, runId, score }: {
   settings: CrawlSettings;
   info: CrawlStartInfo | null;
   records: Map<string, CrawlRecord>;
@@ -398,8 +412,11 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
   complete: boolean;
   hreflang: HreflangReport | null;
   runId: string;
+  score: SiteScore | null;
 }) {
   const [active, setActive] = useState('overview');
+  const [focus, setFocus] = useState<{ id: string; n: number } | null>(null);
+  const openFinding = (id: string) => setFocus((f) => ({ id, n: (f?.n ?? 0) + 1 }));
   const [menu, setMenu] = useState(false);
   const running = ['starting', 'crawling', 'resources'].includes(progress.phase);
   const host = (() => { try { return new URL(info?.start || settings.startUrl).host; } catch { return settings.startUrl; } })();
@@ -417,12 +434,14 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
   }, [analysis, rows, records]);
 
   const nav: NavGroup[] = [
-    { items: [{ id: 'overview', label: 'Overview' }, { id: 'findings', label: 'Issues found', count: fixCount, alert: fixCount > 0 }] },
+    { items: [{ id: 'overview', label: 'Overview' }, ...(score ? [{ id: 'site-health', label: 'Site health', count: score.overallScore ?? undefined }, { id: 'category-scores', label: 'Category scores' }, ...(score.scoreDeductions.length ? [{ id: 'priority-issues', label: 'Score deductions' }] : [])] : []), { id: 'findings', label: 'Issues found', count: fixCount, alert: fixCount > 0 }] },
     { title: 'Crawl', items: [{ id: 'urls', label: 'All URLs', count: rows.length }, { id: 'file-types', label: 'File types' }, { id: 'resources', label: 'Files', count: resources.length || undefined }, { id: 'hreflang', label: 'Hreflang', count: hreflang?.problems.length || undefined }, { id: 'crawl-history', label: 'Crawl comparison' }, { id: 'settings', label: 'Settings' }] },
     { title: 'Crawl', items: [{ id: 'coverage', label: 'Coverage', count: coverage ? coverage.counts.failed + coverage.counts.skipped || undefined : undefined, alert: !!coverage && coverage.state !== 'complete' && coverage.state !== 'running' }] }, { title: 'Indexing', items: [{ id: 'search-visibility', label: 'Search visibility' }, { id: 'indexability', label: 'Indexability', count: analysis?.indexability.conflicts.length || undefined, alert: !!analysis && (analysis.indexability.soft404.length > 0 || ['soft-404', 'redirect-home', 'redirect'].includes(analysis.indexability.missingPages.verdict)) }] },
     { title: 'Site structure', items: [{ id: 'site-tree', label: 'Folder tree' }, { id: 'linking', label: 'Internal linking' }, ...(analysis?.internal.orphans.length ? [{ id: 'finding-orphans', label: 'Orphan pages', count: analysis.internal.orphans.length, alert: true }] : []), { id: 'linkgraph', label: 'Link graph' }, { id: 'links', label: 'All links' }, { id: 'anchors', label: 'Anchor texts' }] },
     { title: 'Content', items: [{ id: 'meta-health', label: 'Titles & descriptions', count: metaProblems || undefined, alert: metaProblems > 0 }, { id: 'duplicate-content', label: 'Duplicate content', count: dup ? pairCountAt(dup, dupThreshold) || undefined : undefined }, { id: 'duplicates', label: 'Duplicate overview', count: findings.filter((f) => f.group === 'duplicates').reduce((n, f) => n + (f.severity === 'advice' ? 0 : 1), 0) || undefined }, { id: 'extraction', label: 'Custom extraction', count: rules.length ? `${rules.length} rule${rules.length > 1 ? 's' : ''}` : undefined }] },
   ];
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const historic = useMemo(() => historicCrawlOf(runId, settings, info, rows, records, findings, coverage, running, score), [runId, settings, info, rows, findings, coverage, running, score]);
   const pick = (id: string) => {
     setActive(id);
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -456,8 +475,8 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
             </button>
             {menu && (
               <div role="menu" className="absolute z-20 right-0 top-[52px] min-w-[220px] p-1.5 bg-white border border-line-strong rounded-[10px] shadow-[0_16px_32px_-12px_rgba(11,20,64,0.35)] flex flex-col">
-                {([['urls', 'URLs (CSV)'], ['links', 'All links (CSV)'], ['duplicates', 'Duplicate content (CSV)'], ['duplicates-json', 'Duplicate content (JSON)'], ['graphml', 'Link graph (GraphML)'], ['findings', 'Issues (CSV)'], ['hreflang', 'Hreflang (CSV)'], ['extraction', 'Extracted data (CSV)'], ['resources', 'Files (CSV)'], ['json', 'Everything (JSON)']] as [CrawlExport, string][])
-                  .filter(([k]) => (k !== 'extraction' || rules.length) && (!k.startsWith('duplicates') || dup)).map(([k, l]) => (
+                {([['health', 'Site health score (CSV)'], ['urls', 'URLs (CSV)'], ['links', 'All links (CSV)'], ['duplicates', 'Duplicate content (CSV)'], ['duplicates-json', 'Duplicate content (JSON)'], ['graphml', 'Link graph (GraphML)'], ['findings', 'Issues (CSV)'], ['hreflang', 'Hreflang (CSV)'], ['extraction', 'Extracted data (CSV)'], ['resources', 'Files (CSV)'], ['json', 'Everything (JSON)']] as [CrawlExport, string][])
+                  .filter(([k]) => (k !== 'extraction' || rules.length) && (k !== 'health' || score) && (!k.startsWith('duplicates') || dup)).map(([k, l]) => (
                     <button key={k} role="menuitem" type="button" onClick={() => { setMenu(false); onExport(k); }} className="min-h-[44px] px-3 text-left bg-transparent border-0 rounded-md text-ink font-medium text-[15px] hover:bg-[#E3E8F5] cursor-pointer">{l}</button>
                   ))}
               </div>
@@ -493,14 +512,17 @@ export function CrawlReport({ settings, info, records, rows, analysis, findings,
             </p>
           </section>
 
-          {analysis && <Findings findings={findings} />}
+          {score && <SiteHealthScore score={score} rows={rows} findings={findings} current={historic} onOpenFinding={openFinding} onPick={pick} onExport={() => onExport('health')} />}
+          {score && <CategoryScores score={score} onOpenFinding={openFinding} />}
+          {score && <PriorityIssues score={score} onOpenFinding={openFinding} />}
+          {analysis && <Findings findings={findings} focus={focus} />}
           {hreflang && <section id="hreflang" className="scroll-mt-4">
             <H2>Site-wide hreflang validation</H2>
             <p>{hreflang.pages} source URLs · {hreflang.declarations} declarations · {hreflang.verified} reciprocal targets observed · {hreflang.unverified} unverified declarations.</p>
             <p className="text-ink-muted">HTML, HTTP Link headers and loaded XML sitemaps. External, blocked and uncrawled targets are not requested beyond the selected crawl scope. See Issues found for exact source and target URLs, language codes and errors.</p>
             <button type="button" className="underline" onClick={() => onExport('hreflang')}>Export all declarations and findings (CSV)</button>
           </section>}
-          {analysis && <CrawlHistory runId={runId} settings={settings} info={info} rows={rows} records={records} findings={findings} coverage={coverage} running={running} />}
+          {analysis && <CrawlHistory runId={runId} current={historic} onOpenFinding={openFinding} />}
           <UrlTable rows={rows} records={records} extraction={extraction} rules={rules} onAudit={onAudit} />
           {rows.length > 0 && <FileTypes records={records} rows={rows} resources={resources} />}
           {coverage && <CrawlCoverage c={coverage} onRetry={onRetryFailed} busy={running} />}

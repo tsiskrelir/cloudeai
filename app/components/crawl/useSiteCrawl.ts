@@ -7,6 +7,9 @@ import type { Coverage } from './CrawlCoverage';
 import { analyseSite, type SiteAnalysis } from '@/lib/crawl/analyze';
 import { validateHreflang } from '@/lib/crawl/hreflang';
 import { buildFindings, type Finding } from '@/lib/crawl/findings';
+import { computeSiteScore, scoringContext, siteHealthCsv } from '@/lib/crawl/scoring';
+import { SCORING_METHOD } from '@/lib/crawl/scoringRules';
+import type { SiteScore } from '@/lib/crawl/scoringTypes';
 import { extractFromPage, JsSandbox, type ExtractionRule, type ExtractionValues } from '@/lib/crawl/extraction';
 import { toGraphML } from '@/lib/crawl/graphml';
 import { ENGINE_STATUS_LABEL } from '@/lib/crawl/engineStatus';
@@ -155,10 +158,10 @@ export function useSiteCrawl() {
 
   const derived = useMemo(() => {
     const e = engine.current;
-    if (!e) return { records: [], analysis: null as SiteAnalysis | null, findings: [] as Finding[], hreflang: null, resources: [], coverage: null as Coverage | null };
+    if (!e) return { records: [], analysis: null as SiteAnalysis | null, findings: [] as Finding[], hreflang: null, resources: [], coverage: null as Coverage | null, score: null as SiteScore | null };
     const records = [...e.records.values()];
     const resources = [...e.resources.values()];
-    if (!records.some((r) => r.ms !== 0)) return { records, analysis: null, findings: [], hreflang: null, resources, coverage: null };
+    if (!records.some((r) => r.ms !== 0)) return { records, analysis: null, findings: [], hreflang: null, resources, coverage: null, score: null };
     const analysis = analyseSite(records, { probes: e.probes, probeState: e.probeState, robotsByHost: e.robotsByHost, rendered: e.settings.fetch.render === 'js', complete: e.complete, startUrl: e.info?.start || e.settings.startUrl, key: (u) => e.key(u), isInternal: e.scope.isInternal, sitemapKeys: e.sitemapKeys });
     const hreflang = validateHreflang(records, e.info?.sitemap?.alternates, !!(e.info?.sitemap?.truncated || e.info?.sitemap?.alternatesTruncated));
     const findings = buildFindings(records, analysis, resources, { hreflang, mode: e.settings.mode, dup: dup ? { result: dup, threshold: dupThreshold } : null });
@@ -170,7 +173,17 @@ export function useSiteCrawl() {
       sitemap: e.info?.sitemap ? { urls: e.info.sitemap.urls.length, files: e.info.sitemap.files, truncated: e.info.sitemap.truncated, errors: e.info.sitemap.errors } : null,
       verified: e.verifyOnly.size, restored: restoredFrom.current,
     };
-    return { records, analysis, findings, hreflang, resources, coverage };
+    const startUrl = e.info?.start ? e.key(e.info.start) : null;
+    const score = computeSiteScore({
+      rows: analysis.rows, records, findings,
+      context: scoringContext({
+        mode: e.settings.mode, records, indexable: analysis.rows.filter((r) => r.indexable).length, robotsHosts: e.robotsHosts, startUrl,
+        sitemapUrls: e.sitemapKeys.size, probeVerdict: analysis.indexability.missingPages.verdict, duplicatesAnalysed: !!dup, resources: resources.length,
+        hreflangDeclarations: hreflang.declarations,
+      }),
+      crawl: { state: e.state, discovered: e.counts.discovered, startUrl },
+    });
+    return { records, analysis, findings, hreflang, resources, coverage, score };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [version, dup, dupThreshold]);
 
@@ -233,6 +246,10 @@ export function useSiteCrawl() {
     } else if (what === 'hreflang') {
       if (!derived.hreflang) return;
       download(name('hreflang', 'csv'), toCsv([['Type', 'Source URL', 'Language', 'Target URL', 'Status / Evidence'], ...derived.hreflang.annotations.map(a => ['Declaration (' + a.source + ')', a.page, a.lang, a.target, '']), ...derived.hreflang.problems.map(p => [p.code, p.page, p.lang, p.target, p.severity + ': ' + p.detail])]), 'text/csv;charset=utf-8');
+    } else if (what === 'health') {
+      const sc = derived.score;
+      if (!sc) return;
+      download(name('site-health', 'csv'), toCsv(siteHealthCsv(sc)), 'text/csv;charset=utf-8');
     } else if (what === 'findings') {
       // Every row of every finding; the finding's own column names are in "Columns".
       const width = Math.max(1, ...derived.findings.map((f) => f.columns.length));
@@ -249,6 +266,7 @@ export function useSiteCrawl() {
       download(name('crawl', 'json'), JSON.stringify({
         settings: { ...rest, fetch: { ...f, auth: f.auth ? { host: f.auth.host, kind: f.auth.kind } : undefined } },
         robots: e.info?.robots, sitemap: e.info?.sitemap ? { files: e.info.sitemap.files, urls: e.info.sitemap.urls.length } : null,
+        siteHealth: derived.score ? { ...derived.score, method: SCORING_METHOD } : null,
         urls: rows, findings: derived.findings, hreflang: derived.hreflang, duplicates: derived.analysis?.duplicates, internal: derived.analysis?.internal,
         searchVisibility: (() => { try { return loadVisibility(new URL(e.info?.start || e.settings.startUrl).host); } catch { return []; } })(),
         duplicateContent: dup ? duplicateJson(dup, rows, dupThreshold, { complete: e.complete, crawled: e.records.size }) : null,

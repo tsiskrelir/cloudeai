@@ -2,6 +2,9 @@ import type { CrawlRecord, CrawlSettings, CrawlState } from './engine';
 import type { UrlRow } from './analyze';
 import type { Finding } from './findings';
 import { APP_VERSION } from '../audit/version';
+import type { SiteScore, SiteCategory, CheckStatus } from './scoringTypes';
+import { issueSnapshots, checkStatuses, scoreChange } from './scoring';
+import { compareIssues, type CrawlIssues, type IssueSnapshot } from './issueStates';
 
 export interface HistoricUrl {
   url: string;
@@ -16,10 +19,24 @@ export interface HistoricUrl {
   inlinks: number;
   hreflang: string | null;
   soft404: string | null;
+  /** Why the URL was not observed (absent in crawls saved before 2.0). */
+  why?: 'blocked' | 'failed' | 'not-fetched';
+}
+/** Site health summary saved with a crawl (absent in crawls saved before 2.0). */
+export interface HistoricScore {
+  overall: number | null;
+  scoringVersion: string;
+  weightsVersion: string;
+  provisional: boolean;
+  coverage: number;
+  categories: Partial<Record<SiteCategory, number | null>>;
 }
 export interface HistoricCrawl {
   version: 1; appVersion: string; id: string; date: string; scope: string; host: string; state: CrawlState;
   urls: HistoricUrl[]; findings: Record<string, number>;
+  score?: HistoricScore;
+  issues?: Record<string, IssueSnapshot>;
+  checks?: Record<string, CheckStatus>;
 }
 export const HISTORY_LIMIT = 20;
 export function crawlScope(settings: CrawlSettings, start: string): string {
@@ -31,7 +48,7 @@ export function crawlScope(settings: CrawlSettings, start: string): string {
     settings.useSitemaps, f.userAgent, f.customUserAgent ?? '', f.render, Object.entries(settings.resources).sort()]);
 }
 export function makeHistoricCrawl(id: string, settings: CrawlSettings, start: string, state: CrawlState,
-  rows: UrlRow[], records: Map<string, CrawlRecord>, findings: Finding[]): HistoricCrawl {
+  rows: UrlRow[], records: Map<string, CrawlRecord>, findings: Finding[], score?: SiteScore | null): HistoricCrawl {
   return { version: 1, appVersion: APP_VERSION, id, date: new Date().toISOString(), scope: crawlScope(settings, start), host: new URL(start).host, state,
     urls: rows.map(r => {
       const rec = records.get(r.url);
@@ -41,8 +58,16 @@ export function makeHistoricCrawl(id: string, settings: CrawlSettings, start: st
         title: html ? rec!.title : null, description: html ? rec!.metaDescription : null, h1: html ? rec!.h1.join(' | ') : '',
         hash: html ? rec!.contentHash : null, inlinks: r.uniqueInlinks,
         hreflang: observed && rec?.hreflangs && !rec.hreflangsTruncated ? JSON.stringify(rec.hreflangs.map(a => [a.lang.toLowerCase(), a.href, a.source]).sort()) : null,
-        soft404: observed ? r.soft404 ?? null : null };
-    }), findings: Object.fromEntries(findings.filter(f => f.severity !== 'advice' && f.group !== 'duplicates').map(f => [f.id, f.count])) };
+        soft404: observed ? r.soft404 ?? null : null,
+        ...(observed ? {} : { why: rec?.blockedByRobots ? 'blocked' as const : rec?.ms ? 'failed' as const : 'not-fetched' as const }) };
+    }),
+    ...(score ? {
+      score: { overall: score.overallScore, scoringVersion: score.scoringVersion, weightsVersion: score.weightsVersion, provisional: score.provisional, coverage: score.verificationCoverage.score,
+        categories: Object.fromEntries(score.categoryScores.map((c) => [c.category, c.score])) },
+      issues: issueSnapshots(findings),
+      checks: checkStatuses(score),
+    } : {}),
+    findings: Object.fromEntries(findings.filter(f => f.severity !== 'advice' && f.group !== 'duplicates').map(f => [f.id, f.count])) };
 }
 export interface CrawlChange { url: string; change: string; before: string; after: string }
 export function compareCrawls(before: HistoricCrawl, after: HistoricCrawl) {
@@ -65,4 +90,24 @@ export function compareCrawls(before: HistoricCrawl, after: HistoricCrawl) {
     return old === now ? [] : [{ id, before: old, after: now, delta: now - old }];
   });
   return { comparable, changes, issueChanges };
+}
+
+/** The issue view of a saved crawl (null for crawls saved before issue tracking). */
+export function crawlIssues(c: HistoricCrawl): CrawlIssues | null {
+  if (!c.issues || !c.checks) return null;
+  return { id: c.id, complete: c.state === 'complete', issues: c.issues, checks: c.checks, urls: c.urls.map((u) => ({ url: u.url, observed: u.observed, ...(u.why ? { why: u.why } : {}) })) };
+}
+
+/** The latest earlier crawl comparable with `current`: same host and scope, both complete. */
+export function previousComparable(history: HistoricCrawl[], current: Pick<HistoricCrawl, 'id' | 'host' | 'scope' | 'date'>): HistoricCrawl | null {
+  return history.filter((h) => h.id !== current.id && h.host === current.host && h.scope === current.scope && h.state === 'complete' && h.date < current.date)
+    .sort((a, b) => b.date.localeCompare(a.date))[0] ?? null;
+}
+
+/** Score and issue changes between two saved crawls. */
+export function compareHealth(before: HistoricCrawl, after: HistoricCrawl, history: HistoricCrawl[] = []) {
+  const s = before.score && after.score ? scoreChange({ overallScore: before.score.overall, scoringVersion: before.score.scoringVersion, weightsVersion: before.score.weightsVersion }, { overallScore: after.score.overall, scoringVersion: after.score.scoringVersion, weightsVersion: after.score.weightsVersion }) : null;
+  const b = crawlIssues(before), a = crawlIssues(after);
+  const earlier = history.filter((h) => h.host === after.host && h.date < before.date).map(crawlIssues).filter((x): x is CrawlIssues => !!x);
+  return { score: s, issues: a && b ? compareIssues(b, a, { history: earlier }) : null };
 }

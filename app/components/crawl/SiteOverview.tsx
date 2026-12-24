@@ -1,13 +1,13 @@
 'use client';
 // Crawl report sections: file types found, the folder tree of crawled URLs,
 // and title and meta description health.
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { CrawlRecord } from '@/lib/crawl/engine';
 import type { UrlRow } from '@/lib/crawl/analyze';
 import type { ResourceCheck, ResourceKind } from '@/lib/crawl/types';
 import { fileTypeCounts, siteTree, treeDepth, metaOverview, META_LIMITS, META_PROBLEM_LABEL, type TreeNode, type MetaProblem, type MetaRow } from '@/lib/crawl/overview';
 import { btn, H2 } from '../shell/Brand';
-import { card, kb, Url, Paged } from './ui';
+import { card, kb, Url, Paged, useTip } from './ui';
 import { toCsv } from '../utils';
 
 type Res = ResourceCheck & { kind: ResourceKind; from: string[] };
@@ -19,29 +19,6 @@ const STATE_LABEL = { ok: 'Indexable (200)', noindex: 'noindex', redirects: 'Red
 const STATE_ICON = { ok: '✓', noindex: '⊘', redirects: '↪', errors: '✕' } as const;
 type State = keyof typeof STATE;
 const STATES: State[] = ['ok', 'noindex', 'redirects', 'errors'];
-
-/* ---------------------------------------------------------------- tooltip */
-
-interface Tip { x: number; y: number; value: string; label: string; detail?: string }
-function useTip() {
-  const box = useRef<HTMLDivElement>(null);
-  const [tip, setTip] = useState<Tip | null>(null);
-  const show = (e: React.PointerEvent | React.FocusEvent, t: Omit<Tip, 'x' | 'y'>) => {
-    const host = box.current?.getBoundingClientRect();
-    const el = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    if (!host) return;
-    const x = 'clientX' in e ? e.clientX - host.left : el.left - host.left + el.width / 2;
-    setTip({ ...t, x: Math.max(8, Math.min(x, host.width - 220)), y: el.top - host.top });
-  };
-  const layer = tip && (
-    <div role="presentation" className="pointer-events-none absolute z-10 -translate-y-full mt-[-8px] w-max max-w-[260px] px-3 py-2 rounded-lg bg-white border border-line-strong shadow-[0_12px_24px_-10px_rgba(11,20,64,0.35)] text-[13px]" style={{ left: tip.x, top: tip.y }}>
-      <div className="font-display font-bold text-[16px] text-ink tabular-nums">{tip.value}</div>
-      <div className="text-ink">{tip.label}</div>
-      {tip.detail && <div className="text-ink-muted">{tip.detail}</div>}
-    </div>
-  );
-  return { box, show, hide: () => setTip(null), layer };
-}
 
 /* ---------------------------------------------------------------- file types */
 
