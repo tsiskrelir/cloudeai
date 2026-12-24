@@ -45,6 +45,8 @@ export const NOT_CONNECTED: Record<string, string> = {
   'google-search-console': 'Search Console is not connected. Connect a Google account that has access to this site’s Search Console property.',
   'google-analytics': 'Google Analytics is not connected. Connect a Google account with access to this site’s GA4 property.',
   'bing-webmaster': 'Bing Webmaster Tools is not connected. Add an API key from your Bing Webmaster Tools account.',
+  dataforseo: 'DataForSEO is not linked to this project. Add your DataForSEO API login and link it, or import a backlink export as CSV.',
+  serpapi: 'No rank-tracking provider is linked to this project. Add a SerpApi key or DataForSEO login and link it.',
 };
 
 export const ok = <T>(provider: ProviderId, data: T, extra: Partial<ProviderResult<T>> = {}): ProviderResult<T> => ({ provider, state: 'success', data, fetchedAt: new Date().toISOString(), ...extra });

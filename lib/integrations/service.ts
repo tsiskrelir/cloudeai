@@ -25,7 +25,7 @@ const iso = (v: unknown) => (v instanceof Date ? v.toISOString() : String(v));
 type Linked = { connectionId: string; property: string; workspaceId: string };
 const UNAVAILABLE: Record<string, string> = { 'google-search-console': GSC_UNAVAILABLE, 'google-analytics': GA4_UNAVAILABLE, 'bing-webmaster': BING_UNAVAILABLE };
 
-async function linked(sql: Sql, userId: string, projectId: string, provider: ConnectionProvider): Promise<Linked | ProviderResult<never>> {
+export async function linked(sql: Sql, userId: string, projectId: string, provider: ConnectionProvider): Promise<Linked | ProviderResult<never>> {
   const p = await projectProperty(sql, userId, projectId, provider);
   const { workspaceId } = await requireProject(sql, userId, projectId);
   if (!p) {
@@ -35,9 +35,9 @@ async function linked(sql: Sql, userId: string, projectId: string, provider: Con
   if (p.status === 'needs-reauth') return fail(provider as ProviderId, 'not_authorised', 'The connection needs to be authorised again by the person who made it.', { property: p.property });
   return { connectionId: p.connectionId, property: p.property, workspaceId };
 }
-const isResult = (x: unknown): x is ProviderResult<never> => !!x && typeof x === 'object' && 'state' in x;
+export const isResult = (x: unknown): x is ProviderResult<never> => !!x && typeof x === 'object' && 'state' in x;
 
-async function guarded<T>(sql: Sql, provider: ProviderId, l: Linked, fn: () => Promise<T>): Promise<ProviderResult<T>> {
+export async function guarded<T>(sql: Sql, provider: ProviderId, l: Linked, fn: () => Promise<T>): Promise<ProviderResult<T>> {
   try {
     return ok(provider, await fn(), { property: l.property });
   } catch (e) {
@@ -70,6 +70,14 @@ export async function connectionProperties(sql: Sql, userId: string, connectionI
     if (c.provider === 'bing-webmaster') {
       const sites: BingSite[] = (await userSites(fetcher, (await connectionSecret(sql, connectionId)).secret)).filter((s) => s.verified);
       return ok(provider, { properties: sites.map((s) => ({ property: s.url, label: s.url })), suggested: startUrl ? pickBingSite(startUrl, sites.map((s) => s.url)) : null });
+    }
+    if (c.provider === 'dataforseo' || c.provider === 'serpapi') {
+      // Not a property of the provider: the project's domain (DataForSEO) or Google results (SerpApi). Linking chooses which connection pays.
+      const domain = startUrl ? new URL(startUrl).hostname.replace(/^www\./, '') : null;
+      const properties = c.provider === 'dataforseo'
+        ? (domain ? [{ property: domain, label: `${domain}: backlinks and Google rankings` }] : [])
+        : [{ property: 'google', label: 'Google rankings' }];
+      return ok(provider, { properties, suggested: properties[0]?.property ?? null });
     }
     return fail(provider, 'unsupported', 'This connection has no properties.');
   } catch (e) { return toResult(provider, e); }

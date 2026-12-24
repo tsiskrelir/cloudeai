@@ -35,6 +35,12 @@ All notable changes to the SEO Audit Tool. Versions follow the `version` in
 - **IndexNow key check**: key format and key file as search engines read them; nothing is submitted.
 - Database migration `0003_integrations` (run `npm run db:migrate`). Setup: docs/INTEGRATIONS.md section 5.
 
+### Backlinks, keyword rankings and competitors
+- **Backlinks** per project: fetch from DataForSEO with the user's own login (summary and up to 5,000 links, cost shown), or import exports from Ahrefs, Semrush, Majestic, Moz, Search Console or any CSV with linking URLs. Snapshots are compared with the previous one from the same source (new and lost links and domains); linked pages are checked against the latest crawl (broken and redirected targets); anchors are grouped (brand, URL, keyword, generic). Patterns are shown for manual review; no link is called toxic and no disavow file is made.
+- **Keyword tracking**: up to 500 keywords with country, language, location and device; positions checked on request (never scheduled) with SerpApi or DataForSEO, with change, ranking URL, SERP features, competitor positions and the Search Console average position side by side. CSV export.
+- **Competitors**: visibility from the same result pages (ranked, top 3, top 10, average position, estimated click share), suggestions from frequent top-10 domains, and public backlink totals from DataForSEO.
+- Daily request budgets per connection (`QUOTA_DATAFORSEO_DAILY`, `QUOTA_SERPAPI_DAILY`). Database migration `0004_offpage`. Setup: docs/INTEGRATIONS.md section 6.
+
 ### Security
 - With accounts enabled, the shared `WEBMASTER_ACCESS_KEY` mode is switched off: users connect their own accounts instead (an operator can keep it with `WEBMASTER_OPERATOR_MODE=1`). The access key is no longer stored on the device (session only).
 - Refresh tokens, access tokens and API keys are stored encrypted (AES-256-GCM, bound to the connection); connecting is refused without `INTEGRATION_ENCRYPTION_KEY`. Disconnecting revokes the Google grant and deletes the secrets and cached data.

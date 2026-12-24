@@ -170,10 +170,12 @@ no verified Search Console property for the site, the exact message is:
 | `QUOTA_GOOGLE_SEARCH_CONSOLE_DAILY` | Optional. Requests per connection per day (default 1,500). |
 | `QUOTA_GOOGLE_ANALYTICS_DAILY` | Optional. Default 1,000. |
 | `QUOTA_BING_WEBMASTER_DAILY` | Optional. Default 1,000. |
+| `QUOTA_DATAFORSEO_DAILY`, `QUOTA_SERPAPI_DAILY` | Optional. Paid requests per connection per day (defaults 300 and 100). See section 6. |
 | `WEBMASTER_OPERATOR_MODE` | Optional, `1` keeps section 4 on next to accounts (not recommended). |
 
 Run `npm run db:migrate` after updating: migration `0003_integrations`
-allows Search Console CSV imports and adds two indexes.
+allows Search Console CSV imports and adds two indexes; `0004_offpage`
+adds snapshot and ranking details for section 6.
 
 ### Google Cloud setup (one OAuth client for sign-in and connections)
 
@@ -263,3 +265,97 @@ and against the live services only up to the point that needs real
 credentials: the Google consent redirect (scopes, PKCE, state) and Bing's
 refusal of an invalid key. **No import from a real Search Console, Analytics
 or Bing account has been run**, because no authorised account was available.
+
+## 6. Backlinks, keyword rankings and competitors (since 2.0)
+
+In a project, under **Backlinks**, **Keywords and rankings** and
+**Competitors**. All three work with nothing connected (CSV import, keyword
+and competitor lists); the paid providers add live data. Like every
+integration, missing off-page data never lowers the site health score.
+
+### Providers (each user's own account, billed to that account)
+
+| Provider | Used for | What to enter under Connections |
+|---|---|---|
+| DataForSEO | Backlink summary and list (Backlinks API), Google rankings (SERP API, top 100), public backlink totals of competitors | API login and API password from *dataforseo.com → API Access* (not the website password). Checked with the free `appendix/user_data` call. |
+| SerpApi | Google rankings (Google Search API, pages of 10) | API key from the SerpApi dashboard. Checked with the free Account API. |
+
+After adding a login or key, press **Choose property** on its row and link it
+to the project: DataForSEO to the project's domain, SerpApi to "Google
+rankings". Only the person who added a connection can link it; requests are
+charged to their account. Secrets are stored encrypted (as for Bing) and
+never sent to the browser.
+
+No call runs on a schedule. Each request counts against a daily budget per
+connection (`QUOTA_DATAFORSEO_DAILY`, default 300; `QUOTA_SERPAPI_DAILY`,
+default 100), shared through Redis when configured. Provider answers map to
+the usual states: wrong credentials → *no access*; balance, plan or cost
+limit used up → *quota used up*; rate limits and provider errors →
+*temporarily unavailable*. A SerpApi page without results ("Google hasn't
+returned any results") is read as *not found*, not as an error.
+
+### Backlinks
+
+- **Fetch backlinks** (DataForSEO): the domain summary plus up to 1,000,
+  2,000 or 5,000 backlinks (live and lost, newest first), one request per
+  1,000. The cost DataForSEO reports is stored with the snapshot.
+- **Import CSV**: exports from Ahrefs (UTF-16, tab separated), Semrush,
+  Majestic, Moz, the Search Console *Links → Latest links* export,
+  DataForSEO or any file with a column of linking page URLs; comma,
+  semicolon or tab separated, up to 100,000 rows and 19 MB. Columns are
+  found by name. The tool's own metric (Domain Rating, Page Authority
+  Score, Trust Flow …) is kept under its own name and never converted.
+- Each import is a **snapshot**. The report compares it with the previous
+  snapshot **from the same source**: new and lost links and referring
+  domains. Linked pages are checked against the latest saved crawl, so links
+  to broken pages (reclaim by restoring or redirecting) and to redirected
+  pages are listed.
+- Anchors are grouped as brand (branded terms and the domain name), URL,
+  exact or partial tracked keyword, generic, empty/image or other.
+- **Patterns to review**: many links from one domain, a high share of
+  exact-keyword anchors, sudden growth of new referring domains, almost only
+  nofollow links, links to failing pages. These are observations for a
+  person to check. **No link is classified as toxic, no spam score is
+  shown as a verdict, and no disavow file is created or submitted.**
+- Export: all rows of a snapshot as CSV (cells starting with `=`, `+`, `-`
+  or `@` are prefixed so spreadsheets do not run them).
+
+### Keywords and rankings
+
+- Up to 500 keywords per project, each with country, language, optional
+  location (e.g. `Berlin,Germany`) and device. Keywords containing a
+  branded term are marked as branded.
+- **Check** runs up to 10 keywords per press. SerpApi fetches pages of 10
+  until the site is found (up to the top 30 by default, one search per
+  page); DataForSEO fetches the top 100 in one request. The organic results
+  are stored with each check, so competitors added later can be read from
+  past checks without new requests.
+- The table shows the position, the change since the previous successful
+  check, the ranking URL (and whether it is the target page), SERP features
+  seen (featured snippet, AI overview, people also ask, local pack …), the
+  positions of competitors, and the **Search Console average position**
+  (impression-weighted, last 28 days of imported data) labelled as such.
+  Live positions vary with location and personalisation; each check is one
+  result page.
+
+### Competitors
+
+- Up to 20 competitor domains per project (subdomains count as the domain).
+- Visibility table from the latest check of each keyword: keywords ranked,
+  top 3, top 10, average position, and an **estimated** visibility (share of
+  clicks with a typical click-through curve; not traffic).
+- Suggestions: domains that appear in the top 10 for at least a fifth of
+  the tracked keywords.
+- **Compare backlink totals** (DataForSEO): the public backlink summary of
+  the site and each competitor, cached for a day.
+- Only public result pages and public link indexes are used. The tool never
+  tries to read a competitor's Search Console, Analytics or Bing data.
+
+### Verification status
+
+Tested with fake DataForSEO and SerpApi HTTP answers (status codes, paging,
+empty results, cost) and against PostgreSQL (snapshots, comparisons, rank
+checks, quota limits, viewer permissions), and in the browser with CSV
+imports. **No request to a real DataForSEO or SerpApi account has been
+made**, because no authorised credentials were available; the request and
+answer formats follow the providers' public documentation (December 2026).

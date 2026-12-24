@@ -8,10 +8,11 @@ import { api } from './api';
 import { btn } from '../shell/Brand';
 import { card, Url, Paged, useTip } from '../crawl/ui';
 import { toCsv } from '../utils';
+import { OffPage } from './OffPage';
 
-type Provider = 'google-search-console' | 'google-analytics' | 'bing-webmaster';
-type State = 'success' | 'not_connected' | 'not_authorised' | 'unsupported' | 'quota_exhausted' | 'temporarily_unavailable' | 'partial' | 'stale' | 'error';
-interface Result<T> { provider: string; state: State; data: T | null; message?: string; property?: string | null; note?: string }
+type Provider = 'google-search-console' | 'google-analytics' | 'bing-webmaster' | 'dataforseo' | 'serpapi';
+export type State = 'success' | 'not_connected' | 'not_authorised' | 'unsupported' | 'quota_exhausted' | 'temporarily_unavailable' | 'partial' | 'stale' | 'error';
+export interface Result<T> { provider: string; state: State; data: T | null; message?: string; property?: string | null; note?: string }
 interface Connection { id: string; provider: Provider | string; authKind: string; accountLabel: string | null; status: string; lastError: string | null; mine: boolean; ownerEmail: string | null; createdAt: string }
 interface Linked { connectionId: string; provider: Provider; property: string; accountLabel: string | null; status: string }
 interface Perf { property: string | null; importedAt: string | null; from: string | null; to: string | null; daily: { day: string; clicks: number; impressions: number; position: number | null }[]; pages: { page: string; clicks: number; impressions: number; position: number | null }[]; queries: { query: string; clicks: number; impressions: number; position: number | null }[] }
@@ -20,7 +21,7 @@ interface UUrl { url: string; crawl: { status: number; observed: boolean; indexa
 interface Priority { id: string; title: string; severity: string; affected: number; clicks: number | null; impressions: number | null; sessions: number | null; keyEvents: number | null; priorityPages: number; score: number; why: string[] }
 interface Model { crawlId: string | null; crawlDate: string | null; days: number; sources: { crawl: boolean; google: boolean; googleFromCsv: boolean; bing: boolean; analytics: boolean; inspections: number }; urls: UUrl[]; priorities: Priority[] }
 
-const NAME: Record<Provider, string> = { 'google-search-console': 'Google Search Console', 'google-analytics': 'Google Analytics 4', 'bing-webmaster': 'Bing Webmaster Tools' };
+const NAME: Record<Provider, string> = { 'google-search-console': 'Google Search Console', 'google-analytics': 'Google Analytics 4', 'bing-webmaster': 'Bing Webmaster Tools', dataforseo: 'DataForSEO', serpapi: 'SerpApi' };
 const STATE_LABEL: Record<State, string> = { success: 'OK', not_connected: 'Not connected', not_authorised: 'No access', unsupported: 'Not supported', quota_exhausted: 'Quota used up', temporarily_unavailable: 'Temporarily unavailable', partial: 'Partial data', stale: 'Older data', error: 'Error' };
 const SERIES = '#257de0';
 const n = (v: number | null | undefined) => (v === null || v === undefined ? '—' : v.toLocaleString('en-GB'));
@@ -28,13 +29,13 @@ const day = (d: string | null) => (d ? new Date(d).toLocaleDateString('en-GB', {
 const input = 'min-h-[44px] px-3 border border-line-button rounded-lg';
 const h3 = 'mt-8 mb-3 text-[20px] font-semibold';
 
-function download(name: string, csv: string) {
+export function download(name: string, csv: string) {
   const a = document.createElement('a');
   const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
   a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function Notice({ r }: { r: Result<unknown> | null }) {
+export function Notice({ r }: { r: Result<unknown> | null }) {
   if (!r) return null;
   const tone = r.state === 'success' ? 'text-ink-muted' : r.state === 'not_connected' || r.state === 'not_authorised' ? 'text-ink' : 'text-bad';
   return <p role="status" className={`m-0 text-[14px] ${tone}`}>{r.state !== 'success' && <b>{STATE_LABEL[r.state]}: </b>}{r.message}{r.note ? ` ${r.note}` : ''}</p>;
@@ -74,6 +75,8 @@ function Connections({ projectId, workspaceId, edit, linked, onChange }: { proje
   const [choices, setChoices] = useState<Record<string, Result<{ properties: { property: string; label: string; permission?: string }[]; suggested: string | null }>>>({});
   const [pick, setPick] = useState<Record<string, string>>({});
   const [bingKey, setBingKey] = useState('');
+  const [dfs, setDfs] = useState({ login: '', password: '' });
+  const [serpKey, setSerpKey] = useState('');
   const [msg, setMsg] = useState('');
   const load = useCallback(async () => { try { setConns((await api<{ connections: Connection[] }>(`/api/workspaces/${workspaceId}/connections`)).connections); } catch (e) { setMsg(e instanceof Error ? e.message : 'Could not load connections'); } }, [workspaceId]);
   useEffect(() => { void load(); }, [load]);
@@ -94,6 +97,9 @@ function Connections({ projectId, workspaceId, edit, linked, onChange }: { proje
   const unlink = async (p: Provider) => { await api(`/api/projects/${projectId}/properties?provider=${p}`, { method: 'DELETE' }); onChange(); };
   const remove = async (c: Connection) => { if (!window.confirm(`Disconnect ${c.accountLabel ?? NAME[c.provider as Provider]}? Its grant is revoked, and projects using it lose their link.`)) return; await api(`/api/connections/${c.id}`, { method: 'DELETE' }); await load(); onChange(); };
   const addBing = async (e: React.FormEvent) => { e.preventDefault(); setMsg(''); try { const r = await api<{ sites: number }>('/api/integrations/bing', { method: 'POST', json: { workspaceId, apiKey: bingKey } }); setBingKey(''); setMsg(`Bing key saved (${r.sites} verified site${r.sites === 1 ? '' : 's'}).`); await load(); } catch (err) { setMsg(err instanceof Error ? err.message : 'Saving failed'); } };
+
+  const addDfs = async (e: React.FormEvent) => { e.preventDefault(); setMsg(''); try { const r = await api<{ balance: number | null }>('/api/integrations/dataforseo', { method: 'POST', json: { workspaceId, ...dfs } }); setDfs({ login: '', password: '' }); setMsg(`DataForSEO login saved${r.balance != null ? ` (balance $${r.balance.toFixed(2)})` : ''}. Link it to this project below; each request is charged to that DataForSEO account.`); await load(); } catch (err) { setMsg(err instanceof Error ? err.message : 'Saving failed'); } };
+  const addSerp = async (e: React.FormEvent) => { e.preventDefault(); setMsg(''); try { const r = await api<{ searchesLeft: number | null }>('/api/integrations/serpapi', { method: 'POST', json: { workspaceId, apiKey: serpKey } }); setSerpKey(''); setMsg(`SerpApi key saved${r.searchesLeft != null ? ` (${r.searchesLeft} searches left this month)` : ''}. Link it to this project below.`); await load(); } catch (err) { setMsg(err instanceof Error ? err.message : 'Saving failed'); } };
 
   return (
     <div className={`${card} p-4`}>
@@ -144,9 +150,21 @@ function Connections({ projectId, workspaceId, edit, linked, onChange }: { proje
             <input id="bing-key" type="password" autoComplete="off" placeholder="Bing Webmaster API key" value={bingKey} onChange={(e) => setBingKey(e.target.value)} className={`${input} w-[260px]`} />
             <button type="submit" className={btn.secondary} disabled={bingKey.trim().length < 16}>Add Bing</button>
           </form>
+          <form onSubmit={addDfs} className="flex flex-wrap gap-2 items-center">
+            <label htmlFor="dfs-login" className="sr-only">DataForSEO API login</label>
+            <input id="dfs-login" autoComplete="off" placeholder="DataForSEO API login" value={dfs.login} onChange={(e) => setDfs((x) => ({ ...x, login: e.target.value }))} className={`${input} w-[220px]`} />
+            <label htmlFor="dfs-password" className="sr-only">DataForSEO API password</label>
+            <input id="dfs-password" type="password" autoComplete="off" placeholder="API password" value={dfs.password} onChange={(e) => setDfs((x) => ({ ...x, password: e.target.value }))} className={`${input} w-[180px]`} />
+            <button type="submit" className={btn.secondary} disabled={!dfs.login.trim() || !dfs.password.trim()}>Add DataForSEO</button>
+          </form>
+          <form onSubmit={addSerp} className="flex flex-wrap gap-2 items-center">
+            <label htmlFor="serp-key" className="sr-only">SerpApi API key</label>
+            <input id="serp-key" type="password" autoComplete="off" placeholder="SerpApi API key" value={serpKey} onChange={(e) => setSerpKey(e.target.value)} className={`${input} w-[260px]`} />
+            <button type="submit" className={btn.secondary} disabled={serpKey.trim().length < 32}>Add SerpApi</button>
+          </form>
         </div>
       )}
-      <p className="mt-3 mb-0 text-[13px] text-ink-muted">Google asks for read-only access (Search Console: webmasters.readonly; Analytics: analytics.readonly). The Bing key comes from Bing Webmaster Tools → Settings → API Access. Grants and keys are stored encrypted on the server and can be removed at any time.</p>
+      <p className="mt-3 mb-0 text-[13px] text-ink-muted">Google asks for read-only access (Search Console: webmasters.readonly; Analytics: analytics.readonly). The Bing key comes from Bing Webmaster Tools → Settings → API Access. DataForSEO (backlinks, rankings) uses the API login and password from its API Access page, SerpApi (rankings) the key from its dashboard; both are paid services billed to your own account, and every request runs only when you start it. Grants and keys are stored encrypted on the server and can be removed at any time.</p>
       {msg && <p role="status" className="mt-2 mb-0 text-[14px]">{msg}</p>}
     </div>
   );
@@ -429,6 +447,7 @@ export function Integrations({ projectId, workspaceId, startUrl, edit }: { proje
       <h3 className={h3}>Bing Webmaster Tools</h3>
       <SearchPerformance projectId={projectId} source="bing-webmaster-tools" title="Bing" edit={edit} linked={has('bing-webmaster')} onImported={bump} />
       <div className="mt-3"><BingTools projectId={projectId} startUrl={startUrl} linked={has('bing-webmaster')} /></div>
+      <OffPage projectId={projectId} startUrl={startUrl} edit={edit} dfsLinked={has('dataforseo')} serpLinked={has('serpapi')} version={version} />
     </>
   );
 }
