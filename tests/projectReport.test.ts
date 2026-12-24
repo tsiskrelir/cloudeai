@@ -237,3 +237,13 @@ describe('secrets in provider errors', () => {
     expect(toResult('serpapi', new Error(m)).message).not.toContain('abc123SECRET');
   });
 });
+
+describe('Google grant revoke on disconnect', () => {
+  it('posts the token to the revoke endpoint and never throws', async () => {
+    const { revokeGoogleToken } = await import('../lib/integrations/oauth/google');
+    const calls: { url: string; body: string; method?: string }[] = [];
+    await revokeGoogleToken('1//refresh-token', (async (url: string, init?: RequestInit) => { calls.push({ url, body: String(init?.body), method: init?.method }); return new Response('', { status: 200 }); }) as unknown as typeof fetch);
+    expect(calls).toEqual([{ url: 'https://oauth2.googleapis.com/revoke', body: 'token=1%2F%2Frefresh-token', method: 'POST' }]);
+    await expect(revokeGoogleToken('x', (async () => { throw new Error('offline'); }) as unknown as typeof fetch)).resolves.toBeUndefined();
+  });
+});
