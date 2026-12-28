@@ -4,6 +4,7 @@
 // no script and loads nothing from elsewhere.
 import type { ProjectReport } from './projectReport';
 import { SEVERITY_LABEL, SEVERITY_ORDER } from './issues';
+import { FLOW_CSS, redirectGroupsHtml, canonicalFlowsHtml } from './flowsHtml';
 
 const esc = (v: unknown) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 const num = (v: number | null | undefined, d = 0) => (v == null || !Number.isFinite(v) ? '—' : v.toLocaleString('en-GB', { maximumFractionDigits: d }));
@@ -92,6 +93,24 @@ export function renderReportHtml(r: ProjectReport): string {
   parts.push(section('keywords', 'Keyword rankings', r.keywords ? `<p>${r.keywords.checked} of ${r.keywords.tracked} keywords checked; ${r.keywords.top3} in the top 3, ${r.keywords.top10} in the top 10.</p>${table(['Keyword', 'Position', 'Previous', 'Search Console avg.', 'Ranking URL', 'Checked'], r.keywords.rows.map((k) => [esc(k.keyword), k.position == null ? (k.checkedAt ? 'not found' : '—') : String(k.position), num(k.previous), num(k.gsc, 1), esc(k.url ?? '—'), `${date(k.checkedAt)}${k.provider ? ` · ${esc(k.provider)}` : ''}`]), { num: [1, 2, 3] })}` : none('No tracked keywords.')));
   parts.push(section('competitors', 'Competitor analysis', r.competitors ? `${table(['Domain', 'Ranked', 'Top 10', 'Avg. position', 'Visibility'], r.competitors.rows.map((c) => [`${esc(c.domain)}${c.own ? ' (this site)' : ''}`, `${c.ranked} / ${c.keywords}`, c.top10, num(c.avgPosition, 1), `${num(c.visibility, 1)} %`]), { num: [1, 2, 3, 4] })}<p class="muted">From public result pages of ${r.competitors.checked} checked keywords. Visibility is an estimate (expected click share), not measured traffic. No private competitor data is used.</p>` : none('No competitors or keyword checks.')));
 
+  // Redirect paths and canonical clusters as diagrams
+  const f = r.flows;
+  if (f) {
+    const problemGroups = f.redirects.filter((g) => g.problems.length);
+    const shownGroups = tech ? f.redirects : problemGroups;
+    parts.push(section('redirect-paths', 'Redirect paths', !f.hopsSaved
+      ? none('This crawl was saved before redirect paths were stored (version 2.2). Run and save a new crawl to see them here.')
+      : f.redirects.length ? `<p>${num(f.redirectingUrls)} crawled URLs redirect, to ${num(f.redirects.filter((g) => !g.loop).length)} destinations; ${num(problemGroups.filter((g) => !g.loop).length)} of them have a problem (error at the end, HTTPS to HTTP, chain of several redirects, temporary redirect, or another host)${f.redirects.some((g) => g.loop) ? `, and ${num(f.redirects.filter((g) => g.loop).length)} redirect loops never end` : ''}. Each box is a URL, each arrow the status code it answered. Links inside the site should point straight to the final URL.</p>
+        ${shownGroups.length ? redirectGroupsHtml(shownGroups, tech ? 40 : 6, tech ? 10 : 3) : none('Every redirect goes straight to a working page with one permanent redirect.')}`
+      : none('No crawled URL redirects.')));
+    const badClusters = f.canonical.filter((c) => c.targetState !== 'indexable');
+    const shownClusters = tech ? f.canonical : badClusters;
+    parts.push(section('canonical-clusters', 'Canonical clusters', f.canonical.length
+      ? `<p>${num(f.canonical.length)} URLs are named as canonical by other pages; ${num(badClusters.length)} of these targets cannot be indexed as they are (they redirect, fail, are noindex, blocked, or name yet another canonical), so search engines may ignore the hint.</p>
+        ${shownClusters.length ? canonicalFlowsHtml(shownClusters, tech ? 40 : 6, tech ? 8 : 4) : none('Every canonical target answers 200, is indexable and names itself.')}`
+      : none('No crawled page names another URL as canonical.')));
+  }
+
   // Structured data and international
   const issueList = (rows: typeof problems, empty: string) => (rows.length ? table(['Issue', 'Severity', 'URLs'], rows.map((i) => [`${esc(i.title)}<br><span class="id">${esc(i.id)}</span>`, SEVERITY_LABEL[i.severity], i.siteWide ? 'site-wide' : num(i.count)]), { num: [2] }) : none(empty));
   if (r.crawl) {
@@ -124,6 +143,7 @@ table{width:100%;border-collapse:collapse;margin:8px 0 12px;font-size:14px}th,td
 th{border-bottom:2px solid var(--line);font-weight:600}.n{text-align:right;font-variant-numeric:tabular-nums}
 .score{font-size:18px}.score span{font-size:48px;font-weight:700}details{margin:6px 0;border:1px solid var(--line);border-radius:8px;padding:6px 10px}summary{font-weight:600;cursor:pointer}
 ol{margin:6px 0;padding-left:24px;font-size:13px;overflow-wrap:anywhere}nav ol{columns:2;font-size:14px}
+${FLOW_CSS}
 @media print{main{padding:0}h2{break-after:avoid}table,details{break-inside:auto}tr{break-inside:avoid}a{color:inherit;text-decoration:none}@page{margin:16mm}}
 </style></head><body><main>
 <header><h1>${esc(r.project.name)} – ${r.mode === 'executive' ? 'SEO report' : 'Technical SEO audit'}</h1>

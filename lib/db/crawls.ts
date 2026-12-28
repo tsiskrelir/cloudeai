@@ -60,11 +60,12 @@ export async function saveCrawl(sql: Sql, userId: string, projectId: string, inp
       crawl_id: id, url_hash: urlHash(u.url), url: u.url, status: u.status || 0, observed: u.observed, not_observed_reason: u.observed ? null : (u.why ?? null),
       indexable: u.indexable, canonical: u.canonical, title: u.title, description: u.description, h1: u.h1 || null, content_hash: u.hash,
       hreflang: u.hreflang, inlinks: u.inlinks, soft404: u.soft404,
-      depth: u.depth ?? null, link_score: u.linkScore ?? null, word_count: u.words ?? null, in_sitemap: u.inSitemap ?? null, data: tx.json((u.page ? { page: u.page } : {}) as never),
+      depth: u.depth ?? null, link_score: u.linkScore ?? null, word_count: u.words ?? null, in_sitemap: u.inSitemap ?? null, final_url: u.finalUrl ?? null, redirect_hops: u.redirects ? u.redirects.length : null,
+      data: tx.json({ ...(u.page ? { page: u.page } : {}), ...(u.redirects ? { redirects: u.redirects, ...(u.loop ? { loop: true } : {}) } : {}) } as never),
     }));
     for (let i = 0; i < urlRows.length; i += CHUNK) {
       const part = urlRows.slice(i, i + CHUNK);
-      await tx`INSERT INTO crawl_urls ${tx(part, 'crawl_id', 'url_hash', 'url', 'status', 'observed', 'not_observed_reason', 'indexable', 'canonical', 'title', 'description', 'h1', 'content_hash', 'inlinks', 'soft404', 'depth', 'link_score', 'word_count', 'in_sitemap', 'data')} ON CONFLICT DO NOTHING`;
+      await tx`INSERT INTO crawl_urls ${tx(part, 'crawl_id', 'url_hash', 'url', 'status', 'observed', 'not_observed_reason', 'indexable', 'canonical', 'title', 'description', 'h1', 'content_hash', 'inlinks', 'soft404', 'depth', 'link_score', 'word_count', 'in_sitemap', 'final_url', 'redirect_hops', 'data')} ON CONFLICT DO NOTHING`;
       // hreflang is JSON text in the snapshot; store it as jsonb separately.
       const withHreflang = part.filter((r) => r.hreflang);
       for (const r of withHreflang) await tx`UPDATE crawl_urls SET hreflang = ${tx.json(JSON.parse(r.hreflang!) as never)} WHERE crawl_id = ${id} AND url_hash = ${r.url_hash}`;
@@ -122,6 +123,7 @@ export async function getHistoricCrawl(sql: Sql, userId: string, crawlId: string
       hreflang: u.hreflang ? JSON.stringify(u.hreflang) : null, soft404: (u.soft404 as string) ?? null,
       ...(u.depth != null || u.link_score != null ? { depth: (u.depth as number) ?? null, linkScore: (u.link_score as number) ?? 0, words: (u.word_count as number) ?? 0, inSitemap: (u.in_sitemap as boolean) ?? false } : {}),
       ...((u.data as { page?: HistoricUrl['page'] } | null)?.page ? { page: (u.data as { page: HistoricUrl['page'] }).page } : {}),
+      ...((u.data as { redirects?: HistoricUrl['redirects'] } | null)?.redirects ? { redirects: (u.data as { redirects: HistoricUrl['redirects'] }).redirects, finalUrl: (u.final_url as string) ?? undefined, ...((u.data as { loop?: boolean }).loop ? { loop: true } : {}) } : {}),
       ...(u.not_observed_reason && ['blocked', 'failed', 'not-fetched'].includes(u.not_observed_reason as string) ? { why: u.not_observed_reason as HistoricUrl['why'] } : {}),
     })),
     findings: summary.findings ?? {}, ...(summary.score ? { score: summary.score } : {}), issues, ...(summary.checks ? { checks: summary.checks } : {}), ...(summary.insights ? { insights: summary.insights } : {}),

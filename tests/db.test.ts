@@ -94,6 +94,24 @@ describe.skipIf(!url)('database', () => {
     expect(await listProjects(sql, owner)).toEqual([]);
   });
 
+  it('keeps redirect hops and the final URL of a saved crawl (redirect diagrams)', async () => {
+    const u = await user('redirects@example.com');
+    const ws = await createWorkspace(sql, u, 'Redirects');
+    const p = await createProject(sql, u, ws.id, { startUrl: H });
+    const hop = { url: `${H}/old`, status: 301, observed: true, indexable: false, canonical: null, title: null, description: null, h1: '', hash: null, inlinks: 2, hreflang: null, soft404: null,
+      redirects: [{ url: `${H}/old`, status: 301 }, { url: `${H}/mid`, status: 302 }], finalUrl: `${H}/a` };
+    const loop = { ...hop, url: `${H}/loop`, redirects: [{ url: `${H}/loop`, status: 301 }, { url: `${H}/loop2`, status: 301 }], finalUrl: `${H}/loop`, loop: true };
+    const c = crawl('r1', '2026-03-01T00:00:00.000Z', {});
+    c.urls.push(hop, loop);
+    const id = await saveCrawl(sql, u, p.id, { score: null, crawlerVersion: '2.2.0', configurationHash: configurationHash('scope-1'), historic: c, idempotencyKey: 'redirects-1' });
+    const back = await getHistoricCrawl(sql, u, id);
+    expect(back.urls.find((x) => x.url === `${H}/old`)).toMatchObject({ redirects: hop.redirects, finalUrl: `${H}/a` });
+    expect(back.urls.find((x) => x.url === `${H}/loop`)).toMatchObject({ loop: true });
+    expect(back.urls.find((x) => x.url === `${H}/a`)?.redirects).toBeUndefined();
+    const [row] = await sql`SELECT final_url, redirect_hops FROM crawl_urls WHERE crawl_id = ${id} AND url = ${`${H}/old`}`;
+    expect(row).toMatchObject({ final_url: `${H}/a`, redirect_hops: 2 });
+  });
+
   it('saves crawls idempotently, reloads them and compares issue states', async () => {
     const u = await user('crawler@example.com');
     const ws = await createWorkspace(sql, u, 'Mine');

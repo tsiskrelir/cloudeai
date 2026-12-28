@@ -17,6 +17,7 @@ import { rankingSignals, type Signal } from '../integrations/rankingSignals';
 import { aiVisibility, type VisibilityView } from '../integrations/aiVisibility';
 import { listLogUploads } from '../logs/store';
 import { APP_VERSION } from '../audit/version';
+import { redirectPaths, canonicalFlows, flowUrlsFromHistoric, historicUrlKey, type RedirectGroup, type CanonicalFlow } from '../crawl/flows';
 
 export type ReportMode = 'executive' | 'technical';
 
@@ -41,6 +42,8 @@ export interface ProjectReport {
   keywords: { tracked: number; checked: number; top3: number; top10: number; rows: { keyword: string; position: number | null; previous: number | null; url: string | null; checkedAt: string | null; provider: string | null; gsc: number | null }[] } | null;
   competitors: { rows: { domain: string; own: boolean; ranked: number; keywords: number; top10: number; avgPosition: number | null; visibility: number }[]; checked: number } | null;
   content: HistoricInsights | null;
+  /** Redirect paths and canonical clusters of the latest crawl, for the diagrams. */
+  flows: { redirects: RedirectGroup[]; redirectingUrls: number; canonical: CanonicalFlow[]; hopsSaved: boolean } | null;
   aiVisibility: { surfaces: VisibilityView['surfaces']; prompts: number; limitations: VisibilityView['limitations'] } | null;
   logs: { uploads: number; latest: { fileName: string; firstAt: string | null; lastAt: string | null; lines: number } | null } | null;
   signals: Signal[];
@@ -145,6 +148,11 @@ export async function buildProjectReport(sql: Sql, userId: string, projectId: st
     keywords: kw.keywords.length ? { tracked: kw.keywords.length, checked: checkedKw.length, top3: checkedKw.filter((k) => (k.latest!.position ?? 99) <= 3).length, top10: checkedKw.filter((k) => (k.latest!.position ?? 99) <= 10).length, rows: kw.keywords.slice(0, mode === 'executive' ? 25 : 500).map(kwRow) } : null,
     competitors: comp.rows.length > 1 || comp.keywordsChecked ? { rows: comp.rows.map((r) => ({ domain: r.domain, own: r.own, ranked: r.ranked, keywords: r.keywords, top10: r.top10, avgPosition: r.avgPosition, visibility: r.visibility })), checked: comp.keywordsChecked } : null,
     content: latest?.insights ?? null,
+    flows: latest ? ((fu) => ({
+      redirects: redirectPaths(fu), redirectingUrls: fu.filter((u) => u.redirects?.length).length, canonical: canonicalFlows(fu, historicUrlKey(latest.scope)),
+      // Crawls saved before 2.2 kept only the redirect status, not the hops.
+      hopsSaved: fu.some((u) => u.redirects?.length) || !latest.urls.some((u) => u.status >= 300 && u.status < 400),
+    }))(flowUrlsFromHistoric(latest.urls)) : null,
     aiVisibility: ai.prompts.length ? { surfaces: ai.surfaces, prompts: ai.prompts.length, limitations: ai.limitations } : null,
     logs: logs.length ? { uploads: logs.length, latest: { fileName: logs[0].fileName, firstAt: logs[0].firstAt, lastAt: logs[0].lastAt, lines: logs[0].lines } } : null,
     signals: signals.signals, dataNotes, unavailable,

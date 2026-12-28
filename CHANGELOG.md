@@ -3,6 +3,28 @@
 All notable changes to the SEO Audit Tool. Versions follow the `version` in
 `package.json`, which the interface, `/api/health` and exported reports show.
 
+## 2.2.0 — 2026-12-28
+
+### Link check fixed on the live site
+- **Bug fixed:** on Vercel the full link check of 2.1.0 refused every batch ("Invalid link list: run the audit again"), so no links were checked.
+  - **Cause:** without `SHARE_SECRET` or Redis, every serverless function signs with its own random key, so `/api/audit/links` could never verify the link list signed by `/api/audit`. The tests had passed because they ran in one process.
+  - **Fix:** when the signature cannot be verified, the endpoint loads the page again (cached for 10 minutes per instance) and checks only links that are really on it. Anything else is reported as not verified and is never requested.
+- Verified with two different signing keys against wikipedia.org: all 370 links checked in 10 batches.
+- A page without links now says so.
+
+### Redirect paths and canonical clusters as diagrams
+- **Crawl report, Redirects section:** every redirect path is drawn as boxes and arrows, grouped by where it ends. Each arrow shows the status code with its meaning (`301 permanent`, `302 temporary`); the destination shows its own answer.
+  - Problem tags: redirect loop, ends in an error, HTTPS → HTTP, chain of 2+ redirects, temporary redirect, leaves the host.
+  - Problems come first. "Only paths with a problem" is on by default.
+- **Canonical clusters:** a diagram view, with the table one click away. The pages that name a canonical point to the target, which shows its state. A target that redirects or names yet another canonical shows where it sends search engines next.
+- **Project reports:** the executive report shows the problem paths and clusters; the technical report shows all of them (up to 40 each).
+- **Saved crawls** now keep each URL's redirect hops and final URL, so reports can draw the paths. Crawls saved before 2.2 say so instead of showing an empty diagram.
+
+### Project reports as PDF
+- **Download PDF** in the project reports panel. The server prints the printable report in headless Chromium, as an A4 PDF with page numbers and the report name in the footer. Print-to-PDF from the browser is no longer needed.
+- While printing, no script runs and every network request is refused, so nothing is fetched.
+- Uses the same Chromium as the rendered-page checks: `@sparticuz/chromium` on Vercel, `CHROMIUM_EXECUTABLE_PATH` locally.
+
 ## 2.1.0 — 2026-12-28
 
 ### Every link of a single-page audit is checked

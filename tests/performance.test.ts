@@ -81,7 +81,7 @@ describe('performance beyond the crawl limit', () => {
     expect(tab.rows).toHaveLength(40);
     const [csv, ms2] = timed(() => issuesCsv(tab));
     expect(csv.split('\r\n').length).toBeGreaterThan(30_000);
-    const report = { mode: 'technical', generatedAt: '2026-12-24T00:00:00Z', appVersion: '2.0.0', project: { id: 'p', name: 'S', domain: 'site.example', startUrl: `${H}/`, profile: 'general' }, crawl: null, score: null, history: [], scoreChange: null, issues: tab, severityCounts: null, recommendations: [], structuredData: [], international: [], search: [], analytics: null, backlinks: null, keywords: null, competitors: null, content: null, aiVisibility: null, logs: null, signals: [], dataNotes: [], unavailable: [] } as ProjectReport;
+    const report = { mode: 'technical', generatedAt: '2026-12-24T00:00:00Z', appVersion: '2.0.0', project: { id: 'p', name: 'S', domain: 'site.example', startUrl: `${H}/`, profile: 'general' }, crawl: null, score: null, history: [], scoreChange: null, issues: tab, severityCounts: null, recommendations: [], structuredData: [], international: [], search: [], analytics: null, backlinks: null, keywords: null, competitors: null, content: null, flows: null, aiVisibility: null, logs: null, signals: [], dataNotes: [], unavailable: [] } as ProjectReport;
     const [html, ms3] = timed(() => renderReportHtml(report));
     expect(html.length).toBeLessThan(5_000_000);
     expect(ms1 + ms2 + ms3).toBeLessThan(20_000);

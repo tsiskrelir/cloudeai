@@ -8,6 +8,8 @@ import type { UrlRow } from '@/lib/crawl/analyze';
 import type { Finding } from '@/lib/crawl/findings';
 import type { HreflangReport } from '@/lib/crawl/hreflang';
 import { segmentReport, structuredReport, canonicalClusters, redirectReport, sitemapCandidates } from '@/lib/crawl/diagnostics';
+import { redirectPaths, canonicalFlows, flowUrlsFromRecords } from '@/lib/crawl/flows';
+import { RedirectDiagram, CanonicalDiagram } from './FlowDiagrams';
 import { MAX_SAMPLES, type Measurements } from '@/lib/crawl/samples';
 import type { TargetVerdict } from '@/lib/crawl/hreflangTargets';
 import { btn, H2 } from '../shell/Brand';
@@ -175,23 +177,42 @@ export function CanonicalClusters({ records, rows, keyOf }: { records: Map<strin
   // rows changes with every update of the crawl; records is the same Map throughout.
   const clusters = useMemo(() => canonicalClusters([...records.values()], (u) => keyOf(u) ?? u), [records, rows, keyOf]); // eslint-disable-line react-hooks/exhaustive-deps
   const [bad, setBad] = useState(false);
+  const [view, setView] = useState<'diagram' | 'table'>('diagram');
+  const flows = useMemo(() => canonicalFlows(flowUrlsFromRecords(records.values()), (u) => keyOf(u) ?? u), [records, rows, keyOf]); // eslint-disable-line react-hooks/exhaustive-deps
   const shown = bad ? clusters.filter((c) => c.targetState !== 'indexable') : clusters;
+  const shownFlows = bad ? flows.filter((c) => c.targetState !== 'indexable') : flows;
   return (
     <section id="canonical-clusters" className="scroll-mt-4">
       <H2>Canonical clusters</H2>
       <p className="mt-1 mb-0 text-ink-muted max-w-[85ch]">Groups of pages that name another URL as canonical, by target. A healthy target answers 200, is indexable and names itself. {clusters.length} clusters, {clusters.filter((c) => c.targetState !== 'indexable' && c.targetState !== 'not-crawled').length} with a target that cannot be indexed.</p>
       {clusters.length > 0 ? <>
-        <label className="mt-3 inline-flex items-center gap-2 min-h-[44px]"><input type="checkbox" checked={bad} onChange={(e) => setBad(e.target.checked)} /> Only clusters with a problem target</label>
-        <div className={`mt-2 ${card} overflow-x-auto`}>
+        <div className="mt-3 flex flex-wrap items-center gap-4">
+          <ViewToggle view={view} setView={setView} />
+          <label className="inline-flex items-center gap-2 min-h-[44px]"><input type="checkbox" checked={bad} onChange={(e) => setBad(e.target.checked)} /> Only clusters with a problem target</label>
+        </div>
+        {view === 'diagram' ? <CanonicalDiagram flows={shownFlows} /> : <div className={`mt-2 ${card} overflow-x-auto`}>
           <Paged items={shown} size={50} render={(slice) => (
             <table className="data-table w-full min-w-[760px]">
               <thead><tr><th scope="col">Canonical target</th><th scope="col">Target state</th><th scope="col" className="text-right">Pages pointing to it</th><th scope="col">Examples</th></tr></thead>
               <tbody>{slice.map((c) => <tr key={c.target}><td><Url u={c.target} /></td><td>{TARGET_STATE[c.targetState]}</td><td className="text-right tabular-nums">{c.members.length}</td><td><ul className="m-0 p-0 list-none">{c.members.slice(0, 3).map((u) => <li key={u}><Url u={u} /></li>)}{c.members.length > 3 && <li className="text-ink-muted">and {c.members.length - 3} more</li>}</ul></td></tr>)}</tbody>
             </table>
           )} />
-        </div>
+        </div>}
       </> : <p className="mt-3">No crawled page names another URL as canonical.</p>}
     </section>
+  );
+}
+
+const destinationsText = (groups: ReturnType<typeof redirectPaths>) => {
+  const loops = groups.filter((g) => g.loop).length, ends = groups.length - loops, bad = groups.filter((g) => !g.loop && g.problems.length).length;
+  return `${ends} destination${ends === 1 ? '' : 's'}, ${bad} with a problem${loops ? `; ${loops} redirect loop${loops === 1 ? '' : 's'}` : ''}.`;
+};
+
+function ViewToggle({ view, setView }: { view: 'diagram' | 'table'; setView: (v: 'diagram' | 'table') => void }) {
+  return (
+    <div role="group" aria-label="View" className="inline-flex rounded-lg border border-line-button overflow-hidden">
+      {(['diagram', 'table'] as const).map((v) => <button key={v} type="button" aria-pressed={view === v} onClick={() => setView(v)} className={`min-h-[40px] px-4 border-0 cursor-pointer ${view === v ? 'bg-ink text-white' : 'bg-white text-ink'}`}>{v === 'diagram' ? 'Diagram' : 'Table'}</button>)}
+    </div>
   );
 }
 
@@ -201,6 +222,9 @@ export function Redirects({ records, rows, onOpenFinding }: { records: Map<strin
   const r = useMemo(() => redirectReport([...records.values()]), [records, rows]); // eslint-disable-line react-hooks/exhaustive-deps
   const total = [...records.values()].filter((x) => x.redirects.length).length;
   const chains = [...records.values()].filter((x) => x.redirects.length > 1).length;
+  const groups = useMemo(() => redirectPaths(flowUrlsFromRecords(records.values())), [records, rows]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [onlyProblems, setOnlyProblems] = useState(true);
+  const shownGroups = onlyProblems ? groups.filter((g) => g.problems.length) : groups;
   const tiles: [string, number, string | null][] = [['Redirecting URLs', total, null], ['Chains (2+ hops)', chains, 'redirect-chains'], ['Loops or too many hops', r.loops.length, 'redirect-loops'], ['Temporary (302/303/307)', r.temporary.length, 'temporary-redirects'], ['HTTPS → HTTP', r.downgrade.length, 'redirect-downgrade'], ['To another host', r.crossHost.length, null]];
   return (
     <section id="redirects" className="scroll-mt-4">
@@ -213,6 +237,14 @@ export function Redirects({ records, rows, onOpenFinding }: { records: Map<strin
           </li>
         ))}
       </ul>
+      {groups.length > 0 && (
+        <div className="mt-4">
+          <h3 className="m-0 text-[17px]">Redirect paths</h3>
+          <p className="mt-1 mb-0 text-ink-muted max-w-[85ch]">Each box is a URL, each arrow the status code it answered; paths are grouped by where they end. Links inside the site should point straight to the final URL. {destinationsText(groups)}</p>
+          <label className="mt-2 inline-flex items-center gap-2 min-h-[44px]"><input type="checkbox" checked={onlyProblems} onChange={(e) => setOnlyProblems(e.target.checked)} /> Only paths with a problem</label>
+          {shownGroups.length ? <RedirectDiagram groups={shownGroups} /> : <p className="mt-2">Every redirect goes straight to a working page with one permanent redirect.</p>}
+        </div>
+      )}
       {r.crossHost.length > 0 && (
         <div className={`mt-4 ${card} overflow-x-auto`}>
           <table className="data-table w-full">

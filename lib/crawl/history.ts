@@ -28,6 +28,11 @@ export interface HistoricUrl {
   words?: number;
   inSitemap?: boolean;
   page?: HistoricPage;
+  /** Redirect hops (URL and status each, at most 10) and where they end; since 2.2. */
+  redirects?: { url: string; status: number }[];
+  finalUrl?: string;
+  /** The redirects loop or exceed the hop limit. */
+  loop?: boolean;
 }
 /** Content facts of an HTML page kept with the crawl, for joins with search and backlink data. */
 export interface HistoricPage {
@@ -90,6 +95,8 @@ export function crawlScope(settings: CrawlSettings, start: string): string {
     [...settings.include].sort(), [...settings.exclude].sort(), settings.respectRobots, settings.followNofollow,
     settings.useSitemaps, f.userAgent, f.customUserAgent ?? '', f.render, Object.entries(settings.resources).sort()]);
 }
+const isLoopError = (e?: string) => !!e && /redirect loop|too many redirects/i.test(e);
+
 export function makeHistoricCrawl(id: string, settings: CrawlSettings, start: string, state: CrawlState,
   rows: UrlRow[], records: Map<string, CrawlRecord>, findings: Finding[], score?: SiteScore | null, content?: ContentReport | null, insights?: HistoricInsights): HistoricCrawl {
   const pageOf = new Map((content?.pages ?? []).map((p) => [p.url, p]));
@@ -105,6 +112,7 @@ export function makeHistoricCrawl(id: string, settings: CrawlSettings, start: st
         soft404: observed ? r.soft404 ?? null : null,
         depth: r.depth, linkScore: r.linkScore, words: html ? rec!.wordCount : 0, inSitemap: r.inSitemap,
         ...(html && pageOf.has(r.url) ? { page: ((p) => ({ kind: p.kind, lang: p.lang, intent: p.intent, topic: p.topic, terms: p.terms.slice(0, 5), contentInlinks: r.contentInlinks, published: p.published, modified: p.modified }))(pageOf.get(r.url)!) } : {}),
+        ...(rec?.redirects.length || isLoopError(rec?.error) ? { redirects: rec!.redirects.slice(0, 10).map((h) => ({ url: h.url, status: h.status })), finalUrl: rec!.finalUrl, ...(isLoopError(rec!.error) ? { loop: true } : {}) } : {}),
         ...(observed ? {} : { why: rec?.blockedByRobots ? 'blocked' as const : rec?.ms ? 'failed' as const : 'not-fetched' as const }) };
     }),
     ...(score ? {

@@ -93,7 +93,7 @@ function report(over: Partial<ProjectReport> = {}): ProjectReport {
     project: { id: 'p', name: '<b>Shop</b>', domain: 'site.example', startUrl: `${H}/`, profile: 'general' },
     crawl: { id: 'c2', date: latest.date, state: 'complete', urls: 4, observed: 4, scope: 's', crawlerVersion: '2.0.0', previous: null },
     score: null, history: [], scoreChange: null, issues: issueTable(latest, null, new Map()), severityCounts: { critical: 0, high: 0, medium: 1, low: 0, advice: 0 },
-    recommendations: [], structuredData: [], international: [], search: [], analytics: null, backlinks: null, keywords: null, competitors: null, content: null, aiVisibility: null, logs: null,
+    recommendations: [], structuredData: [], international: [], search: [], analytics: null, backlinks: null, keywords: null, competitors: null, content: null, flows: null, aiVisibility: null, logs: null,
     signals: [], dataNotes: ['Note <i>'], unavailable: [{ area: 'Search', what: 'Search Console', why: 'Not connected' }], ...over,
   };
 }
