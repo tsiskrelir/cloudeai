@@ -78,7 +78,7 @@ cache entries are scoped to the user's workspace and connection
 | `/api/auth/login` | GET | starts Google sign-in; `?returnTo=/path` |
 | `/api/auth/callback` | GET | Google redirects here |
 | `/api/auth/logout` | POST | same origin only |
-| `/api/me` | GET | `{accounts, user, workspaces}` |
+| `/api/me` | GET, DELETE | `{accounts, user, workspaces}`; DELETE deletes the account (body `{confirm: <e-mail>}`, same origin; see docs/DATABASE.md) |
 | `/api/projects` | GET, POST | list (`?workspace=`, `?archived=1`), create |
 | `/api/projects/{id}` | GET, PATCH, DELETE | settings: name, profile, priority pages, branded terms, archive |
 | `/api/projects/{id}/crawls` | GET, POST | saved crawls; POST is idempotent per crawl run |
@@ -88,5 +88,7 @@ cache entries are scoped to the user's workspace and connection
 ## Deleting data
 
 Deleting a crawl removes its URLs, links, findings and score (cascade).
-Deleting a project removes all its crawls, settings and decisions. Account
-deletion is in docs/DATABASE.md (retention and deletion).
+Deleting a project removes all its crawls, settings and decisions. Users
+delete their own account on the Projects page (*Account → Delete my
+account*); what that removes is in docs/DATABASE.md. What is stored and why is
+public at `/privacy`.

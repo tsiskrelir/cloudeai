@@ -10,7 +10,8 @@ import { saveCrawl, configurationHash, getHistoricCrawl } from '../lib/db/crawls
 import { contentOpportunities } from '../lib/integrations/opportunities';
 import { AccessError } from '../lib/db/authz';
 import { saveConnection, listConnections, ownConnection, linkProperty, projectProperties, removeConnection, connectionSecret } from '../lib/integrations/connections';
-import { importSearchConsole, importAnalytics, importBing, performanceSummary, analyticsSummary, inspectUrls, importSearchConsoleCsv } from '../lib/integrations/service';
+import { importSearchConsole, importAnalytics, importBing, performanceSummary, analyticsSummary, inspectUrls, importSearchConsoleCsv, GSC_NO_DATA } from '../lib/integrations/service';
+import { deleteAccount } from '../lib/auth/account';
 import { unifiedModel } from '../lib/integrations/urlModel';
 import { GSC_UNAVAILABLE } from '../lib/integrations/providerTypes';
 import type { HistoricCrawl } from '../lib/crawl/history';
@@ -26,7 +27,7 @@ const H = 'https://site.example';
 async function user(email: string) { const [u] = await sql`INSERT INTO users (email, name) VALUES (${email}, ${email}) RETURNING id`; return u.id as string; }
 
 /** Fake Google: token refresh, Search Analytics, URL Inspection, GA4 reports. */
-function google(opts: { denySearch?: boolean; invalidGrant?: boolean } = {}) {
+function google(opts: { denySearch?: boolean; invalidGrant?: boolean; empty?: boolean; apiDisabled?: boolean; noScope?: boolean } = {}) {
   const calls: string[] = [];
   const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const u = String(input); calls.push(u);
@@ -35,6 +36,9 @@ function google(opts: { denySearch?: boolean; invalidGrant?: boolean } = {}) {
     const body = JSON.parse(String(init?.body ?? '{}'));
     if (u.includes('searchAnalytics')) {
       if (opts.denySearch) return json({ error: { message: 'User does not have sufficient permission' } }, 403);
+      if (opts.apiDisabled) return json({ error: { code: 403, status: 'PERMISSION_DENIED', message: 'Google Search Console API has not been used in project 123 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/searchconsole.googleapis.com/overview?project=123 then retry.', details: [{ reason: 'SERVICE_DISABLED' }] } }, 403);
+      if (opts.noScope) return json({ error: { code: 403, status: 'PERMISSION_DENIED', message: 'Request had insufficient authentication scopes.', details: [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }] } }, 403);
+      if (opts.empty) return json({});
       const dims: string[] = body.dimensions;
       if (dims.length === 1) return json({ rows: [{ keys: ['2026-12-01'], clicks: 30, impressions: 900, ctr: 0, position: 5 }] });
       if (dims[0] === 'query' && dims[1] === 'page') return json({ rows: [{ keys: ['site example', `${H}/a`], clicks: 10, impressions: 400, ctr: 0, position: 8 }, { keys: ['site example', `${H}/`], clicks: 15, impressions: 300, ctr: 0, position: 2 }] });
@@ -150,8 +154,8 @@ describe.skipIf(!url)('integrations with a database', () => {
     const [c] = await listConnections(sql, alice, ws);
     expect(c.status).toBe('needs-reauth');
     const again = await importSearchConsole(sql, alice, project, 90, google());
-    expect(again.state).toBe('not_authorised');
-    expect(again.message).toMatch(/authorised again/);
+    expect(again).toMatchObject({ state: 'not_authorised', reason: 'grant_revoked' });
+    expect(again.message).toMatch(/expired or was revoked/);
   });
 
   it('imports Analytics per landing page and merges URL variants', async () => {
@@ -219,5 +223,66 @@ describe.skipIf(!url)('integrations with a database', () => {
     expect(row).toMatchObject({ status: 'revoked', secret_ciphertext: null, access_ciphertext: null });
     expect((await projectProperties(sql, alice, project)).map((p) => p.provider)).not.toContain('google-analytics');
     expect((await importAnalytics(sql, alice, project, 90, google())).state).toBe('not_connected');
+  });
+
+  it('tells a disabled API, a missing scope and an empty property apart from no access', async () => {
+    const [c] = (await listConnections(sql, alice, ws)).filter((x) => x.provider === 'google-search-console');
+    await saveConnection(sql, alice, ws, { provider: 'google-search-console', authKind: 'oauth', accountLabel: 'alice@example.com', scopes: [], secret: 'refresh-token-alice-2' });
+    await linkProperty(sql, alice, project, c.id, { property: 'sc-domain:site.example', permissionLevel: 'siteOwner' });
+    const off = await importSearchConsole(sql, alice, project, 90, google({ apiDisabled: true }));
+    expect(off).toMatchObject({ state: 'error', reason: 'api_disabled' });
+    expect(off.message).toMatch(/not enabled in this tool's Google Cloud project/);
+    const scope = await importSearchConsole(sql, alice, project, 90, google({ noScope: true }));
+    expect(scope).toMatchObject({ state: 'not_authorised', reason: 'permission_denied' });
+    expect(scope.message).not.toBe(GSC_UNAVAILABLE);
+    const lost = await importSearchConsole(sql, alice, project, 90, google({ denySearch: true }));
+    expect(lost).toMatchObject({ state: 'not_authorised', reason: 'property_inaccessible', message: GSC_UNAVAILABLE });
+    const empty = await importSearchConsole(sql, alice, project, 90, google({ empty: true }));
+    expect(empty).toMatchObject({ state: 'success', reason: 'no_data', message: GSC_NO_DATA });
+  });
+
+  it('keeps only the linked property after switching from a domain to a URL-prefix property', async () => {
+    const [c] = (await listConnections(sql, alice, ws)).filter((x) => x.provider === 'google-search-console');
+    await importSearchConsole(sql, alice, project, 90, google());
+    expect((await performanceSummary(sql, alice, project, 'google-search-console')).property).toBe('sc-domain:site.example');
+    // An earlier, longer import of the domain property left days outside the next import's range.
+    await sql`INSERT INTO search_performance_daily (project_id, source, property, day, query, page, clicks, impressions, position)
+      VALUES (${project}, 'google-search-console', 'sc-domain:site.example', '2025-10-01', '', '', 99, 999, 9)`;
+    await linkProperty(sql, alice, project, c.id, { property: `${H}/`, permissionLevel: 'siteFullUser' });
+    const r = await importSearchConsole(sql, alice, project, 90, google());
+    expect(r.state).toBe('success');
+    const perf = await performanceSummary(sql, bob, project, 'google-search-console', 480);
+    expect(perf.property).toBe(`${H}/`);
+    expect(perf.daily).toEqual([{ day: '2026-12-01', clicks: 30, impressions: 900, position: 5 }]); // once, not once per property
+    expect(perf.pages.find((p) => p.page === `${H}/`)!.clicks).toBe(20);
+    expect((await sql`SELECT DISTINCT property FROM search_performance_daily WHERE project_id = ${project} AND source = 'google-search-console'`).map((x) => x.property)).toEqual([`${H}/`]);
+  });
+
+  it('deletes an account: its own workspaces, its grants everywhere, and hands over ownership', async () => {
+    const carol = await user('carol@example.com');
+    const own = (await createWorkspace(sql, carol, 'Carol')).id;
+    const ownProject = (await createProject(sql, carol, own, { startUrl: 'https://carol.example/' })).id;
+    await saveConnection(sql, carol, own, { provider: 'google-search-console', authKind: 'oauth', accountLabel: 'carol@example.com', scopes: [], secret: 'carol-own-token' });
+    await addMember(sql, alice, ws, 'carol@example.com', 'editor');
+    const inShared = await saveConnection(sql, carol, ws, { provider: 'google-analytics', authKind: 'oauth', accountLabel: 'carol@example.com', scopes: [], secret: 'carol-shared-token' });
+    await linkProperty(sql, carol, project, inShared, { property: 'properties/999' });
+    const dave = await user('dave@example.com'); await user('erin@example.com');
+    const team = (await createWorkspace(sql, dave, 'Team')).id;
+    await addMember(sql, dave, team, 'erin@example.com', 'editor');
+
+    const r = await deleteAccount(sql, carol);
+    expect(r).toMatchObject({ workspacesDeleted: 1, workspacesLeft: 1, connectionsRemoved: 2 });
+    expect(r.googleTokens.sort()).toEqual(['carol-own-token', 'carol-shared-token']);
+    expect(await sql`SELECT 1 FROM users WHERE id = ${carol}`).toHaveLength(0);
+    expect(await sql`SELECT 1 FROM workspaces WHERE id = ${own}`).toHaveLength(0);
+    expect(await sql`SELECT 1 FROM projects WHERE id = ${ownProject}`).toHaveLength(0);
+    const [left] = await sql`SELECT status, secret_ciphertext FROM integration_connections WHERE id = ${inShared}`;
+    expect(left).toMatchObject({ status: 'revoked', secret_ciphertext: null });
+    expect((await projectProperties(sql, alice, project)).map((p) => p.property)).not.toContain('properties/999');
+    expect(await sql`SELECT 1 FROM projects WHERE id = ${project}`).toHaveLength(1); // the shared project stays
+
+    await deleteAccount(sql, dave);
+    const [erin] = await sql`SELECT m.role FROM workspace_members m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = ${team} AND u.email = 'erin@example.com'`;
+    expect(erin.role).toBe('owner');
   });
 });

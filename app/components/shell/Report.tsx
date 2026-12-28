@@ -464,4 +464,4 @@ export const ReportCta = () => (
   </section>
 );
 
-export const VersionLine = () => <footer className="text-[14px] text-ink-muted">SEO Audit Tool v{APP_VERSION}, {new Date().getFullYear()}</footer>;
+export const VersionLine = () => <footer className="text-[14px] text-ink-muted">SEO Audit Tool v{APP_VERSION}, {new Date().getFullYear()} · <a href="/privacy" className="underline text-ink-muted">Privacy policy</a></footer>;

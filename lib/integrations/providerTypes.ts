@@ -19,9 +19,21 @@ export type ProviderState =
   | 'stale'                    // cached data older than wanted, shown with its date
   | 'error';                   // anything else
 
+/**
+ * Why a Google request gave no data, finer than the state: the interface
+ * names each case differently (none of them is a problem of the website).
+ */
+export type ProviderReason =
+  | 'property_inaccessible'  // the grant works, but the account cannot read this property
+  | 'permission_denied'      // the read-only scope was not granted
+  | 'grant_revoked'          // the refresh token was revoked or has expired
+  | 'api_disabled'           // the API is switched off in the tool's Google Cloud project (operator's setup)
+  | 'no_data';               // the property has no performance data for the range
+
 export interface ProviderResult<T> {
   provider: ProviderId;
   state: ProviderState;
+  reason?: ProviderReason;
   data: T | null;
   /** Shown to the user; never contains secrets. */
   message?: string;
@@ -37,7 +49,7 @@ export const PROVIDER_NAME: Record<ProviderId, string> = {
 };
 
 /** Exact wording required when Search Console has no property for the site. */
-export const GSC_UNAVAILABLE = 'Google Search Console data is unavailable. Your connected account does not have access to a verified Search Console property covering this website. Public technical SEO analysis remains available.';
+export const GSC_UNAVAILABLE = 'Google Search Console data is unavailable. Your connected Google account does not have access to a verified Search Console property covering this website. Public technical SEO analysis remains available.';
 export const GA4_UNAVAILABLE = 'Google Analytics data is unavailable. Your connected account has no Google Analytics 4 property with a web stream for this website. Public technical SEO analysis remains available.';
 export const BING_UNAVAILABLE = 'Bing Webmaster Tools data is unavailable. Your connected account has no verified Bing Webmaster Tools site covering this website. Public technical SEO analysis remains available.';
 
@@ -62,15 +74,15 @@ export function redactSecrets(message: string): string {
 }
 
 export class ProviderError extends Error {
-  constructor(readonly state: Exclude<ProviderState, 'success'>, message: string, readonly status = 0) { super(redactSecrets(message)); }
+  constructor(readonly state: Exclude<ProviderState, 'success'>, message: string, readonly status = 0, readonly reason?: ProviderReason) { super(redactSecrets(message)); }
 }
 
 /** The user's grant itself is gone (revoked, expired, password changed): the connection must be made again. */
 export class GrantRevokedError extends ProviderError {
-  constructor(message = 'The grant is no longer valid. The person who connected the account has to connect it again.') { super('not_authorised', message); }
+  constructor(message = 'The grant is no longer valid. The person who connected the account has to connect it again.') { super('not_authorised', message, 0, 'grant_revoked'); }
 }
 
 export function toResult<T>(provider: ProviderId, e: unknown, property?: string | null): ProviderResult<T> {
-  if (e instanceof ProviderError) return fail(provider, e.state, e.message, { property });
+  if (e instanceof ProviderError) return fail(provider, e.state, e.message, { property, ...(e.reason ? { reason: e.reason } : {}) });
   return fail(provider, 'error', e instanceof Error ? redactSecrets(e.message).slice(0, 300) : 'Request failed', { property });
 }

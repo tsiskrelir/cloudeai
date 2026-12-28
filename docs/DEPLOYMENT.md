@@ -66,6 +66,7 @@ Generate random values with `openssl rand -base64 48` (session) and
 | `CHROMIUM_EXECUTABLE_PATH`, `RENDERING_DISABLED` | rendered audits off Vercel | optional |
 | `WEBMASTER_OPERATOR_MODE`, `GSC_SERVICE_ACCOUNT_JSON`, `GSC_PROPERTY`, `BING_WEBMASTER_API_KEY`, `BING_WEBMASTER_SITE`, `WEBMASTER_ACCESS_KEY`, `WEBMASTER_PUBLIC`, `GSC_DAILY_BUDGET`, `BING_DAILY_BUDGET` | 1.x operator-owned index checks | only for private installations without accounts (docs/INTEGRATIONS.md section 4) |
 | `SERP_PROVIDER`, `SERPAPI_API_KEY`, `SERP_DAILY_BUDGET` | 1.x operator-paid visibility checks | optional; with accounts every user brings their own key instead |
+| `CONTACT_EMAIL` | privacy policy | optional: privacy contact shown on `/privacy` |
 | `SEO_AUDIT_ALLOW_PRIVATE_HOSTS` | local testing only | **never in production**: lets the crawler reach private addresses |
 
 No value of these variables is ever sent to the browser, written to reports or
@@ -78,7 +79,7 @@ logged. `/api/health` reports only whether a setting is present.
    **Google Analytics Data API**. (PageSpeed Insights: enable **PageSpeed
    Insights API** and create an API key restricted to it for `PAGESPEED_API_KEY`.)
 2. *OAuth consent screen*: user type *External*, app name, support e-mail,
-   homepage, privacy policy, authorised domain. Scopes: `openid`, `email`,
+   homepage, privacy policy (`https://<domain>/privacy`), authorised domain. Scopes: `openid`, `email`,
    `profile`, `https://www.googleapis.com/auth/webmasters.readonly`,
    `https://www.googleapis.com/auth/analytics.readonly` (read-only only).
 3. *Credentials → OAuth client ID → Web application*. Authorised redirect URIs:
@@ -88,6 +89,10 @@ logged. `/api/health` reports only whether a setting is present.
    in or connect, and Google expires their grants after 7 days. For public use
    submit the app for verification (the two Search Console / Analytics scopes
    are sensitive). This is done by the operator with Google.
+
+Step-by-step for tools.web-seo.pro, with checks: docs/GSC_PRODUCTION_SETUP.md.
+After deploying, `/api/health` lists missing account variables by name
+(`accountsMissing`) and the redirect URIs the app sends (`googleOAuth`).
 
 Grants are per user and per product (incremental, offline, PKCE, state, nonce).
 Disconnecting revokes the grant at Google and deletes the encrypted tokens.

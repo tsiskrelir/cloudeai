@@ -97,4 +97,9 @@ authorisation check, which has to be verified for the chosen store first.
 - Deleting a workspace removes its projects, members, connections and
   artifacts. Disconnecting an integration also clears its private cache.
 - Deleting a user removes their sessions and memberships; records they created
-  stay with the workspace with the author cleared.
+  stay with the workspace with the author cleared. Users delete their own
+  account on the Projects page (`DELETE /api/me`, `lib/auth/account.ts`):
+  workspaces only they belong to are deleted with everything in them; their
+  connections in shared workspaces are revoked (secrets wiped, properties
+  unlinked) and their Google grants revoked at Google; a sole owner's shared
+  workspace passes to the longest-standing remaining member, admins first.

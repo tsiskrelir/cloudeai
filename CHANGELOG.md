@@ -3,6 +3,32 @@
 All notable changes to the SEO Audit Tool. Versions follow the `version` in
 `package.json`, which the interface, `/api/health` and exported reports show.
 
+## 2.3.0 — 2026-12-28
+
+Prepares Google sign-in and per-user Search Console connections for production. The OAuth, PKCE, encryption and import code already existed; this release fixes what was wrong or missing. It does not turn anything on: the production configuration (Google Cloud client, Neon database, Vercel variables, migrations) is in docs/GSC_PRODUCTION_SETUP.md.
+
+### Search Console
+- **Bug fixed, property switching:** after a project switched to another property (e.g. from `sc-domain:example.com` to `https://www.example.com/`), the old property's days outside the new import's range stayed. Longer views mixed both properties, and the dashboard could name the old property. An import now removes other properties' rows. The same applies to Analytics.
+- **Clearer states.** Results carry a reason, and the interface names each case on its own:
+  - property not accessible (the exact required message);
+  - permission not granted (the read-only box unticked);
+  - access expired or revoked;
+  - API not enabled in the tool's Google Cloud project (an operator setting, previously shown as "no access");
+  - no performance data (previously "Imported 0 rows").
+- The unavailable message now reads "Your connected **Google** account…", as specified.
+
+### Privacy and account deletion (Google OAuth verification)
+- **Privacy policy** at `/privacy`, linked from every page footer. It covers what is stored, Search Console and Analytics use, the Limited Use statement, retention, disconnecting and deletion. `CONTACT_EMAIL` optionally adds a privacy contact.
+- **Delete my account** on the Projects page (`DELETE /api/me`, same origin, e-mail confirmation). It deletes the user and every workspace only they belong to, and revokes their Google grants at Google.
+  - In shared workspaces, their connections are revoked and wiped. Before, a deleted user's connections would have stayed stored without an owner.
+  - A sole owner's shared workspace passes to another member.
+
+### Operations
+- `/api/health` lists missing account variables by name (`accountsMissing`) and shows the exact OAuth redirect URIs the app sends (`googleOAuth`). It warns when sign-in works but `INTEGRATION_ENCRYPTION_KEY` is missing. Values are never shown.
+- New docs:
+  - docs/GSC_PRODUCTION_SETUP.md: runbook for tools.web-seo.pro.
+  - docs/GSC_GENERATIVE_AI_PLAN.md: plan for Google's `scope: "generativeAi"` data. Clicks, impressions and CTR by date, page, country and device; no position, no queries.
+
 ## 2.2.0 — 2026-12-28
 
 ### Link check fixed on the live site

@@ -32,7 +32,7 @@ export async function linked(sql: Sql, userId: string, projectId: string, provid
     const [any] = await sql`SELECT 1 FROM integration_connections WHERE workspace_id = ${workspaceId} AND provider = ${provider} AND status <> 'revoked' LIMIT 1`;
     return any ? fail(provider as ProviderId, 'not_authorised', UNAVAILABLE[provider]) : fail(provider as ProviderId, 'not_connected', NOT_CONNECTED[provider]);
   }
-  if (p.status === 'needs-reauth') return fail(provider as ProviderId, 'not_authorised', 'The connection needs to be authorised again by the person who made it.', { property: p.property });
+  if (p.status === 'needs-reauth') return fail(provider as ProviderId, 'not_authorised', 'Access to this Google account expired or was revoked. The person who connected it has to connect it again.', { property: p.property, reason: 'grant_revoked' });
   return { connectionId: p.connectionId, property: p.property, workspaceId };
 }
 export const isResult = (x: unknown): x is ProviderResult<never> => !!x && typeof x === 'object' && 'state' in x;
@@ -41,11 +41,15 @@ export async function guarded<T>(sql: Sql, provider: ProviderId, l: Linked, fn: 
   try {
     return ok(provider, await fn(), { property: l.property });
   } catch (e) {
-    if (e instanceof GrantRevokedError) return fail(provider, 'not_authorised', e.message, { property: l.property });
+    if (e instanceof GrantRevokedError) return fail(provider, 'not_authorised', e.message, { property: l.property, reason: 'grant_revoked' });
+    if (e instanceof ProviderError && e.state === 'not_authorised' && e.reason && e.reason !== 'property_inaccessible') {
+      await noteConnectionError(sql, l.connectionId, e.message);
+      return fail(provider, 'not_authorised', e.message, { property: l.property, reason: e.reason });
+    }
     if (e instanceof ProviderError && e.state === 'not_authorised') {
       // The grant works but no longer covers this property: the required wording; the connection stays usable for others.
       await noteConnectionError(sql, l.connectionId, e.message);
-      return fail(provider, 'not_authorised', UNAVAILABLE[provider] ?? e.message, { property: l.property });
+      return fail(provider, 'not_authorised', UNAVAILABLE[provider] ?? e.message, { property: l.property, reason: 'property_inaccessible' });
     }
     if (e instanceof ProviderError) await noteConnectionError(sql, l.connectionId, e.message);
     return toResult<T>(provider, e, l.property);
@@ -88,11 +92,13 @@ export async function connectionProperties(sql: Sql, userId: string, connectionI
 export interface ImportSummary { from: string; to: string; rows: number; truncated: boolean; note?: string }
 
 /** Imports daily totals, pages and queries for the last `days` days (final data, ending 3 days ago). */
+export const GSC_NO_DATA = 'Search Console has no performance data for this property in the chosen period. This is normal for a new or little-visited site and is not an SEO problem.';
+
 export async function importSearchConsole(sql: Sql, userId: string, projectId: string, days = 90, fetcher: Fetcher = fetch): Promise<ProviderResult<ImportSummary>> {
   await requireProject(sql, userId, projectId, 'editor');
   const l = await linked(sql, userId, projectId, 'google-search-console');
   if (isResult(l)) return l;
-  return guarded(sql, 'google-search-console', l, async () => {
+  const r = await guarded(sql, 'google-search-console', l, async () => {
     const token = await googleAccess(sql, l.connectionId, fetcher);
     const range = dayRange(Math.min(480, Math.max(7, days)), 3);
     const cost = () => spend('google-search-console', l.connectionId);
@@ -111,11 +117,12 @@ export async function importSearchConsole(sql: Sql, userId: string, projectId: s
     return { from: range.startDate, to: range.endDate, rows: rows.length, truncated: pages.truncated || queries.truncated || pairs.truncated,
       note: `${pairs.rows.length} query and page pairs for the whole range are kept for cannibalisation and gap analysis. Query rows leave out anonymised queries, so their sum is lower than the daily totals. The last 3 days are not final yet and are not imported.` };
   });
+  return r.state === 'success' && r.data && r.data.rows === 0 ? { ...r, reason: 'no_data', message: GSC_NO_DATA } : r;
 }
 
 async function storeQueryPages(sql: Sql, projectId: string, source: string, property: string, range: { startDate: string; endDate: string }, rows: { query: string; page: string; clicks: number; impressions: number; position: number | null }[]): Promise<void> {
   await sql.begin(async (tx) => {
-    await tx`DELETE FROM search_query_pages WHERE project_id = ${projectId} AND source = ${source}`;
+    await tx`DELETE FROM search_query_pages WHERE project_id = ${projectId} AND source = ${source}`; // all properties: the pairs cover one range
     for (let i = 0; i < rows.length; i += 2000) {
       const chunk = rows.slice(i, i + 2000).map((r) => ({ project_id: projectId, source, property, start_date: range.startDate, end_date: range.endDate, query: r.query, page: r.page, clicks: Math.round(r.clicks), impressions: Math.round(r.impressions), position: r.position }));
       await tx`INSERT INTO search_query_pages ${tx(chunk, 'project_id', 'source', 'property', 'start_date', 'end_date', 'query', 'page', 'clicks', 'impressions', 'position')} ON CONFLICT (project_id, source, query, page) DO NOTHING`;
@@ -126,6 +133,8 @@ async function storeQueryPages(sql: Sql, projectId: string, source: string, prop
 async function storePerformance(sql: Sql, projectId: string, source: string, property: string, range: { startDate: string; endDate: string }, rows: [string, string, string, number, number, number | null][]): Promise<void> {
   await sql.begin(async (tx) => {
     await tx`DELETE FROM search_performance_daily WHERE project_id = ${projectId} AND source = ${source} AND day BETWEEN ${range.startDate} AND ${range.endDate}`;
+    // After the project switched to another property, the old property's days would be added to the new one's.
+    await tx`DELETE FROM search_performance_daily WHERE project_id = ${projectId} AND source = ${source} AND property <> ${property}`;
     for (let i = 0; i < rows.length; i += 2000) {
       const chunk = rows.slice(i, i + 2000).map(([day, query, page, clicks, impressions, position]) => ({ project_id: projectId, source, property, day: day.slice(0, 10), query, page, clicks: Math.round(clicks), impressions: Math.round(impressions), position }));
       await tx`INSERT INTO search_performance_daily ${tx(chunk, 'project_id', 'source', 'property', 'day', 'query', 'page', 'clicks', 'impressions', 'position')}
@@ -201,7 +210,7 @@ export async function importAnalytics(sql: Sql, userId: string, projectId: strin
       if (o) { o.sessions += r.sessions; o.engaged_sessions += r.engaged_sessions; o.key_events += r.key_events; o.revenue += r.revenue; } else merged.set(k, { ...r });
     }
     await sql.begin(async (tx) => {
-      await tx`DELETE FROM analytics_daily WHERE project_id = ${projectId} AND day BETWEEN ${range.startDate} AND ${range.endDate}`;
+      await tx`DELETE FROM analytics_daily WHERE project_id = ${projectId} AND (day BETWEEN ${range.startDate} AND ${range.endDate} OR property <> ${l.property})`;
       const all = [...merged.values()].map((r) => ({ project_id: projectId, property: l.property, ...r }));
       for (let i = 0; i < all.length; i += 2000) {
         await tx`INSERT INTO analytics_daily ${tx(all.slice(i, i + 2000), 'project_id', 'property', 'day', 'page_path', 'channel', 'sessions', 'engaged_sessions', 'key_events', 'revenue')}`;

@@ -656,6 +656,7 @@ export default function SEOChecker() {
             </section>
           </div>
           <VersionLine />
+          <VersionLine />
         </main>
       </div>
     );
