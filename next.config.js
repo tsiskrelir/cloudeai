@@ -15,6 +15,8 @@ const nextConfig = {
   outputFileTracingIncludes: {
     '/api/render': ['./node_modules/@sparticuz/chromium/bin/**'],
     '/api/crawl/sample': ['./node_modules/@sparticuz/chromium/bin/**', './node_modules/axe-core/axe.min.js'],
+    // Project reports as PDF (lib/report/pdf.ts).
+    '/api/projects/*/report': ['./node_modules/@sparticuz/chromium/bin/**'],
   },
   // axe.source is the text of axe-core's own function; bundling would minify it
   // and break the copy injected into the page.
