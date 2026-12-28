@@ -1,8 +1,10 @@
 // Redirect path and canonical cluster diagrams, and project reports as PDF.
 import { describe, expect, it } from 'vitest';
-import { redirectPaths, canonicalFlows, flowUrlsFromHistoric, type FlowUrl } from '../lib/crawl/flows';
+import { redirectPaths, canonicalFlows, flowUrlsFromHistoric, historicUrlKey, type FlowUrl } from '../lib/crawl/flows';
 import { redirectGroupsHtml, canonicalFlowsHtml } from '../lib/report/flowsHtml';
-import type { HistoricUrl } from '../lib/crawl/history';
+import { crawlScope, type HistoricUrl } from '../lib/crawl/history';
+import { DEFAULT_SETTINGS } from '../lib/crawl/engine';
+import type { ParamHandling } from '../lib/crawl/url';
 
 const H = 'https://site.example';
 const page = (url: string, over: Partial<FlowUrl> = {}): FlowUrl => ({ url, status: 200, observed: true, canonical: null, ...over });
@@ -72,6 +74,16 @@ describe('canonical clusters', () => {
     const html = canonicalFlowsHtml(flows, 10, 1);
     expect(html).toContain('Target: Redirects');
     expect(html).toContain('and 1 more pages');
+  });
+
+  it('matches canonicals of a saved crawl with its own URL rules', () => {
+    const scope = (params: ParamHandling, stripParams: string[]) => crawlScope({ ...DEFAULT_SETTINGS, params, stripParams }, `${H}/`);
+    const saved: FlowUrl[] = [page(`${H}/a`, { canonical: `${H}/a?utm_source=test` }), page(`${H}/b?x=1&y=2`, { canonical: `${H}/b?y=2&x=1` }), page(`${H}/c`, { canonical: `${H}/c?sid=9` })];
+    const byTracking = canonicalFlows(saved, historicUrlKey(scope('strip-tracking', ['sid'])));
+    expect(byTracking).toEqual([]); // every page names itself once the rules apply
+    const raw = canonicalFlows(saved, historicUrlKey(scope('keep', [])));
+    expect(raw.map((f) => [f.target, f.targetState])).toEqual([[`${H}/a?utm_source=test`, 'not-crawled'], [`${H}/c?sid=9`, 'not-crawled']]);
+    expect(historicUrlKey('not json')(`${H}/x?b=1&a=2`)).toBe(`${H}/x?a=2&b=1`);
   });
 
   it('works on a saved crawl', () => {

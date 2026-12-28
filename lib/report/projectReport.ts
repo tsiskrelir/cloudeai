@@ -17,7 +17,7 @@ import { rankingSignals, type Signal } from '../integrations/rankingSignals';
 import { aiVisibility, type VisibilityView } from '../integrations/aiVisibility';
 import { listLogUploads } from '../logs/store';
 import { APP_VERSION } from '../audit/version';
-import { redirectPaths, canonicalFlows, flowUrlsFromHistoric, type RedirectGroup, type CanonicalFlow } from '../crawl/flows';
+import { redirectPaths, canonicalFlows, flowUrlsFromHistoric, historicUrlKey, type RedirectGroup, type CanonicalFlow } from '../crawl/flows';
 
 export type ReportMode = 'executive' | 'technical';
 
@@ -149,7 +149,7 @@ export async function buildProjectReport(sql: Sql, userId: string, projectId: st
     competitors: comp.rows.length > 1 || comp.keywordsChecked ? { rows: comp.rows.map((r) => ({ domain: r.domain, own: r.own, ranked: r.ranked, keywords: r.keywords, top10: r.top10, avgPosition: r.avgPosition, visibility: r.visibility })), checked: comp.keywordsChecked } : null,
     content: latest?.insights ?? null,
     flows: latest ? ((fu) => ({
-      redirects: redirectPaths(fu), redirectingUrls: fu.filter((u) => u.redirects?.length).length, canonical: canonicalFlows(fu),
+      redirects: redirectPaths(fu), redirectingUrls: fu.filter((u) => u.redirects?.length).length, canonical: canonicalFlows(fu, historicUrlKey(latest.scope)),
       // Crawls saved before 2.2 kept only the redirect status, not the hops.
       hopsSaved: fu.some((u) => u.redirects?.length) || !latest.urls.some((u) => u.status >= 300 && u.status < 400),
     }))(flowUrlsFromHistoric(latest.urls)) : null,

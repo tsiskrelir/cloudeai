@@ -6,6 +6,7 @@
 
 import type { CrawlRecord } from './engine';
 import type { HistoricUrl } from './history';
+import { normaliseUrl, type ParamHandling } from './url';
 
 export interface FlowHop { url: string; status: number }
 export interface FlowUrl {
@@ -166,4 +167,23 @@ export function flowUrlsFromRecords(records: Iterable<CrawlRecord>): FlowUrl[] {
 export function flowUrlsFromHistoric(urls: HistoricUrl[]): FlowUrl[] {
   return urls.map((u) => ({ url: u.url, status: u.status, finalUrl: u.finalUrl ?? null, redirects: u.redirects ?? [], loop: !!u.loop,
     canonical: u.canonical, observed: u.observed || u.why === 'blocked', blocked: u.why === 'blocked', noindex: u.indexable === false && (!u.canonical || u.canonical === u.url) }));
+}
+
+/**
+ * The URL key of a saved crawl, from the parameter rules in its scope
+ * (crawlScope: index 7 parameter handling, 8 parameters to strip), so
+ * canonical URLs match the keys the crawl's URLs were saved under.
+ */
+export function historicUrlKey(scope: string): (url: string) => string {
+  let rules: { params: ParamHandling; stripParams: string[] } | null = null;
+  try {
+    const s = JSON.parse(scope) as unknown[];
+    const params = s[7], strip = s[8];
+    if (typeof params === 'string' && ['keep', 'strip-tracking', 'strip-all', 'skip'].includes(params) && Array.isArray(strip))
+      rules = { params: params as ParamHandling, stripParams: strip.filter((x): x is string => typeof x === 'string') };
+  } catch { /* not a scope string: compare URLs as written */ }
+  const r = rules ?? { params: 'keep' as ParamHandling, stripParams: [] };
+  // "skip" refuses URLs with parameters; for matching, compare them as kept.
+  const s = r.params === 'skip' ? { ...r, params: 'keep' as ParamHandling } : r;
+  return (url) => normaliseUrl(url, s) ?? url;
 }
