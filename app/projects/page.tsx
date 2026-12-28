@@ -9,6 +9,7 @@ import { Integrations } from '../components/account/Integrations';
 import { ProjectNav } from '../components/account/ProjectNav';
 import { ProjectIssues } from '../components/account/ProjectIssues';
 import { ProjectReports } from '../components/account/ProjectReports';
+import { DeleteAccount } from '../components/account/DeleteAccount';
 import { BrandMark, BrandWord, btn, H2 } from '../components/shell/Brand';
 import { card, Url, Paged, useTip } from '../components/crawl/ui';
 import { compareCrawls, compareHealth, type HistoricCrawl } from '@/lib/crawl/history';
@@ -277,6 +278,7 @@ export default function ProjectsPage() {
                 <button type="submit" className={btn.primary} disabled={!form.workspaceId}>Create project</button>
                 {error && <p role="alert" className="m-0 text-bad text-[14px]">{error}</p>}
               </form>
+              <DeleteAccount email={me.user.email} />
             </aside>
             <section className="flex-1 min-w-0">{selected ? <ProjectView key={selected} id={selected} onGone={() => { choose(null); void load(); }} /> : <p className="text-ink-muted">Choose a project, or create one.</p>}</section>
           </div>

@@ -29,7 +29,7 @@ function fakeFetch(route: (url: string, body: unknown) => { status?: number; jso
 
 describe('provider result model', () => {
   it('uses the exact Search Console wording', () => {
-    expect(GSC_UNAVAILABLE).toBe('Google Search Console data is unavailable. Your connected account does not have access to a verified Search Console property covering this website. Public technical SEO analysis remains available.');
+    expect(GSC_UNAVAILABLE).toBe('Google Search Console data is unavailable. Your connected Google account does not have access to a verified Search Console property covering this website. Public technical SEO analysis remains available.');
   });
   it('maps errors to states', () => {
     expect(toResult('google-analytics', new ProviderError('quota_exhausted', 'q')).state).toBe('quota_exhausted');
@@ -202,3 +202,25 @@ describe('quotas', () => {
     await expect(spend('serpapi', id, 1, env)).rejects.toMatchObject({ state: 'quota_exhausted' });
   });
 });
+
+describe('Google API errors', () => {
+  const run = async (status: number, error: unknown) => {
+    const { googleApi } = await import('../lib/integrations/google/http');
+    const f = (async () => new Response(JSON.stringify({ error }), { status })) as typeof fetch;
+    return googleApi(f, 'https://www.googleapis.com/webmasters/v3/sites', 'token').then(() => null, (e) => e);
+  };
+  it('names a disabled API, a missing scope, a revoked token and an inaccessible property differently', async () => {
+    expect(await run(403, { status: 'PERMISSION_DENIED', message: 'Google Search Console API has not been used in project 1 before or it is disabled.', details: [{ reason: 'SERVICE_DISABLED' }] })).toMatchObject({ state: 'error', reason: 'api_disabled' });
+    expect(await run(403, { message: 'Access Not Configured.', errors: [{ reason: 'accessNotConfigured' }] })).toMatchObject({ reason: 'api_disabled' });
+    expect(await run(403, { status: 'PERMISSION_DENIED', message: 'Request had insufficient authentication scopes.', details: [{ reason: 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' }] })).toMatchObject({ state: 'not_authorised', reason: 'permission_denied' });
+    expect(await run(401, { status: 'UNAUTHENTICATED', message: 'Request had invalid authentication credentials.' })).toMatchObject({ state: 'not_authorised', reason: 'grant_revoked' });
+    expect(await run(403, { message: "User does not have sufficient permission for site 'https://x.example/'." })).toMatchObject({ state: 'not_authorised', reason: 'property_inaccessible' });
+    expect(await run(429, { status: 'RESOURCE_EXHAUSTED', message: 'Quota exceeded' })).toMatchObject({ state: 'quota_exhausted' });
+    expect(await run(503, { message: 'Backend error' })).toMatchObject({ state: 'temporarily_unavailable' });
+  });
+  it('uses the required wording when no property covers the site', async () => {
+    const { GSC_UNAVAILABLE } = await import('../lib/integrations/providerTypes');
+    expect(GSC_UNAVAILABLE).toBe('Google Search Console data is unavailable. Your connected Google account does not have access to a verified Search Console property covering this website. Public technical SEO analysis remains available.');
+  });
+});
+

@@ -18,6 +18,13 @@ import { webmasterStatus } from '@/lib/integrations/webmaster';
 
 export const dynamic = 'force-dynamic';
 
+function googleRedirects() {
+  const app = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  let origin: string | null = null;
+  try { origin = app ? new URL(app).origin : null; } catch { origin = null; }
+  return origin ? { origin, redirectUris: [`${origin}/api/auth/callback`, `${origin}/api/integrations/google/callback`] } : null;
+}
+
 export async function GET() {
   let redis: 'ok' | 'error' | 'not-configured' = 'not-configured';
   if (redisConfig()) {
@@ -35,6 +42,7 @@ export async function GET() {
   const warnings: string[] = [];
   if (!ready) warnings.push('Distributed security readiness requires HTTPS Redis and a dedicated SHARE_SECRET of at least 32 characters.');
   if (!enforced) warnings.push('Fail-closed policy is not enabled: set REQUIRE_SHARED_SECURITY=1 after checking readiness.');
+  if (accountsStatus().enabled && !encryptionConfigured()) warnings.push('Sign-in works, but Search Console and Analytics cannot be connected: set INTEGRATION_ENCRYPTION_KEY (base64 of 32 random bytes).');
   if (shares === 'file-ephemeral') warnings.push('Share links are stored per instance and will break: connect Upstash Redis.');
   if (redis === 'error') warnings.push('Redis is configured but not answering: shares fail; rate limits ' + (enforced ? 'fail closed.' : 'are per instance.'));
   if (signing === 'ephemeral' && process.env.NODE_ENV === 'production') warnings.push('No stable signing key: set SHARE_SECRET.');
@@ -59,6 +67,10 @@ export async function GET() {
       searchProvider: (({ configured, provider, dailyBudget }) => ({ configured, provider, dailyBudget }))(providerStatus()),
       webmasterIntegrations: (({ google, bing, access }) => ({ google: google.configured, bing: bing.configured, access }))(webmasterStatus()),
       accounts: accountsStatus().enabled,
+      // Names of the variables sign-in still needs (never their values).
+      accountsMissing: accountsStatus().missing,
+      // The exact redirect URIs the app sends to Google: they must be listed on the OAuth client.
+      googleOAuth: googleRedirects(),
       // Presence only, never values.
       integrationEncryption: encryptionConfigured(),
       backgroundWorker: Boolean(workerConfig().secret),

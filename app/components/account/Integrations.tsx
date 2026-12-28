@@ -14,7 +14,8 @@ import { RankingSignals, AiVisibility } from './Signals';
 
 type Provider = 'google-search-console' | 'google-analytics' | 'bing-webmaster' | 'dataforseo' | 'serpapi';
 export type State = 'success' | 'not_connected' | 'not_authorised' | 'unsupported' | 'quota_exhausted' | 'temporarily_unavailable' | 'partial' | 'stale' | 'error';
-export interface Result<T> { provider: string; state: State; data: T | null; message?: string; property?: string | null; note?: string }
+export type Reason = 'property_inaccessible' | 'permission_denied' | 'grant_revoked' | 'api_disabled' | 'no_data';
+export interface Result<T> { provider: string; state: State; reason?: Reason; data: T | null; message?: string; property?: string | null; note?: string }
 interface Connection { id: string; provider: Provider | string; authKind: string; accountLabel: string | null; status: string; lastError: string | null; mine: boolean; ownerEmail: string | null; createdAt: string }
 interface Linked { connectionId: string; provider: Provider; property: string; accountLabel: string | null; status: string }
 interface Perf { property: string | null; importedAt: string | null; from: string | null; to: string | null; daily: { day: string; clicks: number; impressions: number; position: number | null }[]; pages: { page: string; clicks: number; impressions: number; position: number | null }[]; queries: { query: string; clicks: number; impressions: number; position: number | null }[] }
@@ -25,6 +26,8 @@ interface Model { crawlId: string | null; crawlDate: string | null; days: number
 
 const NAME: Record<Provider, string> = { 'google-search-console': 'Google Search Console', 'google-analytics': 'Google Analytics 4', 'bing-webmaster': 'Bing Webmaster Tools', dataforseo: 'DataForSEO', serpapi: 'SerpApi' };
 const STATE_LABEL: Record<State, string> = { success: 'OK', not_connected: 'Not connected', not_authorised: 'No access', unsupported: 'Not supported', quota_exhausted: 'Quota used up', temporarily_unavailable: 'Temporarily unavailable', partial: 'Partial data', stale: 'Older data', error: 'Error' };
+/** Finer than the state, for Google: each case reads differently and none is a problem of the website. */
+const REASON_LABEL: Record<Reason, string> = { property_inaccessible: 'Property not accessible', permission_denied: 'Permission not granted', grant_revoked: 'Access expired or revoked', api_disabled: 'API not enabled (tool setup)', no_data: 'No performance data' };
 const SERIES = '#257de0';
 const n = (v: number | null | undefined) => (v === null || v === undefined ? '—' : v.toLocaleString('en-GB'));
 const day = (d: string | null) => (d ? new Date(d).toLocaleDateString('en-GB', { dateStyle: 'medium' }) : '—');
@@ -40,7 +43,8 @@ export function download(name: string, csv: string) {
 export function Notice({ r }: { r: Result<unknown> | null }) {
   if (!r) return null;
   const tone = r.state === 'success' ? 'text-ink-muted' : r.state === 'not_connected' || r.state === 'not_authorised' ? 'text-ink' : 'text-bad';
-  return <p role="status" className={`m-0 text-[14px] ${tone}`}>{r.state !== 'success' && <b>{STATE_LABEL[r.state]}: </b>}{r.message}{r.note ? ` ${r.note}` : ''}</p>;
+  const label = r.reason ? REASON_LABEL[r.reason] : r.state !== 'success' ? STATE_LABEL[r.state] : null;
+  return <p role="status" className={`m-0 text-[14px] ${tone}`}>{label && <b>{label}: </b>}{r.message}{r.note ? ` ${r.note}` : ''}</p>;
 }
 
 /** One measure per chart (never two scales): daily bars with a hover tip and a table view. */
@@ -190,7 +194,7 @@ function SearchPerformance({ projectId, source, title, edit, linked, onImported 
   const run = async () => {
     setBusy(true); setRes(null);
     const r = await api<Result<unknown>>(`/api/projects/${projectId}/import`, { method: 'POST', json: { source: source === 'google-search-console' ? 'google-search-console' : 'bing-webmaster', days: 480 } }).catch((e: Error) => ({ provider: source, state: 'error' as State, data: null, message: e.message }));
-    setRes(r.state === 'success' ? { ...r, message: `Imported ${n((r.data as { rows: number }).rows)} rows.`, note: (r.data as { note?: string }).note } : r);
+    setRes(r.state === 'success' && !('reason' in r && r.reason === 'no_data') ? { ...r, message: `Imported ${n((r.data as { rows: number }).rows)} rows.`, note: (r.data as { note?: string }).note } : r);
     setBusy(false); await load(); onImported();
   };
   const importCsv = async () => {

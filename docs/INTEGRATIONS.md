@@ -156,9 +156,19 @@ is missing with one of these states: `success`, `not_connected`,
 (`lib/integrations/providerTypes.ts`). When the connected Google account has
 no verified Search Console property for the site, the exact message is:
 
-> Google Search Console data is unavailable. Your connected account does not
-> have access to a verified Search Console property covering this website.
-> Public technical SEO analysis remains available.
+> Google Search Console data is unavailable. Your connected Google account
+> does not have access to a verified Search Console property covering this
+> website. Public technical SEO analysis remains available.
+
+For Google, results also carry a `reason` that the interface names on its own
+(since 2.3): `property_inaccessible` (the message above), `permission_denied`
+(the read-only box was not ticked), `grant_revoked` (revoked, or expired: in
+Testing mode Google expires grants after 7 days), `api_disabled` (the API is
+off in the tool's Google Cloud project: an operator setting, not the user's),
+and `no_data` (a successful import of a property without clicks or
+impressions). After switching a project to another property, the next import
+removes the old property's rows, so totals never mix two properties.
+Production setup for tools.web-seo.pro: docs/GSC_PRODUCTION_SETUP.md.
 
 ### Server settings
 
