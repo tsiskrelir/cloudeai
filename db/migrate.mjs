@@ -50,8 +50,11 @@ export async function status(sql, { dir = MIGRATIONS_DIR } = {}) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
-  const url = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
-  if (!url) { console.error('Set DATABASE_URL (or DATABASE_URL_UNPOOLED) first.'); process.exit(1); }
+  const { databaseEnv } = await import('./databaseEnv.mjs');
+  const db = databaseEnv();
+  const url = db.unpooledUrl;
+  if (!url) { console.error(db.ambiguous.length ? `Several database variables found (${db.ambiguous.join(', ')}): set DATABASE_URL.` : 'Set DATABASE_URL (or DATABASE_URL_UNPOOLED) first.'); process.exit(1); }
+  console.log(`Using ${db.unpooledName}.`);
   const { default: postgres } = await import('postgres');
   const sql = postgres(url, { max: 1, onnotice: () => {} });
   try {

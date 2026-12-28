@@ -4,6 +4,7 @@
 // backends are in use, never any secret or its value.
 
 import { accountsStatus } from '@/lib/auth/config';
+import { databaseEnv } from '@/db/databaseEnv.mjs';
 import { strictSecurity, productionSecurityReady } from '@/lib/security/production';
 import { APP_VERSION } from '@/lib/audit/version';
 import { NextResponse } from 'next/server';
@@ -69,6 +70,8 @@ export async function GET() {
       accounts: accountsStatus().enabled,
       // Names of the variables sign-in still needs (never their values).
       accountsMissing: accountsStatus().missing,
+      // Which variable holds the database URL (a name, never the value).
+      databaseVariable: databaseEnv().name,
       // The exact redirect URIs the app sends to Google: they must be listed on the OAuth client.
       googleOAuth: googleRedirects(),
       // Presence only, never values.

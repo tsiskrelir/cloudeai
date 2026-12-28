@@ -52,12 +52,16 @@ go only into Vercel's environment variable settings.
 ## Step 2: Database (Neon through the Vercel Marketplace)
 
 1. Vercel → project `cloudeai` → **Storage → Create Database → Neon**.
-   Choose the **Free** plan (no paid plan is needed to start), a region near
-   the functions (Frankfurt if the functions run in `fra1`), and connect it
-   to the **Production** environment.
+   Choose the **Free** plan (no paid plan is needed to start), the region of
+   the functions (this project's functions run in `iad1`, Washington, so
+   **US East / AWS us-east-1**; Settings → Functions shows the region), and
+   connect it to the **Production** environment.
 2. The integration adds `DATABASE_URL` (pooled), `DATABASE_URL_UNPOOLED`
-   (direct) and `POSTGRES_*` variables. The app reads `DATABASE_URL` (or
-   `POSTGRES_URL`); migrations prefer `DATABASE_URL_UNPOOLED`. The client
+   (direct) and `POSTGRES_*` variables, or the same names with a custom
+   prefix (e.g. `DBPRO_DATABASE_URL`). The app reads `DATABASE_URL`, else
+   `POSTGRES_URL`, else the prefixed pair if exactly one prefix exists (2.3.1);
+   migrations use the matching `…_UNPOOLED` variable. `/api/health` shows the
+   name it chose (`databaseVariable`). The client
    already turns prepared statements off for the pooler and keeps at most
    `DATABASE_POOL_MAX` (default 5) connections per function instance.
 3. If Preview deployments should also use a database, give them a separate

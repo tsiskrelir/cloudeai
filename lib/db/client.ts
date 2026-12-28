@@ -4,13 +4,14 @@
 // Works with Neon and Supabase pooled URLs (prepared statements are off, as
 // transaction-mode poolers require).
 import postgres from 'postgres';
+import { databaseEnv } from '../../db/databaseEnv.mjs';
 
 export type Sql = postgres.Sql<Record<string, unknown>>;
 
 const g = globalThis as unknown as { __seoSql?: Sql };
 
 export function databaseUrl(env: NodeJS.ProcessEnv = process.env): string | null {
-  return (env.DATABASE_URL || env.POSTGRES_URL || '').trim() || null;
+  return databaseEnv(env).url || null;
 }
 
 export function dbEnabled(env: NodeJS.ProcessEnv = process.env): boolean {

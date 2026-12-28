@@ -22,7 +22,7 @@ Prepared statements are disabled so transaction-mode poolers work.
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `DATABASE_URL` | for accounts | Pooled connection string used by the app. `POSTGRES_URL` is accepted too. |
+| `DATABASE_URL` | for accounts | Pooled connection string used by the app. `POSTGRES_URL` is accepted too, and so is one prefixed pair from a Vercel storage integration (`DBPRO_DATABASE_URL` + `DBPRO_DATABASE_URL_UNPOOLED`); with several prefixes nothing is guessed (`db/databaseEnv.mjs`). |
 | `DATABASE_URL_UNPOOLED` | recommended | Direct connection for migrations (advisory locks need a session). Falls back to `DATABASE_URL`. |
 | `DATABASE_POOL_MAX` | no | Connections per function instance (default 5). |
 | `TEST_DATABASE_URL` | tests only | Runs `tests/db.test.ts` in a throwaway schema. |

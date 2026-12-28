@@ -50,7 +50,7 @@ Generate random values with `openssl rand -base64 48` (session) and
 | Variable | Needed for | Notes |
 |---|---|---|
 | `APP_URL` | accounts, background worker | public origin, no trailing slash |
-| `DATABASE_URL` (or `POSTGRES_URL`), `DATABASE_URL_UNPOOLED`, `DATABASE_POOL_MAX` | accounts and everything stored | docs/DATABASE.md |
+| `DATABASE_URL` (or `POSTGRES_URL`, or one prefixed pair such as `DBPRO_DATABASE_URL`), `DATABASE_URL_UNPOOLED`, `DATABASE_POOL_MAX` | accounts and everything stored | docs/DATABASE.md |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | sign-in, Search Console, Analytics | one OAuth client (section 4) |
 | `SESSION_SECRET` | accounts | 32+ random characters |
 | `INTEGRATION_ENCRYPTION_KEY` | any connection | 32 random bytes, base64; AES-256-GCM for refresh tokens and API keys |
