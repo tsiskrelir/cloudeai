@@ -102,7 +102,9 @@ export const LinkStatusSection = ({ results, expanded, setExpanded, onAttach, au
   return (
     <Section title="Link status (all links)" id="link-status" expanded={expanded} setExpanded={setExpanded} badge={badge}>
       <div className="mt-4 flex flex-col gap-3 text-[15px]">
-        {!manifest ? (
+        {manifest && !total ? (
+          <p className="m-0 text-ink-muted">The page has no links to check.</p>
+        ) : !manifest ? (
           <p className="m-0 text-ink-muted">This report was made before the full link check existed (or from pasted HTML). Run the audit again to check every link.</p>
         ) : (
           <p className="m-0 text-ink-muted">
@@ -110,7 +112,7 @@ export const LinkStatusSection = ({ results, expanded, setExpanded, onAttach, au
             Links answering 401, 403, 429 or 503, timeouts and bot walls are <em>not verified</em>: they are neither counted as broken nor as working.
           </p>
         )}
-        {manifest && (
+        {manifest && total > 0 && (
           <div className="flex flex-wrap items-center gap-2" data-export-exclude="true">
             {(!view || !view.complete) && <button type="button" className={btn.secondary} disabled={running} onClick={() => void start()}>{running ? `Checking ${view?.checked ?? 0} of ${total}…` : view ? 'Continue checking' : 'Check all links'}</button>}
             {view && <button type="button" className={btn.secondary} onClick={download}>Download CSV</button>}

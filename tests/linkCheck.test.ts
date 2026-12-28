@@ -4,6 +4,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { NextRequest } from 'next/server';
 import { checkLinkStatus, checkLinkBatch } from '../lib/fetch/linkStatus';
+import { clearPageLinkCache } from '../lib/fetch/pageLinks';
 import { buildLinkView, linkCheckIssues, linkCheckView, manifestTargets, uniqueTargets, LINK_BATCH_SIZE, type LinkStatus, type LinkCheckAttachment } from '../lib/audit/linkCheck';
 import { signResult, verifyAttachments } from '../lib/security/signature';
 import { effectiveIssues } from '../lib/audit/renderIssues';
@@ -168,6 +169,7 @@ describe('POST /api/audit/links', () => {
   beforeAll(async () => {
     vi.stubEnv('SEO_AUDIT_ALLOW_PRIVATE_HOSTS', '1');
     server = http.createServer((req, res) => {
+      if (req.url === '/') { res.writeHead(200, { 'content-type': 'text/html' }).end('<html><body>' + Array.from({ length: 45 }, (_, i) => `<a href="/p${i}">p${i}</a>`).join('') + '</body></html>'); return; }
       if (req.url === '/p25') { res.writeHead(404).end('missing'); return; }
       if (req.url === '/p3') { res.writeHead(301, { location: '/p4' }).end(); return; }
       res.writeHead(200, { 'content-type': 'text/html' }).end('<p>ok</p>');
@@ -198,10 +200,35 @@ describe('POST /api/audit/links', () => {
     expect(typeof second.data.signature).toBe('string');
   });
 
-  it('checks only URLs of a valid, recent manifest', async () => {
+  it('works when another function signed the list with another key (production without SHARE_SECRET)', async () => {
+    vi.stubEnv('SHARE_SECRET', 'key-of-the-audit-function-0123456789');
     const m = manifest();
-    expect((await call({ manifest: { ...m, internal: [...m.internal, 'http://169.254.169.254/'] }, from: 0 })).status).toBe(400);
-    expect((await call({ manifest: { ...m, signature: undefined }, from: 0 })).status).toBe(400);
+    vi.stubEnv('SHARE_SECRET', 'key-of-the-links-function-9876543210');
+    clearPageLinkCache();
+    const first = await call({ manifest: m, from: 0 });
+    expect(first.status).toBe(200);
+    expect(first.data.links.find((l: LinkStatus) => l.href === `${base}/p25`)).toMatchObject({ state: 'broken', finalStatus: 404 });
+    expect((await call({ manifest: m, from: 40 })).data.links).toHaveLength(5);
+    vi.stubEnv('SHARE_SECRET', '');
+  });
+
+  it('never requests a URL the page does not link to', async () => {
+    const m = manifest();
+    clearPageLinkCache();
+    const forged = await call({ manifest: { ...m, internal: ['http://169.254.169.254/latest/meta-data/', 'https://victim.example/', ...m.internal] }, from: 0 });
+    expect(forged.status).toBe(200);
+    expect(forged.data.links.slice(0, 2).map((l: LinkStatus) => [l.state, l.status, l.error])).toEqual([
+      ['unverified', 0, 'Not found on the page when it was loaded again'], ['unverified', 0, 'Not found on the page when it was loaded again']]);
+    expect((await call({ manifest: { ...m, signature: undefined }, from: 0 })).status).toBe(200);
+    clearPageLinkCache();
+    const gone = await call({ manifest: { ...m, url: `${base}/p25`, signature: undefined }, from: 0 });
+    expect(gone.status).toBe(502);
+    expect(gone.data.error).toContain('HTTP 404');
+  });
+
+  it('refuses malformed and stale signed lists', async () => {
+    const m = manifest();
+    expect((await call({ manifest: { ...m, url: 'file:///etc/passwd', signature: undefined }, from: 0 })).status).toBe(400);
     expect((await call({ manifest: manifest({ issuedAt: new Date(Date.now() - 31 * 60_000).toISOString() }), from: 0 })).status).toBe(410);
     expect((await call({ manifest: m, from: 45 })).status).toBe(400);
     expect((await call({ manifest: m, from: 1.5 })).status).toBe(400);
