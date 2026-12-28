@@ -3,6 +3,7 @@
 import React from 'react';
 import { COLORS, getScoreColor } from './constants';
 import type { AuditResult } from './types';
+import { linkCounts } from '@/lib/audit/linkCheck';
 
 interface ComparisonViewProps {
   a: AuditResult;
@@ -32,7 +33,7 @@ const METRICS: MetricDef[] = [
   { label: 'Total Images',      get: r => r.images?.total ?? 0,                       higherIsBetter: true },
   { label: 'Images Missing Alt',get: r => r.images?.withoutAlt ?? 0,                  higherIsBetter: false },
   { label: 'Internal Links',    get: r => r.links?.internal ?? 0,                     higherIsBetter: true },
-  { label: 'Broken Links',      get: r => (r.links?.brokenList?.length ?? 0) + (r.links?.brokenInternalList?.length ?? 0) + (r.links?.brokenExternalList?.length ?? 0), higherIsBetter: false },
+  { label: 'Broken Links',      get: r => (r.links?.brokenList?.length ?? 0) + (r.links ? ((c) => c.broken + c.serverErrors)(linkCounts(r)) : 0), higherIsBetter: false },
   { label: 'Schema Types',      get: r => r.schema?.count ?? 0,                       higherIsBetter: true },
   { label: 'HTTPS',             get: r => r.security?.isHttps ? 'Yes' : 'No' },
 ];

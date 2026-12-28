@@ -8,12 +8,13 @@ import type { AuditResult, VerificationCheck } from './types';
 import { effectiveIssues } from './renderIssues';
 import { calculateScore, SCORE_RULES } from './score';
 import { pageSpeedScore, computeCategoryScores, profileScore } from './categories';
+import { linkCheckView, linkCheckChecks } from './linkCheck';
 
 export const EFFECTIVE_SCORE_RULES = SCORE_RULES + ' Rendered findings replace HTML guesses when measured. Measured performance deducts up to 15 additional points (15% of the gap from a perfect performance score); mobile first, desktop fallback. Coverage is reported separately and an incomplete score is provisional.';
 
 /** The signed original remains untouched; views and exports derive identical results. */
 export function effectiveScore(result: AuditResult): number {
-  if (!result.checks && !result.rendered && !result.pageSpeed) return result.score;
+  if (!result.checks && !result.rendered && !result.pageSpeed && !result.linkCheck) return result.score;
   const performance = pageSpeedScore(result);
   return Math.max(0, calculateScore(effectiveIssues(result)) - (performance ? Math.round((100 - performance.score) * 0.15) : 0));
 }
@@ -51,7 +52,8 @@ function pageSpeedCheck(result: AuditResult): VerificationCheck | null {
 
 /** Verification checks with attached results applied. */
 export function effectiveChecks(result: AuditResult): VerificationCheck[] {
-  const replacements = [pageSpeedCheck(result), ...(result.rendered?.check ? [result.rendered.check] : [])].filter((c): c is VerificationCheck => !!c);
+  const links = linkCheckView(result);
+  const replacements = [pageSpeedCheck(result), ...(result.rendered?.check ? [result.rendered.check] : []), ...(links ? linkCheckChecks(links) : [])].filter((c): c is VerificationCheck => !!c);
   const base = (result.checks ?? []).filter(c => !c.id.startsWith('finding-'));
   const findings = (Array.isArray(result.issues) ? effectiveIssues(result) : []).map((i, n): VerificationCheck => ({ id: 'finding-' + n + '-' + i.id, label: i.issue, status: i.status || 'failed', evidence: i.details || i.fix }));
   const checks = base.map(c => replacements.find(r => r.id === c.id) ?? c);

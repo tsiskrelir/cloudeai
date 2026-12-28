@@ -5,6 +5,7 @@ import type { SitemapFindings, SitemapSampleResult } from '../fetch/sitemap';
 import type { LlmsTxtValidation } from '../checks/llmsTxt';
 import type { HostingInfo } from '../fetch/hosting';
 import type { ParityResult } from '../render/snapshot';
+import type { LinkManifest, LinkCheckAttachment } from './linkCheck';
 
 /* ============================================================================
  * CORE ENUMS & PRIMITIVES
@@ -451,6 +452,9 @@ export interface LinkData {
 
   brokenInternalLinks?: number;
   brokenInternalList?: BrokenLinkItem[];
+
+  /** Every unique target, for the link manifest. Not enumerable: never serialized into results. */
+  allTargets?: { internal: string[]; external: string[] };
 }
 
 /* ============================================================================
@@ -1097,6 +1101,10 @@ export interface AuditResult {
   pageSpeed?: { mobile?: PageSpeedRun; desktop?: PageSpeedRun };
   /** Browser-rendered check, added after the audit; signed on its own. */
   rendered?: RenderedAudit;
+  /** Signed list of all unique link targets on the page; the only URLs /api/audit/links checks. */
+  linkManifest?: LinkManifest;
+  /** Full link check, added after the audit in signed batches (not covered by `signature`). */
+  linkCheck?: LinkCheckAttachment;
   score: number;
   timestamp: string;
   fetchMethod: FetchMethod;

@@ -115,10 +115,11 @@ export async function rateLimit(
   if (await hitSharedRateLimit(`${name}:${client}`, limit, windowMs)) {
     if (name === 'share-create') {
       if (await hitSharedRateLimit('share-global', 60, 60_000)) return null;
-    } else if (!['audit', 'crawl', 'crawlpages', 'crawlprobe', 'sitemap', 'pagespeed', 'render', 'visibility'].includes(name)) return null;
+    } else if (!['audit', 'auditlinks', 'crawl', 'crawlpages', 'crawlprobe', 'sitemap', 'pagespeed', 'render', 'visibility'].includes(name)) return null;
     else {
     // Site crawls send many small batches; they have their own global ceiling so they do not starve single audits.
-    if (name === 'crawlpages' ? await hitSharedRateLimit('crawl-global', 150, 60_000) : await hitSharedRateLimit('outbound-global', 60, 60_000)) return null;
+    // The full link check of an audit sends batches too (lib/audit/linkCheck.ts), with a ceiling of its own.
+    if (name === 'crawlpages' ? await hitSharedRateLimit('crawl-global', 150, 60_000) : name === 'auditlinks' ? await hitSharedRateLimit('links-global', 300, 60_000) : await hitSharedRateLimit('outbound-global', 60, 60_000)) return null;
     }
   }
   } catch (error) {

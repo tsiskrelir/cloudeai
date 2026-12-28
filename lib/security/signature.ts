@@ -47,7 +47,7 @@ function getSecret(): string {
  * (PageSpeed runs, the rendered-page check). Each carries its own signature,
  * so they are left out of the audit's; see verifyAttachments.
  */
-export const ATTACHMENT_KEYS = ['pageSpeed', 'rendered'] as const;
+export const ATTACHMENT_KEYS = ['pageSpeed', 'rendered', 'linkCheck'] as const;
 
 function digest(payload: Record<string, unknown>): string {
   const rest: Record<string, unknown> = { ...payload };
@@ -104,4 +104,11 @@ export function verifyAttachments(audit: Record<string, unknown>): void {
   } else delete audit.pageSpeed;
   const render = audit.rendered as Record<string, unknown> | undefined;
   if (!render || !ok(render) || typeof render.fetchedAt !== 'string' || !render.rendered || typeof render.rendered !== 'object' || 'strategy' in render) delete audit.rendered;
+  // The full link check: { url, total, batches[] }, each batch signed by /api/audit/links.
+  const links = audit.linkCheck as Record<string, unknown> | undefined;
+  const batches = links && typeof links === 'object' && Array.isArray(links.batches)
+    ? (links.batches as Record<string, unknown>[]).filter((b) => ok(b) && b.kind === 'link-batch' && Array.isArray(b.links) && typeof b.fetchedAt === 'string')
+    : [];
+  if (batches.length && typeof links!.total === 'number') audit.linkCheck = { url: audit.url, total: links!.total, batches };
+  else delete audit.linkCheck;
 }

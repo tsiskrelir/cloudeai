@@ -110,7 +110,7 @@ export function analyzeLinks(doc: Document, sourceUrl: string): LinkData {
     paginationUrls.push({ href: fullUrl, text: text.substring(0, 80) });
   });
 
-  return {
+  const data: LinkData = {
     total: links.length, internal, external, samePage, contact, other, broken, brokenList: brokenList.slice(0, 10),
     genericAnchors, genericAnchorsList: genericAnchorsList.slice(0, 10),
     nofollow, sponsored, ugc, unsafeExternalCount,
@@ -122,5 +122,9 @@ export function analyzeLinks(doc: Document, sourceUrl: string): LinkData {
     redirectLinks: 0, redirectList: [] as { href: string; text: string; status: number; location: string }[],
     brokenExternalLinks: 0, brokenExternalList: [] as { href: string; text: string; status: number; error?: string }[]
   };
+  // Every unique target (pagination first) for the full link check; not enumerable,
+  // so results, history and exports keep only the lists above.
+  Object.defineProperty(data, 'allTargets', { value: { internal: [...new Set([...paginationSet, ...internalUrls.keys()])], external: [...externalUrls.keys()] }, enumerable: false });
+  return data;
 }
 

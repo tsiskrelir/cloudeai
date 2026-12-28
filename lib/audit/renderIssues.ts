@@ -3,6 +3,7 @@
 // Issues measured in the browser: the rendered phone layout, pop-ups, and
 // what the mobile version (the one Google indexes) lacks against desktop.
 // Pure functions, so the browser can add them when the render arrives.
+import { withLinkCheck } from './linkCheck';
 import type { AuditIssue, RenderedAudit } from './types';
 
 // HTML guesses that a measurement in the browser replaces.
@@ -92,10 +93,12 @@ export function renderedIssues(r: RenderedAudit | undefined): AuditIssue[] {
 }
 
 /** The audit's issues plus those measured in the browser, without the HTML guesses the browser replaced. */
-export function effectiveIssues(result: { issues: AuditIssue[]; rendered?: RenderedAudit }): AuditIssue[] {
+export function effectiveIssues(result: { issues: AuditIssue[]; rendered?: RenderedAudit } & Partial<Parameters<typeof withLinkCheck>[1]>): AuditIssue[] {
+  // The full link check replaces the audit's sampled link findings.
+  const base = result.url ? withLinkCheck(result.issues, result as Parameters<typeof withLinkCheck>[1]) : result.issues;
   const extra = renderedIssues(result.rendered);
   const measured = !!result.rendered?.rendered && !result.rendered.error && !!result.rendered.mobile && !(result.rendered.status && result.rendered.status >= 400);
-  if (!extra.length && !measured) return result.issues;
-  const kept = measured ? result.issues.filter((i) => !SUPERSEDED.includes(i.id)) : result.issues;
+  if (!extra.length && !measured) return base;
+  const kept = measured ? base.filter((i) => !SUPERSEDED.includes(i.id)) : base;
   return [...kept, ...extra];
 }

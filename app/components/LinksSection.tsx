@@ -6,6 +6,7 @@ import { COLORS, safeHref } from './constants';
 import { Section } from './Section';
 import type { AuditResult } from './types';
 import type { LinkItem } from '@/lib/audit/types';
+import { linkCheckView } from '@/lib/audit/linkCheck';
 
 interface LinksSectionProps {
   results: AuditResult;
@@ -15,9 +16,12 @@ interface LinksSectionProps {
 
 export const LinksSection = ({ results, expanded, setExpanded }: LinksSectionProps) => {
   const emptyBroken = results.links.brokenList || [];
-  const brokenInternal = results.links.brokenInternalList || [];
-  const brokenExternal = results.links.brokenExternalList || [];
-  const redirectedLinks = results.links.redirectList || [];
+  // With the full link check attached, its results replace the audit's sample.
+  const full = linkCheckView(results);
+  const fromFull = (kind: 'internal' | 'external') => full!.rows.filter((r) => r.kind === kind && ['broken', 'unreachable', 'server-error'].includes(r.state)).map((r) => ({ href: r.href, text: r.text, status: r.finalStatus }));
+  const brokenInternal = full ? fromFull('internal') : results.links.brokenInternalList || [];
+  const brokenExternal = full ? fromFull('external') : results.links.brokenExternalList || [];
+  const redirectedLinks = full ? full.rows.filter((r) => r.kind === 'internal' && r.state === 'redirect').map((r) => ({ href: r.href, text: r.text, status: r.status, location: r.chain[1]?.url ?? r.finalUrl ?? '' })) : results.links.redirectList || [];
   const totalBrokenCount = emptyBroken.length + brokenInternal.length + brokenExternal.length;
 
   return (
@@ -48,15 +52,15 @@ export const LinksSection = ({ results, expanded, setExpanded }: LinksSectionPro
       )}
 
       {/* Redirected Links (301/302) */}
-      {results.links.redirectList && results.links.redirectList.length > 0 && (
+      {redirectedLinks.length > 0 && (
         <div className="mt-4">
           <details className="group" open>
             <summary className="cursor-pointer font-medium text-orange-800 hover:text-orange-600">
-              Redirected Links ({results.links.redirectList.length}) <span className="text-gray-400 text-sm">click to expand/collapse</span>
+              Redirected Links ({redirectedLinks.length}) <span className="text-gray-400 text-sm">click to expand/collapse</span>
             </summary>
             <div className="mt-2 p-4 bg-orange-50 border border-orange-200 rounded-lg max-h-64 overflow-auto">
               <div className="space-y-2">
-                {results.links.redirectList.map((link: { href: string; text?: string; status: number; location: string }, i: number) => (
+                {redirectedLinks.map((link: { href: string; text?: string; status: number; location: string }, i: number) => (
                   <div key={`redirect-${i}`} className="p-2 bg-white rounded text-sm border border-orange-100">
                     <code className="text-orange-700 break-all">{link.href}</code>
                     {link.text && <span className="text-gray-500 ml-2">- {link.text}</span>}
@@ -89,14 +93,14 @@ export const LinksSection = ({ results, expanded, setExpanded }: LinksSectionPro
                   <div key={`int-${i}`} className="p-2 bg-white rounded text-sm border border-red-100">
                     <code className="text-red-700 break-all">{link.href}</code>
                     {link.text && <span className="text-gray-500 ml-2">- {link.text}</span>}
-                    <div className="text-xs text-red-600 mt-1">HTTP {link.status} - Internal link broken</div>
+                    <div className="text-xs text-red-600 mt-1">{link.status ? `HTTP ${link.status}` : 'No answer (domain not found)'} - Internal link broken</div>
                   </div>
                 ))}
                 {brokenExternal.map((link: { href: string; text?: string; status: number }, i: number) => (
                   <div key={`ext-${i}`} className="p-2 bg-white rounded text-sm border border-red-100">
                     <code className="text-red-700 break-all">{link.href}</code>
                     {link.text && <span className="text-gray-500 ml-2">- {link.text}</span>}
-                    <div className="text-xs text-red-600 mt-1">HTTP {link.status} - External link broken</div>
+                    <div className="text-xs text-red-600 mt-1">{link.status ? `HTTP ${link.status}` : 'No answer (domain not found)'} - External link broken</div>
                   </div>
                 ))}
               </div>

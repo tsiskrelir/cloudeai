@@ -20,7 +20,6 @@ import {
   checkHttpsRedirect,
   analyzeUrlSeoFriendliness,
   buildSiteTree,
-  type LinkCheck,
 } from '@/lib/fetch/fetchHtml';
 import { loadSitemaps, sitemapContains, validateSitemapSample, normalizeForMatch } from '@/lib/fetch/sitemap';
 import { parseRobotsTxt, isAllowed } from '@/lib/checks/robots';
@@ -36,6 +35,8 @@ import { assertPublicDestination } from '@/lib/security/netguard';
 import { rateLimit } from '@/lib/security/rateLimit';
 import { readJsonBody, BodyError } from '@/lib/security/body';
 import { signResult } from '@/lib/security/signature';
+import { checkLinkBatch } from '@/lib/fetch/linkStatus';
+import { buildLinkView, linkCheckChecks, linkCheckIssues, uniqueTargets, type LinkKind } from '@/lib/audit/linkCheck';
 import { isSiteProfileId } from '@/lib/audit/siteProfile';
 import type { SiteProfileId } from '@/lib/audit/types';
 
@@ -207,9 +208,15 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
     const step = Math.max(1, Math.floor(own.length / 10));
     return own.filter((_, i) => i % step === 0).slice(0, 10).map((l) => ({ href: l.resolved!, text: l.text }));
   })();
+  // Every unique link target, signed: the browser sends it to /api/audit/links to check all of them.
+  const allTargets = result.links.allTargets ?? { internal: [], external: [] };
+  const mInternal = uniqueTargets([result.links.paginationUrls || [], allTargets.internal]);
+  const mExternal = uniqueTargets([allTargets.external]);
+  result.linkManifest = signResult({ kind: 'link-manifest' as const, url: result.url, issuedAt: new Date().toISOString(), internal: mInternal.list, external: mExternal.list, internalTotal: mInternal.total, externalTotal: mExternal.total });
+  const as = (kind: LinkKind) => (l: { href: string }) => ({ href: l.href, kind });
   const [internalR, externalR, sslR, wwwR, httpsR, imagesR, faviconR, sitemapSampleR, hreflangR, canonicalR, llmsLinksR, cssR, soft404R] = await Promise.allSettled([
-    checkLinks(linkTargets, 5),
-    checkLinks(externalTargets, 3),
+    checkLinkBatch(linkTargets.map(as('internal')), { concurrency: 5 }),
+    checkLinkBatch(externalTargets.map(as('external')), { concurrency: 3 }),
     isHttps ? checkSSLCertificate(finalUrl) : Promise.resolve(null),
     checkWwwRedirect(finalUrl),
     isHttps ? checkHttpsRedirect(finalUrl) : Promise.resolve(null),
@@ -302,42 +309,23 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
     result.passed.push('Favicon ✓');
   }
 
-  // ---- internal links
-  const internal = settled(internalR) || [];
-  const redirects = internal.filter((l) => l.state === 'redirect');
-  if (redirects.length > 0) {
-    result.links.redirectLinks = redirects.length;
-    result.links.redirectList = redirects.map((r) => ({ href: r.href, text: r.text, status: r.status, location: r.location || '' }));
-    issues.push(issue('redirect-links', 'low', 'Links', `${redirects.length} internal link(s) point to a redirect`, '<a href>',
-      'Link directly to the final URL',
-      `Low priority. Each redirect costs the visitor a round trip. Found: ${redirects.slice(0, 3).map((r) => `${r.href} → ${r.status} ${r.location || ''}`).join('; ')}`));
+  // ---- links: the audit checks a sample; the report checks every link afterwards (lib/audit/linkCheck.ts).
+  // Both use the same checker and the same issues, so the numbers never disagree.
+  const sampled = [...(settled(internalR) || []), ...(settled(externalR) || [])];
+  const onPage = mInternal.total + mExternal.total;
+  const linkView = buildLinkView(sampled, result.links, { total: sampled.length, onPage, fetchedAt: null, sample: sampled.length < onPage });
+  issues.push(...linkCheckIssues(linkView));
+  const rowsOf = (kind: LinkKind, ...states: string[]) => linkView.rows.filter((r) => r.kind === kind && states.includes(r.state));
+  const redirectRows = rowsOf('internal', 'redirect');
+  if (redirectRows.length) {
+    result.links.redirectLinks = redirectRows.length;
+    result.links.redirectList = redirectRows.map((r) => ({ href: r.href, text: r.text, status: r.status, location: r.chain[1]?.url ?? r.finalUrl ?? '' }));
   }
-  const brokenInternal = internal.filter((l) => l.state === 'broken');
-  if (brokenInternal.length > 0) {
-    result.links.brokenInternalLinks = brokenInternal.length;
-    result.links.brokenInternalList = brokenInternal.map(linkSummary);
-    issues.push(issue('broken-internal-links', 'high', 'Links', `${brokenInternal.length} internal link(s) are broken`, '<a href>',
-      'Fix or remove broken internal links',
-      `High priority. Broken internal links waste crawl budget and frustrate visitors. Found: ${brokenInternal.slice(0, 3).map(describeLink).join('; ')}`));
-    const pagination = new Set((result.links.paginationUrls || []).map((l) => l.href));
-    const brokenPagination = brokenInternal.filter((l) => pagination.has(l.href));
-    if (brokenPagination.length > 0) {
-      issues.push(issue('broken-pagination-links', 'high', 'Links', `${brokenPagination.length} pagination link(s) are broken`, 'Pagination navigation',
-        'Update or remove broken pagination URLs',
-        `High priority. Broken pagination stops crawlers from reaching deeper pages. Found: ${brokenPagination.slice(0, 3).map(describeLink).join('; ')}`));
-    }
-  }
-
-  // ---- external links (only clear failures; bot walls and rate limits are "unverified")
-  const external = settled(externalR) || [];
-  const brokenExternal = external.filter((l) => l.state === 'broken');
-  if (brokenExternal.length > 0) {
-    result.links.brokenExternalLinks = brokenExternal.length;
-    result.links.brokenExternalList = brokenExternal.map(linkSummary);
-    issues.push(issue('broken-external-links', 'medium', 'Links', `${brokenExternal.length} external link(s) are broken`, '<a href>',
-      'Remove or update broken external links',
-      `Medium priority. Links to missing pages hurt user experience. Found: ${brokenExternal.slice(0, 3).map(describeLink).join('; ')}`));
-  }
+  const brokenRow = (r: (typeof linkView.rows)[number]) => ({ href: r.href, text: r.text, status: r.finalStatus, ...(r.error ? { error: r.error } : {}) });
+  const brokenInternalRows = rowsOf('internal', 'broken', 'unreachable');
+  if (brokenInternalRows.length) { result.links.brokenInternalLinks = brokenInternalRows.length; result.links.brokenInternalList = brokenInternalRows.map(brokenRow); }
+  const brokenExternalRows = rowsOf('external', 'broken', 'unreachable');
+  if (brokenExternalRows.length) { result.links.brokenExternalLinks = brokenExternalRows.length; result.links.brokenExternalList = brokenExternalRows.map(brokenRow); }
 
   // ---- TLS certificate
   const ssl = settled(sslR);
@@ -513,18 +501,10 @@ async function auditFetchedPage(html: string, finalUrl: string, headers: import(
     tech.siteTree = buildSiteTree(sitemap.urls, finalUrl, (u) => sitemapContains({ ...sitemap, urls: [u] }, finalUrl), 1000);
   }
 
-  const linkCheck = (id: string, label: string, responses: LinkCheck[], total: number) => {
-    const confirmed = responses.filter(x => x.state !== 'unverified').length;
-    const broken = responses.filter(x => x.state === 'broken').length;
-    const redirects = responses.filter(x => x.state === 'redirect').length;
-    return check(id, label, broken ? 'failed' : redirects ? 'warning' : !total ? 'not-applicable' : confirmed === total ? 'passed' : 'not-tested',
-      `${confirmed} of ${total} unique targets verified; ${broken} broken, ${redirects} redirecting, ${total - confirmed} not verified.`);
-  };
   const imgTotal = result.images.imageTargetCount ?? result.images.imageUrls?.length ?? 0;
   const clusterComplete = cluster && cluster.checked === cluster.total && cluster.alternates.every(a => a.state === 'ok');
   const network = [
-    linkCheck('internal-http', 'Internal link HTTP responses', internal, result.links.internalTargetCount ?? linkTargets.length),
-    linkCheck('external-http', 'External link HTTP responses', external, result.links.externalTargetCount ?? externalTargets.length),
+    ...linkCheckChecks(linkView),
     check('robots-network', 'robots.txt availability and directives', robotsResponse.state === 'unverified' ? 'not-tested' : robotsResponse.state === 'server-error' || tech.robotsTxt.blocksPage ? 'failed' : robotsResponse.state === 'invalid' || robotSyntax.length ? 'warning' : 'passed',
       robotsResponse.state === 'missing' ? `HTTP ${robotsResponse.status}: no robots.txt, so everything may be crawled.` : robotsResponse.state === 'found' ? `Live robots.txt parsed${robotSyntax.length ? `; ${robotSyntax.length} questionable line(s)` : ''}.` : robotsResponse.state === 'invalid' ? 'HTTP 200 with an HTML page: no rules.' : robotsResponse.state === 'server-error' ? `HTTP ${robotsResponse.status}: Google pauses crawling while robots.txt fails.` : `Could not verify robots.txt${robotsResponse.status ? ` (HTTP ${robotsResponse.status}, possibly a bot wall)` : ''}.`),
     check('llms-network', 'llms.txt availability and format', llms.state === 'unverified' ? 'not-tested' : !llms.found ? (llms.softMissing ? 'warning' : 'not-applicable') : llmsValidation?.errors.length || llmsBroken.length ? 'warning' : 'passed',
@@ -560,8 +540,6 @@ function dedupeLinks(links: { href: string; text: string }[]) {
   });
 }
 
-const linkSummary = (l: LinkCheck) => ({ href: l.href, text: l.text, status: l.status, error: l.error });
-const describeLink = (l: LinkCheck) => `${l.href} → ${l.status || l.error || 'error'}`;
 
 function absolute(href: string | null, base: string): string | null {
   if (!href) return null;

@@ -25,6 +25,7 @@ import { SitemapSection } from './components/SitemapSection';
 import { CssSection } from './components/TechSocial';
 import { ContentSection } from './components/ContentSection';
 import { TechnicalSection } from './components/TechnicalSection';
+import { LinkStatusSection } from './components/LinkStatusSection';
 import { LinksSection } from './components/LinksSection';
 import { ImagesSection } from './components/ImagesSection';
 import { BrandMark, BrandWord, btn } from './components/shell/Brand';
@@ -704,6 +705,7 @@ export default function SEOChecker() {
             <SearchIndexSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <InternationalSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <LinksSection results={results} expanded={expanded} setExpanded={setExpanded} />
+            <LinkStatusSection results={results} expanded={expanded} setExpanded={setExpanded} autoRun={multiResults.length <= 1} onAttach={(linkCheck) => attachToResult(results, { linkCheck })} />
             <SecuritySection results={results} expanded={expanded} setExpanded={setExpanded} />
             <ContentSection results={results} expanded={expanded} setExpanded={setExpanded} />
             <ImagesSection results={results} expanded={expanded} setExpanded={setExpanded} />
