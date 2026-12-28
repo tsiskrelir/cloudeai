@@ -8,6 +8,8 @@
 // (DBPRO_DATABASE_URL, DBPRO_DATABASE_URL_UNPOOLED, …). A prefix is used only
 // when exactly one exists: with several, the app does not guess and /api/health
 // names them. Only variable names are ever reported, never values.
+// TEST_DATABASE_URL is reserved for the test suite and never used here. A lone
+// DATABASE_URL_UNPOOLED still serves the migration script (not the app).
 
 const PREFIXED = /^([A-Z][A-Z0-9_]*_)(DATABASE_URL|POSTGRES_URL)$/;
 
@@ -26,7 +28,7 @@ export function databaseEnv(env = process.env) {
   const byPrefix = new Map();
   for (const k of Object.keys(env)) {
     const m = PREFIXED.exec(k);
-    if (!m || !v(k) || m[1].startsWith('NEXT_PUBLIC_')) continue;
+    if (!m || !v(k) || m[1].startsWith('NEXT_PUBLIC_') || m[1] === 'TEST_') continue;
     byPrefix.set(m[1], [...(byPrefix.get(m[1]) ?? []), k]);
   }
   if (byPrefix.size === 1) {
@@ -34,5 +36,7 @@ export function databaseEnv(env = process.env) {
     const name = v(`${p}DATABASE_URL`) ? `${p}DATABASE_URL` : `${p}POSTGRES_URL`;
     return pick(name, [`${p}DATABASE_URL_UNPOOLED`, `${p}POSTGRES_URL_NON_POOLING`]);
   }
-  return { url: null, name: null, unpooledUrl: null, unpooledName: null, ambiguous: [...byPrefix.values()].flat().sort() };
+  const ambiguous = [...byPrefix.values()].flat().sort();
+  const direct = !ambiguous.length && v('DATABASE_URL_UNPOOLED');
+  return { url: null, name: null, unpooledUrl: direct || null, unpooledName: direct ? 'DATABASE_URL_UNPOOLED' : null, ambiguous };
 }

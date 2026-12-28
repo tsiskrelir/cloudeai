@@ -28,6 +28,13 @@ describe('database variables', () => {
     expect(missing).not.toContain('postgres://');
   });
 
+  it('never uses the test database and keeps a direct-only URL for migrations', () => {
+    expect(databaseEnv({ TEST_DATABASE_URL: A })).toMatchObject({ url: null, unpooledUrl: null, ambiguous: [] });
+    expect(databaseEnv({ TEST_DATABASE_URL: A, DBPRO_DATABASE_URL: B })).toMatchObject({ url: B, name: 'DBPRO_DATABASE_URL', ambiguous: [] });
+    expect(databaseEnv({ DATABASE_URL_UNPOOLED: C })).toEqual({ url: null, name: null, unpooledUrl: C, unpooledName: 'DATABASE_URL_UNPOOLED', ambiguous: [] });
+    expect(databaseUrl({ DATABASE_URL_UNPOOLED: C } as unknown as NodeJS.ProcessEnv)).toBeNull(); // the app needs the pooled URL
+  });
+
   it('ignores empty and public variables', () => {
     expect(databaseEnv({ DATABASE_URL: ' ', NEXT_PUBLIC_DATABASE_URL: A })).toMatchObject({ url: null, ambiguous: [] });
     expect(accountsStatus({ DBPRO_DATABASE_URL: A, GOOGLE_CLIENT_ID: 'id', GOOGLE_CLIENT_SECRET: 's', SESSION_SECRET: 's'.repeat(40), APP_URL: 'https://x' })).toEqual({ enabled: true, missing: [] });
