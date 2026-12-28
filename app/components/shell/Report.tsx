@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { computeCategoryScores, profileScore } from '@/lib/audit/categories';
 import { effectiveChecks, effectiveSummary, effectiveScore, auditCoverage, EFFECTIVE_SCORE_RULES } from '@/lib/audit/attachments';
 import { effectiveIssues } from '@/lib/audit/renderIssues';
+import { linkCounts } from '@/lib/audit/linkCheck';
 import { APP_VERSION } from '@/lib/audit/version';
 import type { AuditIssue, AuditResult } from '../types';
 import { IssueExtras } from '../IssuesList';
@@ -140,7 +141,8 @@ export function ReportNav({ groups, active, onPick, onActive }: { groups: NavGro
 export function auditNav(r: AuditResult): NavGroup[] {
   const issues = effectiveIssues(r);
   const summary = effectiveSummary(r);
-  const broken = (r.links.brokenInternalList?.length || 0) + (r.links.brokenExternalList?.length || 0);
+  const lc = linkCounts(r);
+  const broken = lc.broken + lc.serverErrors;
   const areas = computeCategoryScores(r).filter((c) => c.applicable).length;
   const cssErrors = r.css?.totals?.errors;
   const rendered = r.rendered;
@@ -161,6 +163,7 @@ export function auditNav(r: AuditResult): NavGroup[] {
       { id: 'sec-search-index', label: 'Indexed in Google / Bing' },
       { id: 'sec-international', label: 'Hreflang', count: langs ? `${langs} language${langs > 1 ? 's' : ''}` : undefined },
       { id: 'sec-links', label: 'Links', count: broken ? `${broken} broken` : undefined, alert: broken > 0 },
+      { id: 'sec-link-status', label: 'Link status', count: lc.full ? `${lc.checked} checked` : undefined },
       { id: 'sec-security', label: 'Security' },
     ] },
     { title: 'Content', items: [
@@ -347,7 +350,7 @@ export function AreasPanel({ r }: { r: AuditResult }) {
   const cats = computeCategoryScores(r).filter((c) => c.applicable).sort((a, b) => a.score - b.score || b.weight - a.weight);
   const weighted = profileScore(computeCategoryScores(r));
   const pt = r.pageType;
-  const brokenLinks = (r.links.brokenInternalList?.length || 0) + (r.links.brokenExternalList?.length || 0);
+  const brokenLinks = ((c) => c.broken + c.serverErrors)(linkCounts(r));
   const pageLabel = pt?.label ? pt.label.toLowerCase() : 'page';
   const facts: { label: string; value: string | number; bad?: boolean }[] = [
     { label: 'Words', value: r.content.wordCount.toLocaleString('en') },

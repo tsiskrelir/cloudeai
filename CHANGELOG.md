@@ -3,6 +3,27 @@
 All notable changes to the SEO Audit Tool. Versions follow the `version` in
 `package.json`, which the interface, `/api/health` and exported reports show.
 
+## 2.1.0 — 2026-12-28
+
+### Every link of a single-page audit is checked
+- **Bug fixed:** a URL audit checked only the first 20 internal and 15 external links of a page and did not say so, so a 404 further down the page went unreported. A redirect that ended in a 404 counted as a redirect, not as broken.
+- After the audit, the report checks **every unique link target** (up to 1,000 internal and 1,000 external) in batches of 40, with a progress bar. A new **Link status** section lists each link: state, the whole status chain (for example `301 → 404`), final URL, anchor texts, internal or external. It has filters, search and a CSV export.
+- Each link is followed through up to 5 redirects. HEAD first, then GET when HEAD fails, so servers that refuse HEAD are not reported as broken. Server errors are retried once.
+- States:
+  - **broken**: 404 or 410, also at the end of a redirect chain, a redirect loop, or a redirect to a domain that does not exist.
+  - **domain not found**: no DNS answer.
+  - **server error**: 5xx twice in a row.
+  - **redirect**: redirects, then loads.
+  - **not verified**: 401, 403, 429, 503, timeouts and bot walls. These are neither broken nor working.
+- The results replace the sample in the issue list, the score, the verification checks, the overview counts, shares and exports. Issues list every affected URL (60 inline, all in the table and CSV). New issues: internal links with server errors (high) and external links with server errors (low).
+- The audit itself uses the same checker on its sample, and its issues say when they come from a sample.
+- **Security.**
+  - Links are requested only from a list the server signed during the audit (valid for 30 minutes), so the endpoint cannot be used to fetch other URLs.
+  - Every request passes the same private-address guard as the audit.
+  - At most 2 requests at a time go to one host.
+  - Batches have their own rate limit.
+  - Shared reports keep only batches this server signed for the audited URL.
+
 ## 2.0.0 — 2026-12-24
 
 The single-page audit and the browser crawler of 1.x stay unchanged and keep

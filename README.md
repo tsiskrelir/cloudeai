@@ -6,7 +6,7 @@ A comprehensive SEO auditing tool for web pages with 50+ automated checks, built
 
 - ✅ Title, meta description, and H1–H6 validation
 - ✅ Image `alt` text and accessibility checks
-- ✅ Internal/external/broken link analysis
+- ✅ Internal/external/broken link analysis. Every unique link target of a URL audit (up to 1,000 internal and 1,000 external) is checked after the audit, in batches with progress, through every redirect: broken (404/410, also after redirects, loops), domain not found, server errors, redirects, and not verified (401/403/429/503, timeouts). The Link status section shows the status chain per link, with filters and CSV. Only URLs from a list the server signed during the audit are requested (`lib/audit/linkCheck.ts`, `lib/fetch/linkStatus.ts`, `POST /api/audit/links`)
 - ✅ Schema.org validation: errors (invalid JSON, invalid values, properties Google requires) vs. warnings (recommended), retired rich results and deprecated types, duplicate entities. Rules are dated in `lib/checks/schemaRules.ts`
 - ✅ AI search (GEO): AI crawler access per agent in robots.txt, snippet controls (nosnippet, max-snippet, X-Robots-Tag), business name consistency across schema, Open Graph and llms.txt
 - ✅ Cross-checks: robots.txt vs. author/about pages, structured data vs. the page it is on

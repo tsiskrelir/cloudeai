@@ -27,7 +27,7 @@ export const IssueExtras = ({ issue, results }: { issue: AuditIssue; results: Au
         </div>
       )}
 
-      {issue.id === 'redirect-links' && results.links.redirectList && results.links.redirectList.length > 0 && (
+      {issue.id === 'redirect-links' && !results.linkCheck && results.links.redirectList && results.links.redirectList.length > 0 && (
         <div className="mt-2 p-2 bg-paper rounded text-xs space-y-2">
           <div className="font-medium">Redirected Links (301/302):</div>
           {results.links.redirectList.slice(0, 8).map((link: { href: string; text: string; status: number; location: string }, j: number) => (
