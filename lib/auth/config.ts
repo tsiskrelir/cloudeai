@@ -3,6 +3,12 @@
 // app URL is taken from APP_URL (never from the request's Host header, which
 // a client controls), except on localhost during development.
 import { dbEnabled } from '../db/client';
+import { databaseEnv } from '../../db/databaseEnv.mjs';
+
+function dbMissing(env: Env) {
+  const { ambiguous } = databaseEnv(env as Record<string, string | undefined>);
+  return ambiguous.length ? `DATABASE_URL (several prefixed database variables: ${ambiguous.join(', ')})` : 'DATABASE_URL';
+}
 
 type Env = Record<string, string | undefined>;
 
@@ -21,7 +27,7 @@ export function accountsStatus(env: Env = process.env) {
   return {
     enabled: !!authConfig(env),
     missing: [
-      !dbEnabled(env as NodeJS.ProcessEnv) && 'DATABASE_URL',
+      !dbEnabled(env as NodeJS.ProcessEnv) && dbMissing(env),
       !(env.GOOGLE_CLIENT_ID || '').trim() && 'GOOGLE_CLIENT_ID',
       !(env.GOOGLE_CLIENT_SECRET || '').trim() && 'GOOGLE_CLIENT_SECRET',
       (env.SESSION_SECRET || '').trim().length < 32 && 'SESSION_SECRET (32+ characters)',

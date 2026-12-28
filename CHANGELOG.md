@@ -3,6 +3,13 @@
 All notable changes to the SEO Audit Tool. Versions follow the `version` in
 `package.json`, which the interface, `/api/health` and exported reports show.
 
+## 2.3.1 — 2026-12-28
+
+- **Database variables with a prefix are found.** When a Vercel storage integration is connected with a custom prefix, it names the variables `DBPRO_DATABASE_URL`, `DBPRO_DATABASE_URL_UNPOOLED` and so on. The app and the migration script now use that pair when `DATABASE_URL` and `POSTGRES_URL` are absent and exactly one prefix exists. With several prefixes they do not guess: `/api/health` and the migration script name the variables (never their values).
+- `TEST_DATABASE_URL` is reserved for the test suite and is never taken as a storage prefix. A lone `DATABASE_URL_UNPOOLED` still serves the migration script, as before.
+- `/api/health` shows which variable holds the database URL (`databaseVariable`).
+- Runbook: the database region should match the functions (`iad1` for this project); the earlier Frankfurt hint was wrong.
+
 ## 2.3.0 — 2026-12-28
 
 Prepares Google sign-in and per-user Search Console connections for production. The OAuth, PKCE, encryption and import code already existed; this release fixes what was wrong or missing. It does not turn anything on: the production configuration (Google Cloud client, Neon database, Vercel variables, migrations) is in docs/GSC_PRODUCTION_SETUP.md.
